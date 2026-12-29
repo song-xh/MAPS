@@ -142,6 +142,16 @@ _PlatformTaskResult = TypeVar("_PlatformTaskResult")
 
 
 @dataclass(frozen=True, slots=True)
+class FrameEvents:
+    """Committed physical facts for the most recent reset or step."""
+
+    assignments: tuple[Assignment, ...]
+    lifecycle: tuple[ParcelLifecycleEvent, ...]
+    dynamics: tuple[DynamicsEvent, ...]
+    distance_km_by_vehicle: Mapping[str, float]
+
+
+@dataclass(frozen=True, slots=True)
 class PickupProgressSnapshot:
     """Read-only pickup lifecycle counts exposed to formal experiment runners."""
 
@@ -930,6 +940,7 @@ class Environment:
         "_inventory",
         "_is_closed",
         "_local_matchers",
+        "_last_events",
         "_metric_aggregator",
         "_parcels",
         "_parcels_by_id",
@@ -1452,6 +1463,11 @@ class Environment:
         return self._metric_aggregator.snapshot()
 
     @property
+    def last_events(self) -> FrameEvents:
+        self._require_world()
+        return self._last_events
+
+    @property
     def serving_quality(self) -> ServingQualitySnapshot:
         return self._serving_quality
 
@@ -1575,7 +1591,7 @@ class Environment:
                 in self._runtime_by_vehicle_id.items()
             },
         )
-        world, _ = self._release_arrivals(
+        world, arrivals = self._release_arrivals(
             world=world,
             arrival_stream=self._arrival_stream,
             inventory=self._inventory,
@@ -1584,8 +1600,8 @@ class Environment:
         (
             world,
             self._runtime_by_vehicle_id,
-            _,
-            _,
+            dispatch_events,
+            dispatch_lifecycle,
         ) = self._dispatch_initial_station_vehicles(
             world=world,
             runtime_by_vehicle_id=self._runtime_by_vehicle_id,
@@ -1594,7 +1610,7 @@ class Environment:
         (
             world,
             observations,
-            _,
+            boundary_events,
             _,
             _,
             _,
@@ -1607,6 +1623,10 @@ class Environment:
             terminal=False,
         )
         self._world = world
+        self._last_events = FrameEvents(
+            (), arrivals + dispatch_lifecycle + boundary_events,
+            dispatch_events, MappingProxyType({}),
+        )
         self._current_observations = observations
         for platform_id in self._platform_ids:
             self._platform_environments[platform_id]._publish(
@@ -1937,6 +1957,7 @@ class Environment:
             working_runtime,
             movement_events,
             movement_lifecycle_events,
+            distance_km_by_vehicle,
         ) = self._move_all_vehicles(
             world=working_world,
             runtime_by_vehicle_id=working_runtime,
@@ -2117,10 +2138,14 @@ class Environment:
             )
         self._done = terminal
         self._frame_sequence += 1
+        self._last_events = FrameEvents(
+            tuple(all_assignments), tuple(all_lifecycle_events),
+            tuple(all_dynamics_events), MappingProxyType(distance_km_by_vehicle),
+        )
         self._metric_aggregator.consume(
-            dynamics_events=all_dynamics_events,
-            lifecycle_events=all_lifecycle_events,
-            assignments=all_assignments,
+            dynamics_events=self._last_events.dynamics,
+            lifecycle_events=self._last_events.lifecycle,
+            assignments=self._last_events.assignments,
             ledger=ledger_book.settlement_ledger(settled_frame),
         )
         return joint_result
@@ -2543,6 +2568,7 @@ class Environment:
         dict[str, VehicleRuntimeState],
         tuple[DynamicsEvent, ...],
         tuple[ParcelLifecycleEvent, ...],
+        dict[str, float],
     ]:
         if target_time_s < start_time_s:
             raise ValueError("movement target precedes start")
@@ -2554,6 +2580,7 @@ class Environment:
         }
         dynamics_events: list[DynamicsEvent] = []
         lifecycle_events: list[ParcelLifecycleEvent] = []
+        distance_km: dict[str, float] = {}
         for vehicle_id in sorted(runtime_by_vehicle_id):
             self._schedule_next_arrival(
                 runtime_by_vehicle_id=runtime_by_vehicle_id,
@@ -2586,6 +2613,9 @@ class Environment:
                         arrival_time_s
                         - last_time_by_vehicle[vehicle_id]
                     ),
+                )
+                distance_km[vehicle_id] = (
+                    distance_km.get(vehicle_id, 0.0) + snapshot.active_leg_remaining_distance_km
                 )
                 runtime = transition.vehicle
                 runtime_by_vehicle_id[vehicle_id] = runtime
@@ -2669,6 +2699,11 @@ class Environment:
                     raise AssertionError(
                         "arrival heap omitted an in-window event"
                     )
+                distance_km[vehicle_id] = (
+                    distance_km.get(vehicle_id, 0.0)
+                    + snapshot.active_leg_remaining_distance_km
+                    - transition.vehicle.snapshot.active_leg_remaining_distance_km
+                )
                 runtime_by_vehicle_id[vehicle_id] = transition.vehicle
 
         vehicles = {
@@ -2697,6 +2732,7 @@ class Environment:
             runtime_by_vehicle_id,
             tuple(dynamics_events),
             tuple(lifecycle_events),
+            distance_km,
         )
 
     def _schedule_next_arrival(

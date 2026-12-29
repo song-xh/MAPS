@@ -49,6 +49,22 @@ class AlgorithmSession(Protocol):
     def batch_processing_time_s_by_platform(self) -> Mapping[str, float]: ...
 
 
+class EpisodeObserver(Protocol):
+    """Collect replay evidence independently of the policy's training hooks."""
+
+    def instrument(self, services: dict[str, object]) -> dict[str, object]: ...
+
+    def on_reset(self, environment: Environment) -> None: ...
+
+    def on_frame(
+        self,
+        environment: Environment,
+        actions: Mapping[str, PlatformActionBatch],
+        result: JointStepResult,
+        record: Mapping[str, int | float],
+    ) -> None: ...
+
+
 class PoolPolicy(Protocol):
     """Choose LOCAL, RELEASE, or WAIT without assigning vehicles."""
 
@@ -394,6 +410,7 @@ def run_episode(
     on_batch: Callable[[Mapping[str, int | float]], None] | None = None,
     manage_session: bool = True,
     stage_reporter: StageReporter | None = None,
+    observer: EpisodeObserver | None = None,
 ) -> tuple[dict[str, object], AlgorithmSession]:
     """Drive one isolated scenario through the shared physical-frame loop."""
     runtime_network = prepared.road_network.fork_runtime()
@@ -409,12 +426,17 @@ def run_episode(
             if stage_reporter is not None
             else nullcontext({})
         ) as stage_result:
+            services = session.environment_kwargs()
+            if observer is not None:
+                services = observer.instrument(services)
             environment = Environment.from_prepared(
-                config=config, prepared=isolated, **session.environment_kwargs()
+                config=config, prepared=isolated, **services
             )
             stage_result.update(prepared_stage_details(isolated))
         try:
             observations = environment.reset(seed)
+            if observer is not None:
+                observer.on_reset(environment)
             frame_session = session if isinstance(session, FrameAwareSession) else None
             if frame_session is not None and manage_session:
                 frame_session.start_episode()
@@ -469,6 +491,8 @@ def run_episode(
                 }
                 if on_batch is not None:
                     on_batch(record)
+                if observer is not None:
+                    observer.on_frame(environment, actions, result, record)
                 if batch > max_batches:
                     raise RuntimeError("simulation exceeded configured horizon")
             if frame_session is not None and manage_session:

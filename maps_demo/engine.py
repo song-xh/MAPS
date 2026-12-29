@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from functools import lru_cache
-from math import ceil, isfinite
+from math import ceil, fsum, isfinite
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -13,7 +13,7 @@ from typing import Any
 from maps_demo.geography import prepared_geography
 from maps_demo.capa import CAPAAuctioneer, CAPABidder, FIRST_LAYER_SHARE
 from maps_demo.ramcom import RamCOMAuctioneer, RamCOMBidder, RamCOMLocalMatcher, RamCOMPolicy
-from mpcs.algorithms.baseline.Framework import build_baseline_components
+from mpcs.algorithms.baseline.Framework import BaselineLocalMatcher, build_baseline_components
 from mpcs.algorithms.baseline.Greedy import GreedyParcelPolicy, build_neutral_greedy_context
 from mpcs.config import DatasetSplit, PlatformSourceFiles
 from mpcs.core.Domain import ParcelAction, ParcelDecision, PlatformActionBatch
@@ -27,7 +27,8 @@ from mpcs.data.Adapters import (
     _build_order_station_grid, _load_parcel_road_network, prepare_environment_split,
 )
 from mpcs.experiments.Presets import dataset_preset
-from mpcs.experiments.Runner import builtin_algorithms, builtin_cross_mechanisms
+from mpcs.experiments.Runner import builtin_algorithms, builtin_cross_mechanisms, run_episode
+from mpcs.utils.Economics import platform_profit_breakdown, platform_profit_total
 
 STAGES = ("workload", "parcel", "local", "auction", "settlement")
 POLICIES = ("rl-capa", "impgta", "mra", "greedy", "ramcom")
@@ -126,6 +127,7 @@ def build_config(settings: dict[str, Any]):
             dropoff_counts = None
     else:
         pickup_counts = dropoff_counts = None
+    capacity = int(settings.get("vehicle_capacity", config.ev.vehicle_capacity))
     config = replace(
         config,
         dataset=replace(
@@ -140,6 +142,9 @@ def build_config(settings: dict[str, Any]):
         ev=replace(
             config.ev,
             vehicles_per_platform=int(settings["vehicles_per_platform"]),
+            vehicle_capacity=capacity,
+            dropoff_load_target=min(capacity, config.ev.dropoff_load_target),
+            speed_km_per_s=float(settings.get("speed_km_per_s", config.ev.speed_km_per_s)),
             service_radius_km=float(settings.get("service_radius_km", config.ev.service_radius_km)),
         ),
         parcel=replace(
@@ -265,7 +270,7 @@ def _vehicle_display(vehicle: Any, road: Any, path_cache: dict) -> tuple[list[fl
 
 
 def _world_snapshot(environment: Environment, road: Any, path_cache: dict,
-                    primary: str) -> dict[str, Any]:
+                    primary: str | None) -> dict[str, Any]:
     # The demo is a trusted spectator of the single local simulation.
     world = environment._world
     assert world is not None
@@ -277,8 +282,8 @@ def _world_snapshot(environment: Environment, road: Any, path_cache: dict,
                 "vehicle_id": lifecycle.vehicle_id,
             }
             for parcel_id, lifecycle in world.lifecycles_by_parcel_id.items()
-            if (world.parcels_by_id[parcel_id].parcel_type.value == "pickup"
-                and world.parcels_by_id[parcel_id].origin_platform_id == primary)
+            if primary is None or (lifecycle.parcel_type.value == "pickup"
+                                   and lifecycle.origin_platform_id == primary)
         },
         "vehicles": {
             vehicle_id: {
@@ -302,7 +307,7 @@ class _RecordingPlanning:
         self.platform_id = delegate.platform_id
 
     def _capture(self, options: Any) -> Any:
-        if self.platform_id == self.trace["primary"]:
+        if self.trace["primary"] in (None, self.platform_id):
             for option in options:
                 self.trace["local_options"].append({
                     "parcel_id": option.parcel_id,
@@ -328,9 +333,8 @@ class _RecordingMatcher:
     def plan(self, actions: Any, state: Any, planning: Any) -> Any:
         started = perf_counter()
         proposals = self.delegate.plan(actions, state, _RecordingPlanning(planning, self.trace))
-        if self.platform_id == self.trace["primary"]:
-            self.trace["timing_s"]["local"] = perf_counter() - started
-        if self.platform_id == self.trace["primary"]:
+        if self.trace["primary"] in (None, self.platform_id):
+            self.trace["timing_s"]["local"] += perf_counter() - started
             for proposal in proposals:
                 self.trace["local_matches"].append({
                     "parcel_id": proposal.parcel_id,
@@ -364,6 +368,7 @@ class _RecordingBidder:
         self.delegate = delegate
         self.trace = trace
         self.platform_id = delegate.platform_id
+        self.cross_selection_mode = getattr(delegate, "cross_selection_mode", "auction")
 
     def build_intents(self, snapshot: Any, state: Any) -> Any:
         started = perf_counter()
@@ -442,6 +447,11 @@ def _trace_for_frame(trace: dict[str, Any], result: Any) -> dict[str, Any]:
                 continue
             value = {key: item for key, item in entry.items() if key != "token"}
             details.setdefault(parcel_id, {}).setdefault(name, []).append(value)
+    serving = {
+        receipt.assignment_id: receipt
+        for platform_result in result.platform_results.values()
+        for receipt in platform_result.serving_assignment_receipts
+    }
     for platform_result in result.platform_results.values():
         for outcome in platform_result.decision_outcomes:
             details.setdefault(outcome.parcel_id, {})["outcome"] = outcome.outcome_code.value
@@ -450,9 +460,20 @@ def _trace_for_frame(trace: dict[str, Any], result: Any) -> dict[str, Any]:
                 "utility": float(receipt.origin_utility_amount),
                 "payment": None if receipt.cooperation_fee_amount is None else float(receipt.cooperation_fee_amount),
                 "assignment_id": receipt.assignment_id,
+                "time_s": receipt.committed_time_s, "outcome": receipt.outcome_code.value,
             }
+            peer = serving.get(receipt.assignment_id)
+            if peer:
+                details[receipt.parcel_id]["serving_receipt"] = {
+                    "assignment_id": peer.assignment_id, "time_s": peer.committed_time_s,
+                    "platform": peer.serving_platform_id, "vehicle_id": peer.vehicle_id,
+                    "utility": float(peer.winner_utility_amount), "payment": float(peer.cooperation_fee_amount),
+                }
         for item in platform_result.item_economic_attributions:
-            details.setdefault(item.parcel_id, {})["item_utility"] = float(item.raw_item_economic_reward_amount)
+            details.setdefault(item.parcel_id, {}).update(
+                item_utility=float(item.raw_item_economic_reward_amount),
+                assignment_id=item.assignment_id, assigned_time_s=item.committed_time_s,
+            )
     return details
 
 
@@ -470,15 +491,20 @@ def steps_from_frame(frame: dict[str, Any]) -> list[dict[str, Any]]:
     } for index, stage in enumerate(STAGES)]
 
 
-def _catalog(prepared: Any, primary: str) -> dict[str, dict[str, Any]]:
+def _catalog(prepared: Any, primary: str | None) -> dict[str, dict[str, Any]]:
     catalog = {}
     for platform_id, dataset in prepared.task_partition.datasets.items():
-        if platform_id != primary:
+        if primary is not None and platform_id != primary:
             continue
-        for number, parcel in enumerate(dataset.pickup_parcels, start=1):
+        parcels = dataset.pickup_parcels
+        if primary is None:
+            parcels += dataset.dropoff_parcels
+        for number, parcel in enumerate(parcels, start=1):
             catalog[parcel.parcel_id] = {
                 "label": f"{platform_id} · #{number:02d}",
                 "origin": parcel.origin_platform_id,
+                "parcel_type": parcel.parcel_type.value, "capacity_units": parcel.capacity_units,
+                "road_node_id": parcel.road_node_id, "station_id": parcel.dispatch_station_id,
                 "point": _point(parcel.location),
                 "arrival_s": parcel.arrival_time_s,
                 "deadline_s": parcel.deadline_s,
@@ -507,28 +533,12 @@ class _DemoStageReporter:
         self.notify(min(60, self.completed * 10), labels.get(stage_id, stage_id) + " complete")
 
 
-def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[str, Any]:
-    """Compute one selected episode and serialize its actual process."""
-    config = build_config(settings)
-    primary = settings.get("primary_platform", config.platform_ids[0])
-    policy = settings["algorithm"]
-    if primary not in config.platform_ids or policy not in POLICIES:
-        raise ValueError("Select one target platform and supported algorithm")
-    if policy == "rl-capa" and config.auction.sharing_rate > 1.0 - FIRST_LAYER_SHARE:
-        raise ValueError("DAPA requires cooperation sharing rate ≤ 0.7 (μ1 = 0.3)")
-    seed = int(settings["seed"])
-    split = DatasetSplit(settings.get("split", "test"))
-    if progress:
-        progress(0, "Preparing scenario")
-    prepared = prepare_environment_split(
-        config, split, stage_reporter=_DemoStageReporter(progress) if progress else None,
-        station_reference_source_file=(config.stations.reference_source_file
-                                       if settings["dataset"] != "synthetic" else None),
-    )
-    environment = None
-    try:
-        catalog = _catalog(prepared, primary)
-        geography = prepared_geography(prepared)
+class _TargetSession:
+    """Run the selected policy on its origin platform and keep partners local."""
+
+    def __init__(self, config, prepared, seed, primary, policy, catalog, tokens):
+        self.primary = primary
+        self.batch_processing_time_s_by_platform = dict.fromkeys(config.platform_ids, 0.0)
         session = None
         registry = builtin_algorithms()
         if policy in {"rl-capa", "impgta", "mra"}:
@@ -542,8 +552,6 @@ def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[s
         else:
             ramcom = RamCOMPolicy(primary, config, prepared.road_network,
                                  (item["fare"] for item in catalog.values() if item["origin"] == primary), seed)
-        trace = _empty_trace()
-        trace["primary"] = primary
         if policy in {"impgta", "mra"}:
             kwargs = dict(build_baseline_components(policy, config, prepared, random_seed=seed).environment_kwargs())
         else:
@@ -555,13 +563,7 @@ def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[s
             matchers[primary] = greedy
         elif policy == "ramcom":
             matchers[primary] = RamCOMLocalMatcher(primary, seed)
-        kwargs["local_matchers"] = {
-            platform: _RecordingMatcher(matcher, trace) for platform, matcher in matchers.items()
-        }
-        kwargs["release_sanitizers"] = {
-            platform: _RecordingSanitizer(sanitizer, trace)
-            for platform, sanitizer in kwargs["release_sanitizers"].items()
-        }
+        kwargs["local_matchers"] = matchers
         capa = policy == "rl-capa"
         if capa:
             parcels = {
@@ -570,7 +572,7 @@ def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[s
                 for parcel in dataset.pickup_parcels
             }
             kwargs["cross_bidders"] = {
-                platform: CAPABidder(platform, primary, parcels, trace["tokens"],
+                platform: CAPABidder(platform, primary, parcels, tokens,
                                      prepared.road_network, prepared.station_index,
                                      config.auction.sharing_rate)
                 for platform in config.platform_ids
@@ -581,7 +583,7 @@ def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[s
                        for parcel in data.pickup_parcels}
             offers = {}
             kwargs["cross_bidders"] = {
-                platform: RamCOMBidder(platform, primary, parcels, trace["tokens"],
+                platform: RamCOMBidder(platform, primary, parcels, tokens,
                                       prepared.road_network, offers)
                 for platform in config.platform_ids
             }
@@ -591,182 +593,360 @@ def run_demo(settings: dict[str, Any], progress=None, batch_sink=None) -> dict[s
             partner = next(platform for platform in config.platform_ids if platform != primary)
             mode = getattr(kwargs["cross_bidders"][partner], "cross_selection_mode", "auction")
             kwargs["cross_bidders"][primary] = _NoBidder(primary, mode)
+        self.services = kwargs
+        self.policy = policy
+        self.session = session
+        if policy == "greedy":
+            self.greedy = greedy
+        elif policy == "ramcom":
+            self.ramcom = ramcom
+
+    def environment_kwargs(self):
+        return self.services
+
+    def decide(self, platform_id, observation, config):
+        if platform_id != self.primary:
+            return PlatformActionBatch(
+                frame=observation.frame, platform_id=platform_id,
+                decisions=tuple(
+                    ParcelDecision(parcel_id=parcel.parcel_id, action=ParcelAction.LOCAL)
+                    for parcel in observation.waiting_pickups
+                ),
+            )
+        started = perf_counter()
+        if self.session is not None:
+            action = self.session.decide(platform_id, observation, config)
+        elif self.policy == "greedy":
+            action = self.greedy.decide(build_neutral_greedy_context(observation=observation, config=config))
+        else:
+            action = self.ramcom.decide(observation)
+        self.batch_processing_time_s_by_platform[platform_id] = perf_counter() - started
+        return action
+
+
+def _frame_events(frame, initial, facts, actions, result, assignments):
+    """Keep engine times and ledger deltas separate from the display stages."""
+    events = []
+    batch = frame["batch"]
+    decision_time = frame["decision_time_s"]
+    end_time = frame["time_s"]
+
+    def emit(kind, stage, sim_time_s, **fields):
+        events.append(dict(type=kind, stage=stage, frame=batch, sim_time_s=sim_time_s, **fields))
+
+    def transitions(source, stage):
+        for event in source.lifecycle:
+            value = asdict(event)
+            if event.serving_platform_id and event.parcel_id in assignments:
+                value["assignment_id"] = assignments[event.parcel_id][0]
+            emit("lifecycle", stage, event.event_time_s, **value)
+        for event in source.dynamics:
+            value = asdict(event)
+            value["platform_id"] = frame["after"]["vehicles"][event.vehicle_id]["platform"]
+            if event.parcel_id in assignments:
+                value["assignment_id"] = assignments[event.parcel_id][0]
+            emit("dynamics", stage, event.event_time_s, **value)
+
+    if initial is not None:
+        transitions(initial, "workload")
+    for platform, action in actions.items():
+        for decision in action.decisions:
+            emit("decision", "parcel", decision_time, origin_platform_id=platform,
+                 parcel_id=decision.parcel_id, action=decision.action.name)
+    for parcel_id, values in frame["details"].items():
+        for key in ("local_options", "local_matches", "auction_attempts", "intent_candidates",
+                    "courier_bids", "platform_bids", "valid_bids", "awards"):
+            for entry in values.get(key, ()):
+                emit(key, "local" if key.startswith("local_") else "auction", decision_time,
+                     **{**entry, "parcel_id": parcel_id})
+    for item in facts.assignments:
+        assignments[item.parcel_id] = (item.assignment_id, batch)
+        emit("assignment", "settlement", item.committed_time_s, **asdict(item))
+    transitions(facts, "settlement")
+    for vehicle_id, distance in facts.distance_km_by_vehicle.items():
+        emit("distance", "settlement", end_time, vehicle_id=vehicle_id,
+             platform_id=frame["after"]["vehicles"][vehicle_id]["platform"], distance_km=distance)
+    parcels = {
+        receipt.assignment_id: receipt.parcel_id
+        for platform in result.platform_results.values()
+        for receipt in platform.origin_assignment_receipts
+    }
+    for platform_id, platform in result.platform_results.items():
+        for item in platform.decision_outcomes:
+            emit("outcome", "settlement", decision_time, **{**asdict(item), "action": item.action.name})
+        for item in platform.item_economic_attributions:
+            emit("item_economic_attribution", "settlement", item.committed_time_s,
+                 **{**asdict(item), "action": item.action.name})
+        for item in platform.origin_assignment_receipts:
+            assignment_frame = assignments[item.parcel_id][1]
+            emit("origin_receipt", "settlement", item.committed_time_s, **asdict(item),
+                 origin_platform_id=platform_id, assignment_frame=assignment_frame)
+            if item.parcel_id in frame["details"]:
+                frame["details"][item.parcel_id]["origin_receipt"]["assignment_frame"] = assignment_frame
+        for item in platform.serving_assignment_receipts:
+            emit("serving_receipt", "settlement", item.committed_time_s, **asdict(item),
+                 parcel_id=parcels[item.assignment_id])
+        for item in platform.release_resolutions:
+            emit("release_resolution", "settlement", item.resolved_time_s, **asdict(item))
+        delta = platform.ledger_delta
+        emit("ledger_delta", "settlement", end_time, **asdict(delta),
+             delta_profit=platform_profit_total(platform_profit_breakdown(delta)))
+    emit("batch_timing", "settlement", end_time, bpt_s=frame["record"]["bpt_s"],
+         has_target_batch=frame["record"]["has_target_batch"])
+    return events
+
+
+class _ReplayObserver:
+    """Record one frame per physical step for the demo and workbench."""
+
+    def __init__(self, config, prepared, primary, meta, catalog, geography,
+                 on_start, batch_sink, progress):
+        self.config = config
+        self.primary = primary
+        self.platforms = (primary,) if primary else config.platform_ids
+        self.road = prepared.road_network
+        self.path_cache = {}
+        self.assignments = {}
+        self.meta = meta
+        self.catalog = catalog
+        self.geography = geography
+        self.on_start = on_start
+        self.batch_sink = batch_sink
+        self.progress = progress
+        self.steps = []
+        self.batches = []
+        self.trace = _empty_trace()
+        self.trace["primary"] = primary
+        self.pickups = {
+            platform: tuple(item.parcel_id for item in prepared.task_partition.datasets[platform].pickup_parcels)
+            for platform in self.platforms
+        }
+
+    def instrument(self, services):
+        kwargs = dict(services)
+        if "local_matcher" in kwargs:
+            self.matchers = build_local_matchers(self.config.platform_ids, kwargs.pop("local_matcher"))
+        else:
+            self.matchers = kwargs["local_matchers"]
+        kwargs["local_matchers"] = {
+            platform: _RecordingMatcher(matcher, self.trace) for platform, matcher in self.matchers.items()
+        }
+        kwargs["release_sanitizers"] = {
+            platform: _RecordingSanitizer(sanitizer, self.trace)
+            for platform, sanitizer in kwargs["release_sanitizers"].items()
+        }
         kwargs["cross_bidders"] = {
-            platform: _RecordingBidder(bidder, trace)
+            platform: _RecordingBidder(bidder, self.trace)
             for platform, bidder in kwargs["cross_bidders"].items()
         }
-        kwargs["auctioneer"] = _RecordingAuctioneer(kwargs["auctioneer"], trace)
-        environment = Environment.from_prepared(config=config, prepared=prepared, **kwargs)
-        observations = environment.reset(seed)
-        path_cache = {}
-        frame_total = ceil((config.simulation.end_time_s - config.simulation.start_time_s) / config.simulation.step_size_s)
-        steps: list[dict[str, Any]] = []
-        batches: list[dict[str, Any]] = []
-        batch = 0
-        while not environment.done:
-            batch += 1
-            before = _world_snapshot(environment, prepared.road_network, path_cache, primary)
-            decision_time = environment.current_time_s
-            batch_parcels = [pid for pid, state in before["parcels"].items()
-                             if state["status"] in {"waiting", "cross_pool", "public_this_step"}]
-            for key, value in trace.items():
-                if isinstance(value, list) or isinstance(value, dict):
-                    value.clear()
-            trace["timing_s"].update(local=0.0, auction=0.0)
-            actions = {}
-            for platform in config.platform_ids:
-                if platform != primary:
-                    actions[platform] = PlatformActionBatch(
-                        frame=observations[platform].frame,
-                        platform_id=platform,
-                        decisions=tuple(
-                            ParcelDecision(parcel_id=parcel.parcel_id, action=ParcelAction.LOCAL)
-                            for parcel in observations[platform].waiting_pickups
-                        ),
-                    )
-                else:
-                    started = perf_counter()
-                    if session is not None:
-                        actions[platform] = session.decide(platform, observations[platform], config)
-                    elif policy == "greedy":
-                        actions[platform] = greedy.decide(build_neutral_greedy_context(
-                            observation=observations[platform], config=config))
-                    else:
-                        actions[platform] = ramcom.decide(observations[platform])
-                    trace["timing_s"]["policy"] = perf_counter() - started
-            decisions = {
-                decision.parcel_id: decision.action.name
-                for decision in actions[primary].decisions
+        kwargs["auctioneer"] = _RecordingAuctioneer(kwargs["auctioneer"], self.trace)
+        return kwargs
+
+    def on_reset(self, environment):
+        self.before = _world_snapshot(environment, self.road, self.path_cache, self.primary)
+        self.initial = environment.last_events
+        if self.on_start is not None:
+            self.on_start(self.meta, self.catalog, self.geography)
+
+    def _local_evidence(self):
+        thresholds = {}
+        checks = {}
+        for platform in self.platforms:
+            matcher = self.matchers[platform]
+            if isinstance(matcher, GreedyParcelPolicy):
+                self.trace["local_options"].extend(matcher.last_candidate_pairs)
+            elif isinstance(matcher, BaselineLocalMatcher):
+                algorithm = matcher._algorithm
+                if algorithm.method.value == "rl-capa":
+                    self.trace["local_options"].extend(algorithm.last_candidate_pairs)
+                    thresholds[platform] = algorithm.last_threshold if isfinite(algorithm.last_threshold) else None
+                    checks.update(algorithm.last_no_local_checks)
+        if self.primary and self.meta["algorithm"] == "ramcom":
+            thresholds[self.primary] = self.session.ramcom.threshold
+        return thresholds, checks
+
+    def _record(self, after, metrics, actions, batch, decision_time, end_time, mean_bpt):
+        archive = {}
+        breakdowns = {}
+        totals = {}
+        all_states = []
+        for platform, parcel_ids in self.pickups.items():
+            own = [after["parcels"][pid] for pid in parcel_ids]
+            all_states.extend(own)
+            matched = [state for state in own if state["serving_platform"]]
+            ledger = metrics.platform_profit_breakdowns[platform].to_dict()
+            breakdowns[platform] = ledger
+            totals[platform] = float(metrics.ledger_totals_by_platform[platform])
+            choices = actions[platform].decisions
+            archive[platform] = {
+                "total": len(own),
+                "pending": sum(state["status"] in {"waiting", "cross_pool", "public_this_step"} for state in own),
+                "local_processed": sum(item.action is ParcelAction.LOCAL for item in choices),
+                "cross_processed": sum(item.action is ParcelAction.RELEASE for item in choices),
+                "matched": len(matched),
+                "local_matched": sum(state["serving_platform"] == platform for state in matched),
+                "cross_matched": sum(state["serving_platform"] != platform for state in matched),
+                "profit": totals[platform], "local_profit": ledger["local_utility_amount"],
+                "cross_profit": ledger["origin_cross_utility_amount"],
+                "serving_profit": ledger["serving_cross_utility_amount"],
+                "dropoff_profit": ledger["dropoff_operational_utility_amount"],
             }
-            thresholds = {}
-            if policy == "rl-capa":
-                algorithm = session.policies[primary]._algorithm
-                trace["local_options"].extend(algorithm.last_candidate_pairs)
-                thresholds[primary] = (algorithm.last_threshold
-                                       if isfinite(algorithm.last_threshold) else None)
-                no_local_checks = dict(algorithm.last_no_local_checks)
-            elif policy == "greedy":
-                trace["local_options"].extend(greedy.last_candidate_pairs)
-            elif policy == "ramcom":
-                thresholds[primary] = ramcom.threshold
-            result = environment.step(actions)
-            after = _world_snapshot(environment, prepared.road_network, path_cache, primary)
-            metrics = environment.metrics
-            details = {pid: value for pid, value in _trace_for_frame(trace, result).items()
-                       if pid in catalog}
-            if policy == "rl-capa":
-                for parcel_id, checks in no_local_checks.items():
-                    details.setdefault(parcel_id, {})["no_local_checks"] = checks
-            for platform_result in result.platform_results.values():
-                for receipt in platform_result.serving_assignment_receipts:
-                    for parcel_id, item in details.items():
-                        origin = item.get("origin_receipt")
-                        if origin and origin["assignment_id"] == receipt.assignment_id:
-                            item["serving_receipt"] = {
-                                "platform": receipt.serving_platform_id,
-                                "vehicle_id": receipt.vehicle_id,
-                                "utility": float(receipt.winner_utility_amount),
-                                "payment": float(receipt.cooperation_fee_amount),
-                            }
-            totals = {key: float(value) for key, value in metrics.ledger_totals_by_platform.items()}
-            breakdowns = {primary: metrics.platform_profit_breakdowns[primary].to_dict()}
-            platform_archive = {}
-            for platform in (primary,):
-                own = [state for pid, state in after["parcels"].items()
-                       if catalog[pid]["origin"] == platform]
-                matched = [state for state in own if state["serving_platform"]]
-                ledger = breakdowns[platform]
-                platform_archive[platform] = {
-                    "pending": sum(state["status"] in {"waiting", "cross_pool", "public_this_step"}
-                                   for state in own),
-                    "local_processed": sum(value == "LOCAL" for pid, value in decisions.items()
-                                           if catalog[pid]["origin"] == platform),
-                    "cross_processed": sum(value == "RELEASE" for pid, value in decisions.items()
-                                           if catalog[pid]["origin"] == platform),
-                    "matched": len(matched),
-                    "local_matched": sum(state["serving_platform"] == platform for state in matched),
-                    "cross_matched": sum(state["serving_platform"] != platform for state in matched),
-                    "profit": totals[platform],
-                    "local_profit": ledger["local_utility_amount"],
-                    "cross_profit": ledger["origin_cross_utility_amount"],
-                    "dropoff_profit": ledger["dropoff_operational_utility_amount"],
-                }
-            own_states = [state for pid, state in after["parcels"].items()
-                          if catalog[pid]["origin"] == primary]
-            matched = [state for state in own_states if state["serving_platform"]]
-            record = {
-                "batch": batch,
-                "decision_time_s": decision_time,
-                "time_s": environment.current_time_s,
-                "waiting": sum(state["status"] in {"waiting", "cross_pool", "public_this_step"}
-                               for state in own_states),
-                "assigned": len(matched),
-                "expired": sum(state["status"] == "expired" for state in own_states),
-                "total": sum(item["origin"] == primary for item in catalog.values()),
-                "collected": sum(state["status"] in {"collected", "unloaded"} for state in own_states),
-                "unloaded": sum(state["status"] == "unloaded" for state in own_states),
-                "local_count": platform_archive[primary]["local_matched"],
-                "cross_count": platform_archive[primary]["cross_matched"],
-                "profit": totals[primary],
-                "profit_by_platform": {primary: totals[primary]},
-                "bpt_s": sum(trace["timing_s"].values()) if actions[primary].decisions else 0.0,
-                "has_target_batch": bool(actions[primary].decisions),
-                "platform_archive": platform_archive,
-                "ledger_breakdown_by_platform": breakdowns,
-            }
-            batches.append(record)
-            prior_metrics = batches[-2] if len(batches) > 1 else {
-                **record, "assigned": 0, "expired": 0, "collected": 0,
-                "unloaded": 0, "local_count": 0, "cross_count": 0,
-                "profit": 0.0, "profit_by_platform": {primary: 0.0},
-                "platform_archive": {primary: {
-                    "local_profit": 0.0, "cross_profit": 0.0, "dropoff_profit": 0.0,
-                }},
-            }
-            frame = {
-                "batch": batch, "decision_time_s": decision_time,
-                "time_s": record["time_s"], "before": before, "after": after,
-                "batch_parcels": [pid for pid in batch_parcels if catalog[pid]["origin"] == primary],
-                "thresholds": thresholds, "decisions": decisions, "details": details,
-                "record": record, "prior_metrics": prior_metrics,
-            }
-            if batch_sink is None:
-                steps.extend(steps_from_frame(frame))
-            else:
-                batch_sink(frame)
-            observations = result.next_platform_observations
-            if progress:
-                progress(60 + 35 * min(batch, frame_total) / frame_total,
-                         f"Simulating frame {batch} / {frame_total}")
-        analysis_batches = [item for item in batches if item["decision_time_s"] < config.dataset.arrival_window_end_s]
-        final = analysis_batches[-1]
-        if progress:
-            progress(98, "Preparing replay")
+        active = any(actions[platform].decisions for platform in self.platforms)
+        if self.primary:
+            mean_bpt = (self.session.batch_processing_time_s_by_platform[self.primary]
+                        + fsum(self.trace["timing_s"].values()))
         return {
-            "meta": {
-                "dataset": settings["dataset"], "split": split.value, "seed": seed,
-                "analysis_end_s": config.dataset.arrival_window_end_s,
-                "platforms": list(config.platform_ids), "algorithm": policy,
-                "matcher": policy if session is not None else "greedy" if policy == "greedy" else "ramcom",
-                "mechanism": ("dapa" if capa else "ramcom" if policy == "ramcom" else
-                              "pool-random-fixed" if policy in {"mra", "impgta"} else "paper"),
-                "primary_platform": primary,
-                "settings": settings, "source": "computed",
-            },
-            "catalog": catalog, "geography": geography, "steps": steps, "batches": batches,
+            "batch": batch, "decision_time_s": decision_time, "time_s": end_time,
+            "waiting": sum(item["pending"] for item in archive.values()),
+            "assigned": sum(item["matched"] for item in archive.values()),
+            "expired": sum(state["status"] == "expired" for state in all_states),
+            "total": len(all_states),
+            "collected": sum(state["status"] in {"collected", "unloaded"} for state in all_states),
+            "unloaded": sum(state["status"] == "unloaded" for state in all_states),
+            "local_count": sum(item["local_matched"] for item in archive.values()),
+            "cross_count": sum(item["cross_matched"] for item in archive.values()),
+            "profit": fsum(totals.values()), "profit_by_platform": totals,
+            "bpt_s": mean_bpt if active else 0.0, "has_target_batch": active,
+            "platform_archive": archive, "ledger_breakdown_by_platform": breakdowns,
+        }
+
+    def on_frame(self, environment, actions, result, record):
+        batch = record["batch"]
+        decision_time = result.frame.current_time_s
+        after = _world_snapshot(environment, self.road, self.path_cache, self.primary)
+        thresholds, checks = self._local_evidence()
+        details = {pid: value for pid, value in _trace_for_frame(self.trace, result).items()
+                   if pid in self.catalog}
+        for parcel_id, count in checks.items():
+            details.setdefault(parcel_id, {})["no_local_checks"] = count
+        current = self._record(after, environment.metrics, actions, batch, decision_time,
+                               environment.current_time_s, record["mean_bpt_s"])
+        frame = {
+            "batch": batch, "decision_time_s": decision_time, "time_s": current["time_s"],
+            "before": self.before, "after": after,
+            "batch_parcels": [pid for pid, state in self.before["parcels"].items()
+                              if state["status"] in {"waiting", "cross_pool", "public_this_step"}],
+            "thresholds": thresholds, "details": details,
+            "decisions": {decision.parcel_id: decision.action.name for platform in self.platforms
+                          for decision in actions[platform].decisions},
+            "record": current,
+            "prior_metrics": self.batches[-1] if self.batches else _initial_record(current, self.before),
+        }
+        frame["events"] = _frame_events(frame, self.initial, environment.last_events,
+                                        actions, result, self.assignments)
+        self.initial = None
+        self.batches.append(current)
+        if self.batch_sink:
+            self.batch_sink(frame)
+        else:
+            self.steps.extend(steps_from_frame(frame))
+        self.before = after
+        for value in self.trace.values():
+            if isinstance(value, (list, dict)):
+                value.clear()
+        self.trace["timing_s"].update(local=0.0, auction=0.0)
+        if self.progress:
+            total = self.meta["frame_count"]
+            self.progress(60 + 35 * min(batch, total) / total, f"Simulating frame {batch} / {total}")
+
+    def replay(self):
+        included = [item for item in self.batches if item["decision_time_s"] < self.meta["analysis_end_s"]]
+        final = included[-1]
+        timings = [item["bpt_s"] for item in included if item["has_target_batch"]]
+        return {
+            "meta": self.meta, "catalog": self.catalog, "geography": self.geography,
+            "steps": self.steps, "batches": self.batches,
             "summary": {
                 **final,
                 "assignment_rate": final["assigned"] / final["total"] if final["total"] else 0.0,
-                "bpt_s": sum(item["bpt_s"] for item in analysis_batches if item["has_target_batch"])
-                         / max(1, sum(item["has_target_batch"] for item in analysis_batches)),
+                "bpt_s": fsum(timings) / len(timings) if timings else 0.0,
                 "ledger_breakdown": final["ledger_breakdown_by_platform"],
                 "flow_step_index": final["batch"] * len(STAGES) - 1,
             },
         }
+
+
+def _initial_record(record, before):
+    archive = {}
+    for platform, values in record["platform_archive"].items():
+        archive[platform] = {**dict.fromkeys(values, 0), "total": values["total"]}
+    return {
+        **dict.fromkeys(record, 0), "total": record["total"],
+        "time_s": record["decision_time_s"], "decision_time_s": record["decision_time_s"],
+        "waiting": sum(state["status"] == "waiting" for state in before["parcels"].values()),
+        "platform_archive": archive, "profit_by_platform": dict.fromkeys(archive, 0.0),
+        "ledger_breakdown_by_platform": {p: dict.fromkeys(values, 0.0)
+                                         for p, values in record["ledger_breakdown_by_platform"].items()},
+    }
+
+
+def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_sink, progress):
+    """Record the same physical frame loop as CLI evaluation and training."""
+    seed = int(settings["seed"])
+    policy = settings["algorithm"]
+    target = factory is None
+    primary = settings.get("primary_platform", config.platform_ids[0]) if target else None
+    if target:
+        if primary not in config.platform_ids or policy not in POLICIES:
+            raise ValueError("Select one target platform and supported algorithm")
+        if policy == "rl-capa" and config.auction.sharing_rate > 1.0 - FIRST_LAYER_SHARE:
+            raise ValueError("DAPA requires cooperation sharing rate ≤ 0.7 (μ1 = 0.3)")
+        matcher = policy
+        mechanism = {"rl-capa": "dapa", "ramcom": "ramcom", "greedy": "paper"}.get(policy, "pool-random-fixed")
+    else:
+        matcher = settings.get("local_matcher")
+        mechanism = settings.get("cross_mechanism")
+    simulation = config.simulation
+    meta = {
+        "dataset": settings["dataset"], "split": prepared.dataset_split.value, "seed": seed,
+        "analysis_end_s": config.dataset.arrival_window_end_s if target else simulation.end_time_s,
+        "frame_count": ceil((simulation.end_time_s - simulation.start_time_s) / simulation.step_size_s),
+        "platforms": list(config.platform_ids), "algorithm": policy, "matcher": matcher,
+        "mechanism": mechanism, "primary_platform": primary,
+        "mode": "target_platform_demo" if target else settings["mode"],
+        "settings": settings, "source": "computed",
+    }
+    catalog = _catalog(prepared, primary)
+    observer = _ReplayObserver(config, prepared, primary, meta, catalog, prepared_geography(prepared),
+                               on_start, batch_sink, progress)
+
+    def create(current, isolated, run_seed):
+        if target:
+            session = _TargetSession(current, isolated, run_seed, primary, policy, catalog, observer.trace["tokens"])
+        else:
+            session = factory(current, isolated, run_seed)
+        observer.session = session
+        return session
+
+    run_episode(config, prepared, create, seed=seed, method=policy, observer=observer)
+    if progress:
+        progress(98, "Preparing replay")
+    return observer.replay()
+
+
+def prepare_demo(settings, progress=None):
+    config = build_config(settings)
+    if progress:
+        progress(0, "Preparing scenario")
+    prepared = prepare_environment_split(
+        config, DatasetSplit(settings.get("split", "test")),
+        stage_reporter=_DemoStageReporter(progress) if progress else None,
+        station_reference_source_file=(config.stations.reference_source_file
+                                       if settings["dataset"] != "synthetic" else None),
+    )
+    return config, prepared
+
+
+def run_demo(settings: dict[str, Any], progress=None, batch_sink=None, *,
+             scenario=None, on_start=None) -> dict[str, Any]:
+    """Compute one selected episode and serialize its actual process."""
+    config, prepared = scenario if scenario is not None else prepare_demo(settings, progress)
+    try:
+        return run_prepared_replay(settings, config, prepared, factory=None, on_start=on_start,
+                                   batch_sink=batch_sink, progress=progress)
     finally:
-        if environment is not None:
-            environment.close()
-        prepared.road_network.close()
+        if scenario is None:
+            prepared.road_network.close()
 
 
 def run_comparison(settings: dict[str, Any], progress=None) -> dict[str, Any]:

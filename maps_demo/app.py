@@ -674,8 +674,11 @@ def batch_pages(reference: dict | None, index: int | None, algorithm: str | None
     if not run:
         return 1, ""
     step = run["steps"][max(0, min(int(index or 0), len(run["steps"]) - 1))]
-    count = (len(step["batch_parcels"]) + 24) // 25
-    return max(1, count), f"25 parcels per page · {len(step['batch_parcels']):,} in batch"
+    parcels = len(step["batch_parcels"])
+    receipts = len(_pickup_receipts(step))
+    count = (max(parcels, receipts) + 24) // 25
+    note = f"25 per page · {parcels:,} in batch"
+    return max(1, count), note + (f" · {receipts:,} pickup receipts" if receipts else "")
 
 
 @app.callback(
@@ -737,15 +740,23 @@ def _stage_strip(stage: str, batch: int) -> list[html.Div]:
             for index, (number, english, description) in enumerate(STAGE_LABELS.values())]
 
 
+def _pickup_receipts(step: dict[str, Any]) -> list[tuple[str, dict]]:
+    if step["stage"] != "settlement":
+        return []
+    return [(pid, values["origin_receipt"]) for pid, values in step["details"].items()
+            if values.get("origin_receipt")]
+
+
 def _batch_detail(run: dict[str, Any], index: int, page: int = 1) -> Any:
     step = run["steps"][index]
     stage_index = STAGES.index(step["stage"])
     catalog = run["catalog"]
     batch_ids = sorted(step.get("batch_parcels", []),
                        key=lambda parcel_id: parcel_id not in step["decisions"])
-    if not batch_ids:
+    receipts = _pickup_receipts(step)
+    if not batch_ids and not receipts:
         return html.P("No pickup parcels await a decision in this batch.", className="muted")
-    page_count = (len(batch_ids) + 24) // 25
+    page_count = (max(len(batch_ids), len(receipts)) + 24) // 25
     page = max(1, min(int(page or 1), page_count))
     displayed_ids = batch_ids[(page - 1) * 25:page * 25]
     rows = []
@@ -808,7 +819,7 @@ def _batch_detail(run: dict[str, Any], index: int, page: int = 1) -> Any:
             ["Parcel", "Origin", "Status", "Pool action", "Local match", "Cross match"], rows
         )),
     ]
-    if stage_index >= 2:
+    if stage_index >= 2 and displayed_ids:
         candidate_rows = []
         for parcel_id in displayed_ids:
             detail = step["details"].get(parcel_id, {})
@@ -838,7 +849,7 @@ def _batch_detail(run: dict[str, Any], index: int, page: int = 1) -> Any:
                 candidate_rows,
             )) if candidate_rows else html.P("No feasible local candidates on this page.", className="muted"),
         ]))
-    if stage_index >= 3:
+    if stage_index >= 3 and displayed_ids:
         auctions = []
         for parcel_id in displayed_ids:
             detail = step["details"].get(parcel_id, {})
@@ -908,23 +919,22 @@ def _batch_detail(run: dict[str, Any], index: int, page: int = 1) -> Any:
             *auctions,
         ]) if auctions else html.P("No auction attempts on this page.",
                                    className="muted"))
-    if stage_index >= 4:
+    receipt_page = receipts[(page - 1) * 25:page * 25]
+    if receipt_page:
         settlements = []
-        for parcel_id in displayed_ids:
-            detail = step["details"].get(parcel_id, {})
-            receipt = detail.get("origin_receipt")
-            if receipt:
-                settlements.append([
-                    catalog[parcel_id]["label"],
-                    detail.get("outcome", "Assigned"),
-                    f"{receipt['utility']:.3f}",
-                    f"{receipt['payment']:.3f}" if receipt["payment"] is not None else "—",
-                ])
-        if settlements:
-            sections.append(html.Div(className="trace-section", children=[
-                html.H4("Batch settlement"),
-                _table(["Parcel", "Outcome", "Origin utility", "Cross payment"], settlements),
-            ]))
+        for parcel_id, receipt in receipt_page:
+            serving = step["details"][parcel_id].get("serving_receipt")
+            settlements.append([
+                catalog[parcel_id]["label"],
+                receipt.get("assignment_frame", "—"),
+                f"{serving['platform']} / {courier_label(serving['vehicle_id'])}" if serving else "—",
+                f"{receipt['utility']:.3f}",
+                f"{receipt['payment']:.3f}" if receipt["payment"] is not None else "—",
+            ])
+        sections.append(html.Div(className="trace-section", children=[
+            html.H4("Pickup receipts"),
+            _table(["Parcel", "Assigned batch", "Service", "Origin utility", "Cross payment"], settlements),
+        ]))
     return sections
 
 
