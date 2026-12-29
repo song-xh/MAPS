@@ -97,6 +97,14 @@ def discard_preview(key: str) -> dict:
     return {"discarded": assets.discard_preview(home(), key)}
 
 
+@app.get("/api/assets/{key}/quality.json")
+def quality_report(key: str):
+    path = home() / "assets" / key / "quality.json"
+    if not path.is_file():
+        raise HTTPException(404, "Quality report unavailable")
+    return FileResponse(path, filename=f"quality-{key}.json")
+
+
 @app.delete("/api/assets/{key}")
 def remove(key: str):
     used = any(

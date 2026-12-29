@@ -186,6 +186,7 @@ def test_cancel_preview_preserves_source_and_reused_registration(import_client, 
     route = "/api/imports/networks/preview"
     draft = import_client.post(route, json=options).json()
     draft_url = f"/api/imports/{draft['id']}"
+    assert import_client.get(f"/api/assets/{draft['id']}/quality.json").status_code == 404
     assert import_client.delete(draft_url).json() == {"discarded": True}
     assert not Path(draft["path"]).parent.exists()
     assert import_client.post(draft_url + "/confirm").status_code == 422
@@ -195,6 +196,7 @@ def test_cancel_preview_preserves_source_and_reused_registration(import_client, 
     assert saved["version"] == 1
     saved_url = f"/api/imports/{saved['id']}"
     assert import_client.post(saved_url + "/confirm").is_success
+    assert import_client.get(f"/api/assets/{saved['id']}/quality.json").json() == saved
     reused = import_client.post(route, json=options).json()
     assert reused["registered"] and reused["reused"] and reused["id"] == saved["id"]
     assert import_client.delete(saved_url).json() == {"discarded": False}
@@ -203,6 +205,7 @@ def test_cancel_preview_preserves_source_and_reused_registration(import_client, 
 
 def test_only_registered_dataset_prevents_removing_network(import_client, tmp_path):
     sample = import_client.post("/api/sample").json()
+    assert import_client.get(f"/api/assets/{sample['id']}/quality.json").json() == sample
     network = sample["network"]
     source = tmp_path / "draft.csv"
     source.write_bytes((SAMPLE / "orders.csv").read_bytes())

@@ -7,6 +7,7 @@ import {
   Check,
   Cpu,
   Database,
+  Download,
   FileCheck2,
   FileUp,
   Map,
@@ -499,6 +500,13 @@ export function Assets({ create }: { create: Create }) {
             <div className="between">
               <h2>{selected.name}</h2>
               <div className="row">
+                {!selected.builtin && (
+                  <Button asChild variant="outline" size="sm">
+                    <a href={'/api/assets/' + selected.id + '/quality.json'} download>
+                      <Download /> Quality report
+                    </a>
+                  </Button>
+                )}
                 {!selected.builtin && (
                   <Button
                     title="Remove version"

@@ -140,11 +140,14 @@ def preview_asset(root: Path, kind: str, options: dict) -> dict:
 
 def confirm(root: Path, key: str) -> dict:
     with database(root) as db:
-        row = db.execute("SELECT data FROM assets WHERE id=?", (key,)).fetchone()
+        row = db.execute("SELECT data FROM assets WHERE id=? AND kind IN ('datasets','networks')", (key,)).fetchone()
         if row is None:
             raise ValueError("Preview not found")
+        data = json.loads(row["data"])
+        report = root / "assets" / key / "quality.json"
+        report.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         db.execute("UPDATE assets SET registered=1 WHERE id=?", (key,))
-    return json.loads(row["data"])
+    return data
 
 
 def _remove_outputs(root: Path, keys: list[str]) -> None:
