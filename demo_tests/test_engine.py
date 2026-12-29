@@ -97,6 +97,7 @@ def test_ramcom_payment_and_sampled_acceptance_fit_mpcs_award():
         parcel_token="parcel", intent_token=token, bidder_platform_id=platform,
     )) for token, platform in (("low", "P2"), ("high", "P3")))
     award, = auction.settle((lot,), intents, None)
+    assert award.pricing_rule == "ramcom-v1"
     assert award.payment_amount == 2.0
     assert award.winner_platform_id == "P3"
     assert award.valid_bidder_count == 2

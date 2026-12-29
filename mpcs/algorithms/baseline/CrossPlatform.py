@@ -277,6 +277,7 @@ class FixedPaymentRegionalAuctioneer:
                     winner_intent_token=winner.intent_token,
                     winner_platform_id=winner.bidder_platform_id,
                     payment_amount=payment,
+                    pricing_rule="fixed-share-v1",
                     winner_bid_amount=winner.frozen_offer_amount,
                     valid_bidder_count=len(candidates),
                     decision_frame_id=lots_by_token[token].decision_frame_id,

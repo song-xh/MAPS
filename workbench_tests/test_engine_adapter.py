@@ -53,8 +53,14 @@ def test_observation_preserves_single_random_cross_selection(method):
         )
     finally:
         prepared.road_network.close()
-    replay = simulate(selected, lambda *_: None, lambda _: None, lambda *_: None)
+    frames = []
+    replay = simulate(selected, lambda *_: None, frames.append, lambda *_: None)
     assert direct["cross_assignments"] > 0
+    assignments = [e for f in frames for e in f["events"] if e["type"] == "assignment" and e["cross_economic_terms"]]
+    assert {e["economics_contract_version"] for e in assignments} == {"fixed-share-v1"}
+    for item in assignments:
+        terms = item["cross_economic_terms"]
+        assert terms["payment_amount"] == pytest.approx(terms["fare_amount"] * selected["sharing_rate"])
     for field in ("profit_by_platform", "local_assignments", "cross_assignments", "assignment_rate"):
         assert replay[field] == direct[field]
 
