@@ -1,0 +1,104 @@
+# MAPS experiment workbench
+
+Run a parcel-dispatch experiment, inspect individual decisions and compare methods on the same workload. The workbench uses the MPCS simulator and shares its experiment protocol with the CLI.
+
+## Start locally
+
+From the repository root, use Python 3.11 or newer and a Node.js toolchain compatible with Vite 7. These commands use PowerShell. On Linux and macOS, activate the environment with `source .venv/bin/activate`.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[workbench,demo,dev]"
+npm --prefix web ci
+npm --prefix web run build
+maps-workbench doctor
+maps-workbench start
+```
+
+Open [Experiments](http://127.0.0.1:8060/#experiments). Use `maps-workbench stop` in a second terminal to stop the local service. Set `--port` on both commands to use a different port. The default queue uses one local worker at a time. Use `start --workers 2` to allow two simultaneous runs. Workers continue when the browser closes.
+
+The production bundle in `maps_workbench/static/` includes the map renderer, charts and fonts. Synthetic and the bundled example work offline after installation. For UI development, keep the API running and use `npm --prefix web run dev`. Set `MAPS_API` to the service URL if it uses another port. Build the web bundle before building a wheel.
+
+The original `python -m maps_demo.app` demo and the research commands under `python -m mpcs --help` remain available. The [baseline](regression-baseline.md) documents the single-target reference run.
+
+## First experiment
+
+1. Choose **New experiment** and keep **Synthetic**. The default has four platforms, ten pickups and two couriers each. For a small geographic example use **Load bundled CSV + GraphML example**.
+2. In **Scenario**, set the arrival window, quotas, couriers, service radius, deadline, revenue share and frame interval. Enter comma-separated seeds to repeat every method on matched samples. A numeric quota caps the number of available orders of that type.
+3. In **Algorithms**, select Greedy and MRA. For a paired comparison set Greedy's cooperation mechanism to `pool-random`. The default Greedy paper auction gives a separate comparison group.
+4. Check the effective matcher, mechanism and run count in **Review**. Choose **Run experiment**. Each method and seed has its own ID, status, log and replay.
+5. In **Simulation**, select a parcel or courier, change layers, or search by entity ID. Expand a decision through Workload, Parcel, Local decision, Auction and Settlement. Use the frame, clock or profit chart to jump. Pause, step and speed affect observation. **Go live** follows newly available frames. **Cancel** stops the worker at a progress boundary.
+6. Open **Analysis** for platform ledgers, profit, assignments, physical service outcomes, flows, demand density and matched-seed results. **Export** downloads CSV, JSON or a standalone English HTML report. Individual charts offer PNG and SVG.
+7. **Reproduce** creates a new run with saved settings. **Retry** preserves the failed attempt and its diagnostics. **Copy configuration** opens a new editable experiment. **Details** includes the run log, inputs and raw events.
+
+### Use the same design in the CLI
+
+```powershell
+python -m mpcs experiment --spec examples/experiment.json
+```
+
+The [example](../examples/experiment.json) uses two methods and seeds 11 and 17. The command waits for completion and prints the experiment as JSON. Set `MAPS_HOME` or pass a matching `--output` to the CLI and `--home` to the service to share a different workspace. Imported asset IDs belong to that workspace.
+
+**Experiments → Import spec** reads a JSON design, applies the same defaults as the CLI and opens it for review. Download the editable `experiment.json` from **Details**. The per-run `snapshot.json` also includes resolved settings and environment metadata. API schemas are available at [OpenAPI](http://127.0.0.1:8060/openapi.json).
+
+## Evaluation profiles
+
+| Scope | Schedule | Default accounting |
+| --- | --- | --- |
+| All platforms | One method runs on every platform | All platforms over the full simulation, including time after arrivals close |
+| Target platform | The selected platform runs the method. Partners handle their own pickups locally and offer spare capacity | Target-origin pickups and target ledger through the arrival cutoff |
+| Mixed policies | One pool policy per platform, one shared local matcher and cooperation mechanism | All platforms over the full simulation |
+
+Greedy is the full fare-ordered dispatch method. The `greedy` local matcher in a mixed lineup handles local requests after pool decisions. The target RL-CAPA demonstration uses CAMA and DAPA. Joint RL-CAPA uses the research rules. PPO uses frozen weights. RamCOM is available in target mode. ImpGTA uses future orders. The hub lists supported modes and parameters for each method.
+
+## Import a network and orders
+
+In **Data Center**, choose **Road networks → Import network**. Select a GraphML file or supply the path of an MPCS compiled directory. GraphML needs longitude and latitude in EPSG:4326 and positive edge lengths in metres. The default attributes are `x`, `y` and `length_m` or `length`. Use **Field mapping** for different names. The importer keeps directed arcs, resolves parallel edges and retains the largest mutually reachable component. Review input and retained counts before confirming.
+
+Choose **Import orders** for that network. The network is fixed for the dataset version because each order stores its matched node. Import the orders against another network to test another mapping. Choose source files or enter local paths, one per line. Select a window, time zone, source coordinates and distance threshold. Review warnings, rejected rows, mapped samples and coverage. Confirm the version and choose **Use dataset**. Download the **Quality report** for either asset.
+
+CSV with a header and Parquet use these fields. See the [example rows](../maps_workbench/sample/orders.csv) and [example graph](../maps_workbench/sample/network.graphml).
+
+| Field | Accepted value |
+| --- | --- |
+| `order_id`, `platform_id` | Source order and owner identifiers |
+| `parcel_type` | `pickup` or `dropoff` |
+| `arrival_time` | Local clock time, ISO datetime or Unix seconds |
+| `longitude`, `latitude` | Coordinates in the selected CRS |
+| `fare_amount` | Nonnegative amount |
+| `capacity_units` | Positive integer, defaults to one if the column is absent |
+
+The built-in city entries read existing MPCS source directories. Chengdu supports train, validation and test. Shanghai and Shanghai 16 use test data. Missing city files appear as unavailable. Saved city replays are independently accessible in **Replay Library**.
+
+### Haikou sample
+
+Import `haikou.graphml` as EPSG:4326. Select **Haikou · 7 columns, no header** for orders. Choose `order_20170508` first and `order_20170509` second. Use Asia/Shanghai, 09:00–09:05, import seed 42, GCJ-02, a 1,000 m threshold and filtering. P1 and P2 represent the two source days aligned to the same local clock.
+
+Column two determines arrival. The importer reports reversed end times in column three, keeps anonymous rows with generated IDs and resolves duplicates. GCJ-02 is an inferred source CRS and can be changed before confirmation. The parcel type, fare and capacity are synthetic attributes derived from the import seed. The preview records their rules.
+
+The two files contain 519 rows in this window. Removing five duplicates leaves 514 orders. The directed network retains 10,321 of 10,397 nodes and 23,186 arcs. For a short run select ten pickups, two drop-offs and five couriers per platform, 20-second frames, a 720-second deadline, 4 km radius and 0.3 share. Run seeds 11 and 42 resample orders and fleets independently of the import seed.
+
+## Add a method or model
+
+In **Algorithm Hub**, select **Register plugin** and point to [examples/threshold_policy.py](../examples/threshold_policy.py). Choose **Verify & register**, then **Dry run** and **Use in experiment**. Set the minimum fare in the algorithm form. The example reads `runner.parameters` and supplies a JSON Schema in `ALGORITHMS`.
+
+A local module exports `register(runner)`. A plugin directory uses `plugin.py` or `__init__.py` at its root. Use relative imports for package helpers. Registration saves a versioned copy. The runner accepts existing policy and algorithm registrations, local matchers and cooperation mechanisms. Install external Python dependencies in the workbench environment. Import and execution run local Python code with the operator's permissions. Choose trusted sources.
+
+Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** with a local checkpoint path. Registration checks the model structure and platform IDs. Joint inference expects one state per platform. Mixed inference uses one learner checkpoint, one PPO platform, a supported local matcher and selected opponent policies. **Dry run** executes a small CPU inference. Training stays in the research CLI.
+
+## Interpret and retain results
+
+- OP sums local, cross-origin, cross-serving and drop-off ledger gains. Settlement and later pickup receipts share an assignment ID. Count the ledger increment once.
+- AR divides pickup commitments in the selected decision frames by sampled pickups for the selected origins over the whole run. Matched, collected, unloaded and delivered describe distinct events.
+- BPT averages decision processing time over nonempty batches in the evaluation profile. It varies with execution conditions. Physical travel is measured separately.
+- Time filters include the first decision timestamp and exclude the end. Platform filters select the corresponding origins, fleets and ledgers. Region and parcel type restrict parcel activity and demand density. The comparison table always uses each run's full evaluation window.
+- Comparison groups share the experiment, profile, target and cooperation mechanism. Statistics use the latest successful attempt per seed and the intersection of successful seeds across methods. With at least two pairs, reports show the sample standard deviation and two-sided 95% Student t interval. Missing seeds stay visible in the per-seed table.
+
+The default workspace is `output/workbench/`. SQLite stores the catalog and statuses. Asset directories hold normalized inputs and quality reports. Run directories hold the snapshot, progress, log, events, metrics, summary, shared geography and compressed ten-frame blocks. The first frame contains the initial fleet. Experiments using built-in CLI checkpoints preserve a separate copy of the weights. Keep the workspace and corresponding MPCS version together to reproduce results.
+
+## Limitations
+
+Built-in city experiments depend on the original local data and road files. Reproduction uses the installed code, with the original revision recorded in the snapshot. Legacy replays use their recorded batch statistics and expose only measures present in the archive. Their final physical frame can come after the target accounting cutoff. Short demonstrations verify functionality and provide too few seeds for general performance conclusions.
+
+For quick checks see [stage acceptance](../workflows/stage-acceptance.md) and [CLI and API validation](../workflows/experiment-validation.md).

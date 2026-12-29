@@ -1,0 +1,28 @@
+# Accept a workbench stage
+
+When a stage is ready to integrate, review its diff and run the tests for the affected behavior. From the repository root in PowerShell, set `$tests` to the relevant paths below. Use `@('workbench_tests')` once for an integrated release. Each invocation gets a fresh directory for fixtures, queues and worker artifacts.
+
+```powershell
+$tests = @('workbench_tests/test_baseline.py', 'workbench_tests/test_engine_adapter.py')
+$check = (New-Item -ItemType Directory -Path "output/stage-$([guid]::NewGuid())" -Force).FullName
+.venv/Scripts/python.exe -m pytest -q @tests --basetemp="$check/fixtures"
+if ($LASTEXITCODE) { throw "Inspect $check/fixtures" }
+```
+
+## Select the evidence
+
+**Engine and evaluation scope** — Use the two files above and `test_platform.py` under `workbench_tests/`. On [Synthetic Test, seed 11](../docs/regression-baseline.md), P1 has ten pickups. At 60 seconds Greedy assigns two locally and two across platforms, earning 51.0045. Rule-based RL-CAPA assigns five locally, earning 74.95. Both reach ten by frame four. The separate two-platform research fixture measures all six frames and four pickups. MRA earns 59.85 and ImpGTA 59.95.
+
+**Imports and routing** — Run `workbench_tests/test_imports.py`. The [Riverside sample](../maps_workbench/sample/orders.csv) covers 09:00–09:05. Seed 45, a 120-second deadline and all rows give six pickups and two drop-offs across North and South. The directed route from a to b measures 225 m. The reverse trip is longer.
+
+**Algorithms and execution** — Run `workbench_tests/test_algorithms.py` for plugins and frozen two-platform PPO inference. The fixture saves untrained weights to exercise loading. Run `workbench_tests/test_runs.py` for cancellation, retained failure details and a new run ID on reproduction. For changes spanning both entry points, use [experiment validation](experiment-validation.md).
+
+**Replay and analysis** — Run `workbench_tests/test_analysis.py`. Compare the P1 cutoff at 60 seconds with the joint horizon at 120 seconds. Check that filtered CSV and JSON agree with the displayed metrics. For UI changes, run `npm --prefix web run build` and open the built workbench on a free local port with an isolated home.
+
+```powershell
+.venv/Scripts/python.exe -m maps_workbench.cli start --home "$check/web" --port 18060
+```
+
+Open [Replay Library](http://127.0.0.1:18060/#replays) when the saved Shanghai preset is available. In RL-CAPA, select P1 #283 at Auction, frame 48. P3 wins and P1 pays 3.30. Jump to the frame 54 pickup receipt and verify P1 utility of 7.70. Without city files, use the two-pickup fixture in `test_engine_adapter.py` to verify the frame 6 assignment and frame 10 receipt. End the local session with Ctrl+C.
+
+Report the revision, scope, outcome and evidence path. Flag unavailable local samples separately. For a failure, include the smallest reproducing input, expected and observed values and the affected stage.
