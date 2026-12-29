@@ -1,0 +1,129 @@
+"""Public JSON protocol used by both experiment entry points."""
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from . import assets
+
+ALL = "all_platform_evaluation"
+TARGET = "target_platform_demo"
+MIXED = "custom_mixed_policy"
+Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+Quota = Annotated[int, Field(ge=0)] | Literal["all"]
+
+
+class ScenarioConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    dataset: str = "synthetic"
+    network: str = "synthetic"
+    split: Literal["train", "validation", "test"] = "test"
+    platforms: int = Field(default=4, ge=2, le=16)
+    sources: dict[str, str] = {}
+    pickups_per_platform: Quota = 10
+    dropoffs_per_platform: Quota = 0
+    vehicles_per_platform: int = Field(default=2, gt=0)
+    window_start: Clock = "00:00"
+    window_end: Clock | Literal["24:00"] = "00:01"
+    step_size_s: Literal[10, 15, 20, 30, 60] = 30
+    deadline_s: int = Field(default=60, gt=0)
+    service_radius_km: float = Field(default=10, gt=0)
+    sharing_rate: float = Field(default=0.3, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def check_window(self):
+        if self.window_start >= self.window_end:
+            raise ValueError("Arrival window end must follow its start")
+        if self.window_end == "24:00" and self.dataset in {"synthetic", "chengdu", "shanghai", "shanghai16"}:
+            raise ValueError("Built-in scenarios must finish by 23:59")
+        if self.dataset == "synthetic" and "all" in (self.pickups_per_platform, self.dropoffs_per_platform):
+            raise ValueError("Choose numeric sample sizes for Synthetic")
+        if self.pickups_per_platform == self.dropoffs_per_platform == 0:
+            raise ValueError("Choose at least one pickup or dropoff")
+        return self
+
+
+class EvaluationProfile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["all_platform_evaluation", "target_platform_demo", "custom_mixed_policy"] = ALL
+    primary_platform: str = "P1"
+    local_matcher: str = "greedy"
+    cross_mechanism: str = "paper"
+    platform_policies: dict[str, str] = {}
+    learner_platform: str = "P1"
+
+
+class RunConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    algorithm: str
+    seed: int = Field(ge=0)
+    params: dict = {}
+    model: str | None = None
+
+
+class ExperimentSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(default="Platform evaluation", min_length=1)
+    scenario: ScenarioConfig = ScenarioConfig()
+    profile: EvaluationProfile = EvaluationProfile()
+    algorithms: list[str] = Field(default=["greedy"], min_length=1)
+    seeds: list[Annotated[int, Field(ge=0)]] = Field(default=[11], min_length=1)
+    parameters: dict[str, dict] = {}
+    models: dict[str, str] = {}
+
+    @model_validator(mode="after")
+    def check_design(self):
+        p = self.profile
+        ids = {f"P{i+1}" for i in range(self.scenario.platforms)}
+        if len(set(self.algorithms)) != len(self.algorithms) or len(set(self.seeds)) != len(self.seeds):
+            raise ValueError("Select distinct methods and seeds")
+        if p.mode == TARGET and p.primary_platform not in ids:
+            raise ValueError("Target platform is outside the scenario")
+        if p.mode == MIXED:
+            if self.algorithms != ["mixed"] or set(p.platform_policies) != ids:
+                raise ValueError("Select a mixed lineup with one policy per platform")
+            learners = [k for k, v in p.platform_policies.items() if v == "ppo"]
+            if learners and learners != [p.learner_platform]:
+                raise ValueError("Use one PPO learner and select its platform")
+        elif "mixed" in self.algorithms:
+            raise ValueError("Mixed lineups require the mixed evaluation profile")
+        return self
+
+
+def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
+    from .algorithms import resolve_algorithm
+
+    scenario = spec.scenario
+    dataset = assets.get_asset(root, "datasets", scenario.dataset)
+    if scenario.network != dataset["network"]:
+        raise ValueError("Select the network used to prepare this dataset")
+    if scenario.split not in dataset["splits"]:
+        raise ValueError(f"Unsupported split. Choose {', '.join(dataset['splits'])}")
+    network = assets.get_asset(root, "networks", scenario.network)
+    if not (dataset["available"] and network["available"]):
+        raise ValueError("Dataset or network is unavailable. Check local files.")
+    if scenario.dataset != "synthetic" and scenario.platforms != dataset["platforms"]:
+        raise ValueError(f"This dataset requires {dataset['platforms']} platforms")
+    settings = {**scenario.model_dump(), **spec.profile.model_dump(),
+                "dataset_version": dataset["version"], "network_version": network["version"]}
+    if not dataset["builtin"]:
+        if scenario.window_start < dataset["window_start"] or scenario.window_end > dataset["window_end"]:
+            raise ValueError("Arrival window is outside the imported sample")
+        settings.update(dataset_path=dataset["path"], network_path=network["path"])
+    elif scenario.dataset != "synthetic":
+        sources = scenario.sources or dataset["default_sources"][scenario.split]
+        if (set(sources) != {f"P{i+1}" for i in range(scenario.platforms)}
+                or len(set(sources.values())) != scenario.platforms
+                or not set(sources.values()) <= set(dataset["sources"])):
+            raise ValueError("Select a distinct available order date per platform")
+        settings.update(sources=sources)
+    if spec.profile.mode == TARGET and "rl-capa" in spec.algorithms and scenario.sharing_rate > 0.7:
+        raise ValueError("DAPA requires sharing rate ≤ 0.7")
+    resolved = []
+    for method in spec.algorithms:
+        run = RunConfig(algorithm=method, seed=spec.seeds[0], params=spec.parameters.get(method, {}),
+                        model=spec.models.get(method))
+        configured = resolve_algorithm(root, {**settings, **run.model_dump()})
+        resolved.extend({**configured, "seed": seed} for seed in spec.seeds)
+    return resolved

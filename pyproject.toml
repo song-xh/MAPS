@@ -22,13 +22,19 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.4"]
 demo = ["dash>=2.18,<4", "plotly>=5.20,<7"]
+workbench = ["fastapi[standard]>=0.115,<1", "pydantic>=2.7,<3", "pyarrow>=14", "websockets>=12", "psutil>=5.9", "jsonschema>=4.18"]
 
 [project.scripts]
 mpcs = "mpcs.cli:main"
 maps-demo = "maps_demo.app:main"
+maps-workbench = "maps_workbench.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["mpcs*", "maps_demo*"]
+include = ["mpcs*", "maps_demo*", "maps_workbench*"]
 
 [tool.setuptools.package-data]
 maps_demo = ["assets/*.css"]
+maps_workbench = ["sample/*", "static/*", "static/assets/*"]
+
+[tool.fastapi]
+entrypoint = "maps_workbench.api:app"

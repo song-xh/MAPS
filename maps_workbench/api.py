@@ -1,0 +1,216 @@
+"""Local MAPS workbench API. Simulation sessions run in their own processes."""
+
+import asyncio
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import shutil
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
+
+from . import algorithms, assets, replay, runs
+from .spec import ExperimentSpec, resolve
+from .storage import home
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    root = home()
+    assets.initialize(root)
+    runs.initialize(root)
+    scheduler = runs.Scheduler(root, concurrency=int(os.getenv("MAPS_WORKERS", "1")))
+    scheduler.start()
+    try:
+        yield
+    finally:
+        scheduler.stop()
+
+
+app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
+
+
+@app.exception_handler(ValueError)
+async def invalid(_request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+@app.exception_handler(FileNotFoundError)
+async def missing(_request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=404)
+
+
+@app.post("/api/stop")
+def stop():
+    if not hasattr(app.state, "server"):
+        raise HTTPException(409, "Stop the development server from its terminal.")
+    app.state.server.should_exit = True
+    return {"stopping": True}
+
+
+@app.get("/api/datasets")
+def datasets() -> list[dict]:
+    return assets.list_assets(home(), "datasets")
+
+
+@app.get("/api/networks")
+def networks() -> list[dict]:
+    return assets.list_assets(home(), "networks")
+
+
+@app.post("/api/uploads")
+def upload(files: list[UploadFile]) -> list[str]:
+    folder = home() / "uploads" / uuid4().hex
+    folder.mkdir(parents=True)
+    paths = []
+    for item in files:
+        path = folder / Path(item.filename).name
+        with path.open("xb") as target:
+            shutil.copyfileobj(item.file, target)
+        paths.append(str(path))
+    return paths
+
+
+@app.post("/api/imports/{kind}/preview")
+def preview(kind: Literal["datasets", "networks"], options: dict) -> dict:
+    try:
+        return assets.preview_asset(home(), kind, options)
+    except (KeyError, TypeError, OSError) as exc:
+        raise ValueError(f"Cannot import {kind}: {exc}") from exc
+
+
+@app.post("/api/imports/{key}/confirm")
+def confirm(key: str) -> dict:
+    return assets.confirm(home(), key)
+
+
+@app.delete("/api/assets/{key}")
+def remove(key: str):
+    used = any(key in (s.get("dataset"), s.get("network"), s.get("model"), s.get("plugin_id"))
+               or key in s.get("plugin_ids", [])
+               for exp in runs.list_experiments(home()) for r in exp["runs"] for s in (r["settings"],))
+    assets.remove(home(), key, used)
+    return {"removed": key}
+
+
+@app.post("/api/sample")
+def sample() -> dict:
+    folder = Path(__file__).with_name("sample")
+    network = preview("networks", dict(name="Riverside streets", format="graphml",
+                                       paths=[str(folder / "network.graphml")]))
+    confirm(network["id"])
+    orders = preview("datasets", dict(name="Riverside parcels", format="csv",
+                                      paths=[str(folder / "orders.csv")], network=network["id"],
+                                      window_start="09:00", window_end="09:05"))
+    return confirm(orders["id"])
+
+
+@app.get("/api/algorithms")
+def methods() -> list[dict]:
+    return algorithms.catalog(home())
+
+
+@app.post("/api/experiments/validate")
+def validate(spec: ExperimentSpec) -> list[dict]:
+    return resolve(home(), spec)
+
+
+@app.post("/api/experiments", status_code=201)
+def submit(spec: ExperimentSpec) -> dict:
+    return runs.submit(home(), spec.model_dump(), resolve(home(), spec))
+
+
+@app.get("/api/experiments")
+def experiments() -> list[dict]:
+    return runs.list_experiments(home())
+
+
+@app.get("/api/experiments/{key}")
+def experiment(key: str) -> dict:
+    return runs.get_experiment(home(), key)
+
+
+@app.get("/api/presets")
+def presets() -> list[dict]:
+    return replay.presets()
+
+
+@app.get("/api/runs")
+def history() -> list[dict]:
+    return [run for exp in experiments() for run in exp["runs"]]
+
+
+@app.get("/api/runs/{key}")
+def status(key: str) -> dict:
+    return runs.get_run(home(), key)
+
+
+@app.post("/api/runs/{key}/cancel")
+def cancel(key: str) -> dict:
+    return runs.cancel(home(), key)
+
+
+@app.post("/api/runs/{key}/repeat")
+def repeat(key: str) -> dict:
+    return runs.repeat(home(), key)
+
+
+@app.get("/api/runs/{key}/shared")
+def shared(key: str) -> dict:
+    return replay.shared(home(), key)
+
+
+@app.get("/api/runs/{key}/chunks/{index}")
+def frames(key: str, index: int) -> list[dict]:
+    return replay.chunk(home(), key, index)
+
+
+@app.get("/api/runs/{key}/receipt")
+def receipt(key: str, parcel: str, batch: int) -> dict:
+    return replay.receipt(home(), key, parcel, batch)
+
+
+@app.get("/api/runs/{key}/artifacts/{name}")
+def artifact(key: str, name: str):
+    status(key)
+    path = home() / "runs" / key / name
+    if name not in ("snapshot.json", "events.jsonl", "metrics.csv", "summary.json",
+                    "progress.json", "run.log") or not path.is_file():
+        raise HTTPException(404, "Artifact unavailable")
+    return FileResponse(path, filename=name)
+
+
+@app.websocket("/api/runs/{key}/live")
+async def live(ws: WebSocket, key: str):
+    await ws.accept()
+    previous = None
+    try:
+        while True:
+            run = await run_in_threadpool(status, key)
+            state = {k: run[k] for k in ("id","progress","status","message","frames","cancel_requested")}
+            if state != previous:
+                if run["frames"]:
+                    latest = await run_in_threadpool(frames, key, (run["frames"]-1)//10)
+                    if latest:
+                        state["record"] = latest[-1]["record"]
+                await ws.send_json(state)
+                previous = {k: v for k, v in state.items() if k != "record"}
+            if run["status"] not in ("queued","running"):
+                await ws.close()
+                return
+            await asyncio.sleep(0.45)
+    except WebSocketDisconnect:
+        return
+    except ValueError:
+        await ws.close(code=1008)
+
+
+bundle = Path(__file__).with_name("static")
+if bundle.is_dir():
+    app.mount("/", StaticFiles(directory=bundle, html=True), name="workbench")

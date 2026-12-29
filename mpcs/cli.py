@@ -18,6 +18,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mpcs", description="Multi-platform crowdsourcing simulator"
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    experiment = commands.add_parser("experiment", help="Run a MAPS workbench experiment")
+    experiment.add_argument("--spec", type=Path, required=True)
+    experiment.add_argument("--output", type=Path, help="Local workbench storage root")
     for command in ("algorithms", "datasets", "mechanisms"):
         listing = commands.add_parser(command)
         listing.add_argument("--plugin", action="append", default=[])
@@ -89,6 +92,10 @@ def _load_mixed_scenario(path: Path | None) -> dict[str, object]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "experiment":
+        from maps_workbench.cli import run_experiment
+
+        return run_experiment(args.spec, args.output)
     scenario = _load_mixed_scenario(args.scenario) if args.command == "mixed" else {}
     workflow = MPCSRunner()
     for module_name in (*scenario.get("plugins", ()), *args.plugin):

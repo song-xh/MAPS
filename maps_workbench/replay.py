@@ -1,0 +1,116 @@
+"""Read a workbench run, a city preset, or the previous Dash replay by frame block."""
+
+from functools import lru_cache
+import gzip
+import json
+from pathlib import Path
+
+from maps_demo.presets import CHUNK_FRAMES, PRESET_ROOT, PRESETS
+from . import runs
+
+LATEST = PRESET_ROOT.parent / "maps-demo" / "latest.json"
+
+
+@lru_cache(maxsize=3)
+def _manifest(path: Path, modified: int) -> dict:
+    if path == LATEST:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if "runs" not in raw:
+            return {**raw, "runs": {raw["meta"]["algorithm"]: raw}}
+        return raw
+    with gzip.open(path) as source:
+        return json.load(source)
+
+
+def _entry(name: str) -> dict:
+    if name not in {*PRESETS, "latest"}:
+        raise ValueError("Unknown replay")
+    path = LATEST if name == "latest" else PRESET_ROOT / name / "manifest.json.gz"
+    return _manifest(path, path.stat().st_mtime_ns)
+
+
+def _source(key: str) -> tuple[str, dict]:
+    _, name, method = key.split(":", 2)
+    run = _entry(name)["runs"].get(method)
+    if not run:
+        raise ValueError("Unknown replay method")
+    return name, run
+
+
+def presets() -> list[dict]:
+    result = []
+    for name in (*PRESETS, "latest"):
+        try:
+            entry = _entry(name)
+        except FileNotFoundError:
+            continue
+        items = []
+        for method, run in entry["runs"].items():
+            meta = run["meta"]
+            settings = {**meta["settings"], "algorithm": method, "mode": "target_platform_demo",
+                        "cross_mechanism": meta["mechanism"], "algorithm_version": "legacy"}
+            items.append(dict(id=f"preset:{name}:{method}", algorithm=method, seed=meta["seed"],
+                              settings=settings, status="succeeded", frames=run.get("frame_count", len(run["batches"])),
+                              progress=100, summary=run["summary"], message="Saved replay", preset=True))
+        result.append(dict(id=f"preset:{name}", name=PRESETS[name]["label"] if name in PRESETS else "Latest Dash replay",
+                           runs=items, preset=True))
+    return result
+
+
+def shared(root: Path, key: str) -> dict:
+    if key.startswith("preset:"):
+        name, run = _source(key)
+        if name == "latest":
+            entry = _entry(name)
+            return {k: entry[k] for k in ("catalog", "geography")} | {"meta": run["meta"]}
+        path = PRESET_ROOT / name / "shared.json.gz"
+    else:
+        runs.get_run(root, key)
+        path = root / "runs" / key / "shared.json.gz"
+    with gzip.open(path) as stream:
+        result = json.load(stream)
+    if key.startswith("preset:"):
+        result["meta"] = {**run["meta"], "source": "replay"}
+    return result
+
+
+def chunk(root: Path, key: str, index: int) -> list[dict]:
+    if index < 0:
+        raise ValueError("Chunk index must be nonnegative")
+    if key.startswith("preset:"):
+        name, run = _source(key)
+        if name == "latest":
+            frames = []
+            for i in range(index * CHUNK_FRAMES, min((index+1) * CHUNK_FRAMES, len(run["batches"]))):
+                before, after = run["steps"][5*i], run["steps"][5*i+4]
+                frames.append({**{k: v for k, v in before.items() if k not in ("metrics","state","stage","index")},
+                               "before": before["state"], "after": after["state"],
+                               "prior_metrics": before["metrics"], "record": after["metrics"]})
+            return frames
+        if index >= len(run["files"]):
+            return []
+        path = PRESET_ROOT / name / run["files"][index]
+    else:
+        if index * CHUNK_FRAMES >= runs.get_run(root, key)["frames"]:
+            return []
+        path = root / "runs" / key / f"frames-{index:04d}.json.gz"
+    return json.loads(gzip.decompress(path.read_bytes()))
+
+
+def receipt(root: Path, key: str, parcel: str, batch: int) -> dict:
+    """Find the actual collection frame, including across preset chunk boundaries."""
+    if key.startswith("preset:"):
+        _, run = _source(key)
+        count = run.get("frame_count", len(run["batches"]))
+    else:
+        count = runs.get_run(root, key)["frames"]
+    for index in range((batch-1) // CHUNK_FRAMES, (count+CHUNK_FRAMES-1) // CHUNK_FRAMES):
+        for frame in chunk(root, key, index):
+            if frame["batch"] < batch:
+                continue
+            detail = frame["details"].get(parcel, {})
+            if detail.get("origin_receipt") or detail.get("serving_receipt"):
+                return {"batch": frame["batch"], "details": detail}
+            if frame["after"]["parcels"].get(parcel, {}).get("status") in ("expired", "unloaded", "collected"):
+                return {"batch": frame["batch"], "details": detail}
+    return {"batch": None}

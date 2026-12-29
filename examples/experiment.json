@@ -1,0 +1,18 @@
+{
+  "name": "Paired platform evaluation",
+  "scenario": {
+    "dataset": "synthetic",
+    "network": "synthetic",
+    "platforms": 4,
+    "pickups_per_platform": 10,
+    "dropoffs_per_platform": 0,
+    "vehicles_per_platform": 2,
+    "window_start": "00:00",
+    "window_end": "00:01",
+    "step_size_s": 30,
+    "deadline_s": 60
+  },
+  "profile": {"mode": "all_platform_evaluation"},
+  "algorithms": ["greedy", "mra"],
+  "seeds": [11, 17]
+}
