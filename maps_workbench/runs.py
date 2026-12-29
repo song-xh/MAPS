@@ -3,6 +3,7 @@
 import json
 import logging
 import platform
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -81,10 +82,19 @@ def submit(root: Path, spec: dict, settings: list[dict]) -> dict:
         raise ValueError("An experiment requires at least one run")
     key = uuid4().hex
     environment = _environment()
+    # Training can replace the CLI checkpoints. All seeds share the same frozen weights.
+    snapshots = {}
+    for config in settings:
+        if config.get("model_builtin") and config["model"] not in snapshots:
+            target = root / "experiments" / key / (config["model"] + ".pt")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            snapshots[config["model"]] = str(shutil.copy2(config["model_path"], target))
     with database(root) as db:
         db.execute("INSERT INTO experiments VALUES (?, ?, ?, ?)",
                    (key, spec["name"], json.dumps(spec), timestamp()))
         for config in settings:
+            if config.get("model_builtin"):
+                config = {**config, "model_path": snapshots[config["model"]]}
             _enqueue(db, root, key, spec, config, environment)
     return get_experiment(root, key)
 

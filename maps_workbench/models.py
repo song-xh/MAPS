@@ -60,4 +60,5 @@ def resolve_model(root: Path, settings: dict) -> dict:
         required = ", ".join(expected)
         raise ValueError(f"Checkpoint platforms ({found}) do not match required platforms ({required})")
     return {"model_path": model["path"], "model_version": model["version"], "model_source": model["source"],
+            "model_builtin": model["builtin"],
             "model_schema_version": metadata["schema_version"], "model_platform_ids": expected}

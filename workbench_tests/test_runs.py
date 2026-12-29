@@ -4,6 +4,7 @@ import csv
 import gzip
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -73,6 +74,19 @@ def test_saved_greedy_run_and_reproduction(workspace):
     assert len(metrics) == len(frames) == completed["frames"] > 10
     assert json.loads(metrics[-1]["profit_by_platform"]) == frames[-1]["record"]["profit_by_platform"]
     assert runs.list_experiments(workspace)[0]["runs"] == [completed, result]
+
+
+def test_cli_checkpoint_snapshot_survives_training_output_replacement(workspace):
+    source = workspace / "episode.pt"
+    source.write_bytes(b"episode 2")
+    methods = [{"algorithm": "ppo", "model": "ppo-cli", "model_builtin": True,
+                "model_path": str(source), "seed": seed} for seed in (11, 17)]
+    first, second = runs.submit(workspace, {"name": "PPO"}, methods)["runs"]
+    source.write_bytes(b"episode 3")
+    repeated = runs.repeat(workspace, first["id"])
+    path = first["settings"]["model_path"]
+    assert path == second["settings"]["model_path"] == repeated["settings"]["model_path"]
+    assert Path(path).read_bytes() == b"episode 2"
 
 
 def test_shared_slot_and_cancellation(workspace):
