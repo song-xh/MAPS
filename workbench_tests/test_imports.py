@@ -222,6 +222,29 @@ def test_only_registered_dataset_prevents_removing_network(import_client, tmp_pa
     assert source.read_bytes() == (SAMPLE / "orders.csv").read_bytes()
 
 
+def test_preview_counts_match_run_and_empty_platform_stops_submission(import_client):
+    asset = import_client.post("/api/sample").raise_for_status().json()
+    scenario = {"dataset": asset["id"], "network": asset["network"], "platforms": 2,
+                "window_start": "09:00", "window_end": "09:01", "vehicle_capacity": 12,
+                "speed_kmh": 36, "pickups_per_platform": 10, "dropoffs_per_platform": "all"}
+    url = f"/api/datasets/{asset['id']}/availability"
+    counts = import_client.get(url, params={"start": "09:00", "end": "09:01"}).raise_for_status().json()
+    assert counts == {"P1": {"pickup": 2, "dropoff": 1}, "P2": {"pickup": 1, "dropoff": 1}}
+    assert import_client.get(url, params={"start": "08:59", "end": "09:01"}).status_code == 422
+    data = import_client.post("/api/experiments/validate", json={"scenario": scenario}).raise_for_status()
+    settings, = data.json()
+    assert settings["sample_counts"] == counts
+    config, prepared = prepare_external(settings)
+    with prepared.road_network:
+        assert config.ev.vehicle_capacity == 12 and config.ev.speed_km_per_s == 0.01
+        assert config.dataset.pickup_counts_per_platform == (2, 1)
+        assert config.dataset.dropoff_counts_per_platform == (1, 1)
+    scenario.update(window_start="09:01", window_end="09:02")
+    refused = import_client.post("/api/experiments", json={"scenario": scenario})
+    assert refused.status_code == 422 and "P1" in refused.json()["detail"]
+    assert import_client.get("/api/experiments").json() == []
+
+
 @pytest.mark.parametrize("kind, label", [("networks", "GraphML"), ("datasets", "Parquet")])
 def test_invalid_file_returns_format_and_filename(import_client, tmp_path, kind, label):
     sample = import_client.post("/api/sample").json()

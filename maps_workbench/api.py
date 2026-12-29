@@ -66,6 +66,16 @@ def networks() -> list[dict]:
     return assets.list_assets(home(), "networks")
 
 
+@app.get("/api/datasets/{key}/availability")
+def availability(key: str, start: str, end: str) -> dict:
+    from .external import available_orders
+
+    dataset = assets.get_asset(home(), "datasets", key)
+    if dataset["builtin"]:
+        raise ValueError("Choose an imported dataset for exact window counts.")
+    return available_orders(dataset, start, end)
+
+
 @app.post("/api/uploads")
 def upload(files: list[UploadFile]) -> list[str]:
     folder = home() / "uploads" / uuid4().hex

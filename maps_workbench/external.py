@@ -42,6 +42,21 @@ def window(start: str, end: str) -> tuple[int, int]:
     return lower, upper
 
 
+def available_orders(dataset: dict, start: str, end: str) -> dict:
+    """Count selectable orders before sampling, without loading a road or a fleet."""
+    lower, upper = window(start, end)
+    if start < dataset["window_start"] or end > dataset["window_end"]:
+        raise ValueError(f"Choose arrivals within {dataset['window_start']}–{dataset['window_end']}.")
+    if start == dataset["window_start"] and end == dataset["window_end"]:
+        return dataset["counts"]
+    table = pq.read_table(dataset["path"], columns=["platform_id", "parcel_type"],
+                          filters=[("arrival_time_s", ">=", lower), ("arrival_time_s", "<", upper)])
+    counts = {key: {"pickup": 0, "dropoff": 0} for key in dataset["counts"]}
+    for row in table.group_by(["platform_id", "parcel_type"]).aggregate([([], "count_all")]).to_pylist():
+        counts[row["platform_id"]][row["parcel_type"]] = row["count_all"]
+    return counts
+
+
 def _station_grid(road, divisions: int) -> tuple[RegionIndex, StationIndex]:
     """Give each occupied cell a station at the road node closest to its centre."""
     coords = road._coordinates

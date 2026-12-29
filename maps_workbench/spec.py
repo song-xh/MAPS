@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from mpcs import arguments
+
 from . import assets
 
 ALL = "all_platform_evaluation"
@@ -24,6 +26,8 @@ class ScenarioConfig(BaseModel):
     pickups_per_platform: Quota = 10
     dropoffs_per_platform: Quota = 0
     vehicles_per_platform: int = Field(default=2, gt=0)
+    vehicle_capacity: int | None = Field(default=None, gt=0)
+    speed_kmh: float = Field(default=arguments.EV_SPEED_KM_PER_S * 3600, gt=0)
     window_start: Clock = "00:00"
     window_end: Clock | Literal["24:00"] = "00:01"
     step_size_s: Literal[10, 15, 20, 30, 60] = 30
@@ -33,6 +37,8 @@ class ScenarioConfig(BaseModel):
 
     @model_validator(mode="after")
     def check_window(self):
+        if self.vehicle_capacity is None:
+            self.vehicle_capacity = 3 if self.dataset == "synthetic" else arguments.VEHICLE_CAPACITY
         if self.window_start >= self.window_end:
             raise ValueError("Arrival window end must follow its start")
         if self.window_end == "24:00" and self.dataset in {"synthetic", "chengdu", "shanghai", "shanghai16"}:
@@ -106,11 +112,27 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
     if scenario.dataset != "synthetic" and scenario.platforms != dataset["platforms"]:
         raise ValueError(f"This dataset requires {dataset['platforms']} platforms")
     settings = {**scenario.model_dump(), **spec.profile.model_dump(),
+                "dataset_name": dataset["name"], "network_name": network["name"],
+                "speed_km_per_s": scenario.speed_kmh / 3600,
                 "dataset_version": dataset["version"], "network_version": network["version"]}
     if not dataset["builtin"]:
-        if scenario.window_start < dataset["window_start"] or scenario.window_end > dataset["window_end"]:
-            raise ValueError("Arrival window is outside the imported sample")
-        settings.update(dataset_path=dataset["path"], network_path=network["path"])
+        from .external import available_orders
+
+        counts = available_orders(dataset, scenario.window_start, scenario.window_end)
+        sampled = {}
+        for platform, amounts in counts.items():
+            chosen = {}
+            for kind, count in amounts.items():
+                quota = getattr(scenario, kind + "s_per_platform")
+                chosen[kind] = count if quota == "all" else min(quota, count)
+            if not sum(chosen.values()):
+                raise ValueError(f"{platform} has no tasks. Check the arrival window and pickup or dropoff limits.")
+            sampled[platform] = chosen
+        settings.update(dataset_path=dataset["path"], network_path=network["path"],
+                        sample_counts=sampled, platform_sources=dataset["platform_map"],
+                        timezone=dataset["timezone"], order_crs=dataset["crs"])
+        if dataset.get("derivation"):
+            settings.update(import_seed=dataset["seed"], derivation=dataset["derivation"])
     elif scenario.dataset != "synthetic":
         sources = scenario.sources or dataset["default_sources"][scenario.split]
         if (set(sources) != {f"P{i+1}" for i in range(scenario.platforms)}
