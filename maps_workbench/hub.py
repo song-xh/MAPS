@@ -46,19 +46,32 @@ def list_matchers() -> list[dict]:
 def _register(kind, request):
     root = home()
     source = Path(request.path).expanduser().resolve()
-    if not source.is_file():
-        raise ValueError(f"Missing local file: {source}")
-    if kind == "plugins" and source.suffix != ".py":
-        raise ValueError("Choose a trusted local .py module with register(runner)")
-    if (root / "uploads") in source.parents:
+    if source.is_relative_to(root / "uploads"):
         raise ValueError("Use a trusted local file outside the upload directory")
-    name = request.name or source.stem
+    package = kind == "plugins" and source.is_dir()
+    if package:
+        entry = next((p for p in (source / "plugin.py", source / "__init__.py") if p.is_file()), None)
+        if entry is None:
+            raise ValueError("A plugin directory needs plugin.py or __init__.py with register(runner)")
+        if (root / "assets").is_relative_to(source):
+            raise ValueError("Choose a plugin directory that does not contain the asset store")
+    else:
+        entry = source
+        if not source.is_file():
+            raise ValueError(f"Missing local file: {source}")
+        if kind == "plugins" and source.suffix != ".py":
+            raise ValueError("Choose a trusted local .py module or plugin directory with register(runner)")
+    name = request.name or (source.name if package else source.stem)
     key = uuid4().hex
     directory = root / "assets" / key
     directory.mkdir(parents=True)
-    path = directory / source.name
+    path = directory / entry.name
     try:
-        shutil.copy2(source, path)
+        if package:
+            shutil.copytree(source, directory, dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git", ".venv"))
+        else:
+            shutil.copy2(source, path)
         data = {"path": str(path), "source": str(source)}
         if kind == "plugins":
             data.update(probe("plugin", **data))

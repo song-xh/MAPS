@@ -70,6 +70,45 @@ def test_schema_controls_real_plugin_and_preserves_legacy_registration(root):
     assert hub.dry_run(mixed)["results"][0]["total_pickups"] == 6
 
 
+def test_plugin_directory_freezes_helpers_and_entrypoint_per_version(root):
+    folder = root / "pricing"
+    folder.mkdir()
+    request = hub.LocalFile(path=str(folder))
+    with pytest.raises(ValueError, match="plugin.py or __init__.py"):
+        hub.register_plugin(request)
+    register = '''
+from .helpers import decide
+
+def register(runner):
+    runner.register_policy("pricing", decide)
+'''
+    (folder / "plugin.py").write_text(register, encoding="utf-8")
+    (folder / "__init__.py").write_text("raise RuntimeError('wrong entry')", encoding="utf-8")
+    (folder / "helpers.py").write_text('''
+from pathlib import Path
+from mpcs.core.Domain import ParcelAction
+
+def decide(_config, _platform, observation):
+    action = ParcelAction[Path(__file__).with_name("action.txt").read_text(encoding="utf-8")]
+    return {p.parcel_id: action for p in observation.waiting_pickups}
+''', encoding="utf-8")
+    (folder / "action.txt").write_text("LOCAL", encoding="utf-8")
+    first = hub.register_plugin(request)
+    spec = ExperimentSpec(scenario={"platforms": 2}, algorithms=["pricing"])
+    first_settings, = resolve(root, spec)
+    (folder / "plugin.py").unlink()
+    (folder / "__init__.py").write_text(register, encoding="utf-8")
+    (folder / "action.txt").write_text("RELEASE", encoding="utf-8")
+    second = hub.register_plugin(request)
+    folder.rename(root / "offline")
+    second_settings, = resolve(root, spec)
+    assert (first["version"], second["version"]) == (1, 2)
+    assert first_settings["plugin_ids"] == [first["id"]]
+    assert second_settings["plugin_ids"] == [second["id"]]
+    assert run(second_settings)["local_assignments"] == 0
+    assert run(first_settings)["local_assignments"] > 0
+
+
 def test_custom_components_and_process_failure(root):
     from fastapi.testclient import TestClient
 

@@ -26,11 +26,14 @@ class PluginRunner(MPCSRunner):
         return self._cross_mechanisms[name]
 
     def load_file(self, path, source):
-        module_name = "maps_plugin_" + Path(path).parent.name
-        spec = spec_from_file_location(module_name, path)
+        snapshot = Path(path).parent
+        module_name = "maps_plugin_" + snapshot.name
+        spec = spec_from_file_location(module_name, path, submodule_search_locations=[str(snapshot)])
         module = module_from_spec(spec)
         sys.modules[module_name] = module
-        sys.path.insert(0, str(Path(source).parent))
+        if Path(source).is_file():
+            sys.path.insert(0, str(Path(source).parent))
+        sys.path.insert(0, str(snapshot))
         spec.loader.exec_module(module)
         module.register(self)
         return getattr(module, "ALGORITHMS", {})
