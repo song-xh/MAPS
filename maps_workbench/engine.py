@@ -6,7 +6,10 @@ from functools import partial
 from time import perf_counter
 
 from maps_demo.engine import prepare_demo, run_demo, run_prepared_replay
-from mpcs.algorithms.baseline.Greedy import GreedyParcelPolicy, build_neutral_greedy_context
+from mpcs.algorithms.baseline.Greedy import (
+    GreedyParcelPolicy,
+    build_neutral_greedy_context,
+)
 from mpcs.experiments.Runner import AlgorithmSession, builtin_cross_mechanisms
 
 

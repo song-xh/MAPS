@@ -1,10 +1,10 @@
 """Local MAPS workbench API. Simulation sessions run in their own processes."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import os
-from pathlib import Path
 import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import algorithms, assets, replay, runs
+from . import algorithms, analysis, assets, hub, replay, runs
 from .spec import ExperimentSpec, resolve
 from .storage import home
 
@@ -33,6 +33,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
+app.include_router(hub.router)
+app.include_router(analysis.router)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
 
 
@@ -90,11 +92,20 @@ def confirm(key: str) -> dict:
     return assets.confirm(home(), key)
 
 
+@app.delete("/api/imports/{key}")
+def discard_preview(key: str) -> dict:
+    return {"discarded": assets.discard_preview(home(), key)}
+
+
 @app.delete("/api/assets/{key}")
 def remove(key: str):
-    used = any(key in (s.get("dataset"), s.get("network"), s.get("model"), s.get("plugin_id"))
-               or key in s.get("plugin_ids", [])
-               for exp in runs.list_experiments(home()) for r in exp["runs"] for s in (r["settings"],))
+    used = any(
+        key in (s.get("dataset"), s.get("network"), s.get("model"), s.get("plugin_id"))
+        or key in s.get("plugin_ids", [])
+        for exp in runs.list_experiments(home())
+        for r in exp["runs"]
+        for s in (r["settings"],)
+    )
     assets.remove(home(), key, used)
     return {"removed": key}
 
@@ -102,18 +113,38 @@ def remove(key: str):
 @app.post("/api/sample")
 def sample() -> dict:
     folder = Path(__file__).with_name("sample")
-    network = preview("networks", dict(name="Riverside streets", format="graphml",
-                                       paths=[str(folder / "network.graphml")]))
+    network = preview(
+        "networks",
+        {"name": "Riverside streets", "format": "graphml", "paths": [str(folder / "network.graphml")]},
+    )
     confirm(network["id"])
-    orders = preview("datasets", dict(name="Riverside parcels", format="csv",
-                                      paths=[str(folder / "orders.csv")], network=network["id"],
-                                      window_start="09:00", window_end="09:05"))
+    orders = preview(
+        "datasets",
+        {
+            "name": "Riverside parcels",
+            "format": "csv",
+            "paths": [str(folder / "orders.csv")],
+            "network": network["id"],
+            "window_start": "09:00",
+            "window_end": "09:05",
+        },
+    )
     return confirm(orders["id"])
 
 
 @app.get("/api/algorithms")
 def methods() -> list[dict]:
     return algorithms.catalog(home())
+
+
+@app.post("/api/experiments/parse")
+def parse_spec(spec: ExperimentSpec) -> ExperimentSpec:
+    """Expand optional CLI fields before editing the design in the workbench."""
+    scenario = spec.scenario
+    if not scenario.sources and scenario.dataset in {"chengdu", "shanghai", "shanghai16"}:
+        dataset = assets.get_asset(home(), "datasets", scenario.dataset)
+        scenario.sources = dataset["default_sources"].get(scenario.split, {})
+    return spec
 
 
 @app.post("/api/experiments/validate")
@@ -141,6 +172,11 @@ def presets() -> list[dict]:
     return replay.presets()
 
 
+@app.get("/api/presets/{city}/preview")
+def city_preview(city: str) -> dict:
+    return replay.city_preview(city)
+
+
 @app.get("/api/runs")
 def history() -> list[dict]:
     return [run for exp in experiments() for run in exp["runs"]]
@@ -166,6 +202,11 @@ def shared(key: str) -> dict:
     return replay.shared(home(), key)
 
 
+@app.get("/api/runs/{key}/timeline")
+def timeline(key: str) -> list[dict]:
+    return replay.timeline(home(), key)
+
+
 @app.get("/api/runs/{key}/chunks/{index}")
 def frames(key: str, index: int) -> list[dict]:
     return replay.chunk(home(), key, index)
@@ -180,8 +221,11 @@ def receipt(key: str, parcel: str, batch: int) -> dict:
 def artifact(key: str, name: str):
     status(key)
     path = home() / "runs" / key / name
-    if name not in ("snapshot.json", "events.jsonl", "metrics.csv", "summary.json",
-                    "progress.json", "run.log") or not path.is_file():
+    if (
+        name
+        not in ("snapshot.json", "events.jsonl", "metrics.csv", "summary.json", "progress.json", "run.log")
+        or not path.is_file()
+    ):
         raise HTTPException(404, "Artifact unavailable")
     return FileResponse(path, filename=name)
 
@@ -193,15 +237,15 @@ async def live(ws: WebSocket, key: str):
     try:
         while True:
             run = await run_in_threadpool(status, key)
-            state = {k: run[k] for k in ("id","progress","status","message","frames","cancel_requested")}
+            state = {k: run[k] for k in ("id", "progress", "status", "message", "frames", "cancel_requested")}
             if state != previous:
                 if run["frames"]:
-                    latest = await run_in_threadpool(frames, key, (run["frames"]-1)//10)
+                    latest = await run_in_threadpool(frames, key, (run["frames"] - 1) // 10)
                     if latest:
                         state["record"] = latest[-1]["record"]
                 await ws.send_json(state)
                 previous = {k: v for k, v in state.items() if k != "record"}
-            if run["status"] not in ("queued","running"):
+            if run["status"] not in ("queued", "running"):
                 await ws.close()
                 return
             await asyncio.sleep(0.45)

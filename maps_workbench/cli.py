@@ -1,12 +1,12 @@
 """Launch the local HTTP service or run a saved experiment from the terminal."""
 
 import argparse
-from importlib.util import find_spec
 import json
 import os
-from pathlib import Path
 import shutil
 import time
+from importlib.util import find_spec
+from pathlib import Path
 from urllib.request import Request, urlopen
 
 from .storage import home
@@ -69,6 +69,7 @@ def main() -> int:
         parser.error("--workers must be positive")
     os.environ["MAPS_WORKERS"] = str(args.workers)
     import uvicorn
+
     from .api import app
 
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port))
