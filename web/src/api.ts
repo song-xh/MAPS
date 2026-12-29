@@ -1,0 +1,74 @@
+export type Dict = Record<string, any>
+export type Run = {
+  id: string
+  experiment_id?: string
+  status: string
+  algorithm: string
+  seed: number
+  frames: number
+  message: string
+  progress: number
+  settings: Dict
+  summary: Dict | null
+  error?: string
+  preset?: boolean
+  created_at?: string
+  repeat_of?: string
+  cancel_requested?: boolean
+}
+export type Experiment = {
+  id: string
+  name: string
+  spec: Dict
+  runs: Run[]
+  created_at: string
+  preset?: boolean
+}
+export const ALL = 'all_platform_evaluation'
+export const TARGET = 'target_platform_demo'
+export const MIXED = 'custom_mixed_policy'
+export const modes: Record<string, string> = {
+  [ALL]: 'All platforms',
+  [TARGET]: 'Target platform',
+  [MIXED]: 'Mixed policies',
+}
+export const methods: Record<string, string> = {
+  greedy: 'Greedy',
+  'rl-capa': 'RL-CAPA',
+  mra: 'MRA',
+  impgta: 'ImpGTA',
+  ramcom: 'RamCOM',
+  'fed-ltd': 'Fed-LTD',
+  localsum: 'LocalSum',
+  ppo: 'PPO',
+  mixed: 'Mixed policies',
+}
+export const label = (method: string) => methods[method] ?? method
+export const active = (r: Run) => r.status === 'queued' || r.status === 'running'
+export async function api<T = any>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(path, options)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    const detail = body.detail
+    throw new Error(
+      Array.isArray(detail)
+        ? detail.map((e) => e.loc.slice(1).join('.') + ' ' + e.msg).join(' · ')
+        : detail || res.statusText,
+    )
+  }
+  return res.json()
+}
+export function post<T = any>(path: string, body?: unknown) {
+  return api<T>(path, {
+    method: 'POST',
+    body: body ? JSON.stringify(body) : undefined,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+export const shortDate = (s: string) =>
+  new Date(s).toLocaleString('en-GB', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })

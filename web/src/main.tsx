@@ -1,0 +1,264 @@
+import { Component, useEffect, useState, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import {
+  Blocks,
+  Box,
+  ChevronRight,
+  CircleHelp,
+  Database,
+  FlaskConical,
+  FolderOpen,
+  Gauge,
+  HardDrive,
+  History,
+  Map,
+  Plus,
+  Radio,
+  Server,
+  WifiOff,
+  X,
+} from 'lucide-react'
+import '@fontsource-variable/inter/index.css'
+import './style.css'
+import { active, api, type Dict, type Experiment } from './api'
+import { Button, ErrorNotice, Loading } from './ui'
+import { Builder } from './Builder'
+import { Assets, Hub } from './Library'
+import { Experiments, RunPage } from './Experiments'
+
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: 1, staleTime: 20000, refetchOnWindowFocus: false } },
+})
+class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
+  state: { error?: Error } = {}
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+  render() {
+    return this.state.error ? (
+      <>
+        <ErrorNotice error={this.state.error} />
+        <Button onClick={() => location.reload()}>Reload view</Button>
+      </>
+    ) : (
+      this.props.children
+    )
+  }
+}
+const routes = [
+  ['experiments', 'Experiments', FlaskConical],
+  ['data', 'Data Center', Database],
+  ['algorithms', 'Algorithm Hub', Blocks],
+  ['replays', 'Replay Library', History],
+] as const
+function App() {
+  const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
+  const [help, setHelp] = useState(false)
+  const [page, id, tab] = route.split('/')
+  const refreshing = page === 'runs'
+  useEffect(() => {
+    const change = () => {
+      setRoute(location.hash.slice(1) || 'experiments')
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', change)
+    return () => window.removeEventListener('hashchange', change)
+  }, [])
+  const q = useQuery({
+    queryKey: ['experiments'],
+    queryFn: () => api<Experiment[]>('/api/experiments'),
+    refetchInterval: (q) => (q.state.data?.some((e) => e.runs.some(active)) ? 900 : refreshing ? 4000 : 10000),
+  })
+  const p = useQuery({ queryKey: ['presets'], queryFn: () => api<Experiment[]>('/api/presets') })
+  const experiments = q.data ?? [],
+    presets = p.data ?? []
+  const count = experiments.flatMap((e) => e.runs).filter(active).length
+  const exp = [...experiments, ...presets].find((e) => e.runs.some((r) => r.id === id))
+  const run = exp?.runs.find((r) => r.id === id)
+  const current =
+    page === 'runs' ? (exp?.preset ? 'replays' : 'experiments') : page === 'new' ? 'experiments' : page
+  const heading = routes.find((r) => r[0] === current)?.[1] || 'Experiments'
+  function create(spec?: Dict) {
+    if (spec) sessionStorage.setItem('draft', JSON.stringify(spec))
+    else sessionStorage.removeItem('draft')
+    if (page === 'new') setRoute('new/' + Date.now())
+    location.hash = 'new'
+  }
+  function openRun(key: string, view = 'simulation') {
+    void queryClient.invalidateQueries({ queryKey: ['experiments'] })
+    location.hash = 'runs/' + key + '/' + view
+  }
+  const loading = q.isLoading || p.isLoading
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <a href="#experiments" className="brand" aria-label="MAPS experiments">
+          <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
+            <path d="M3 29V10L12 5l6 4 6-4 9 5v19l-9-5-6 4-6-4Z" fill="#4076ff" />
+            <path d="M3 10l9 5v9l-9 5ZM24 5l9 5-9 5Z" fill="#729aff" />
+            <path d="m7 23 7-11 5 7 9-7" stroke="white" strokeWidth="2.3" strokeLinejoin="round" />
+            <circle cx="28" cy="12" r="3.3" fill="#83f0d0" />
+          </svg>
+          <strong>MAPS</strong>
+        </a>
+        <div className="side-action">
+          <Button onClick={() => create()}>
+            <Plus size={17} />
+            New experiment
+          </Button>
+        </div>
+        <div className="nav-section">Workspace</div>
+        <nav>
+          {routes.map(([url, title, Icon]) => (
+            <a key={url} href={'#' + url} className={url === current ? 'selected' : ''}>
+              <Icon size={18} />
+              {title}
+            </a>
+          ))}
+        </nav>
+        {experiments.length > 0 && (
+          <>
+            <div className="nav-section">Recent</div>
+            <nav className="recent">
+              {experiments.slice(0, 4).map((e) => (
+                <a href={'#runs/' + e.runs.at(-1)?.id + '/simulation'} key={e.id} title={e.name}>
+                  <span className={'pin ' + e.runs.at(-1)?.status} />
+                  <span>{e.name}</span>
+                </a>
+              ))}
+            </nav>
+          </>
+        )}
+        <div className="side-bottom">
+          <button className="help-link" onClick={() => setHelp(true)}>
+            <CircleHelp size={17} />
+            Quick guide
+          </button>
+          <div className="machine">
+            <Server size={18} />
+            <div>
+              Local workspace<small>MPCS engine</small>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <main>
+        <header className="top">
+          <div className="crumb">
+            <FolderOpen size={17} />
+            <a href={'#' + current}>{heading}</a>
+            {(page === 'runs' || page === 'new') && (
+              <>
+                <ChevronRight size={15} />
+                <strong>{exp?.name || (page === 'new' ? 'New experiment' : 'Run')}</strong>
+              </>
+            )}
+          </div>
+          <span className="system">
+            {q.isError ? (
+              <>
+                <WifiOff size={15} />
+                Disconnected
+              </>
+            ) : (
+              <>
+                <span className="online" />
+                {count ? count + ' active' : 'System ready'}
+              </>
+            )}
+          </span>
+        </header>
+        <div className={'content page-' + page}>
+          <Boundary key={route}>
+            <ErrorNotice error={q.error || p.error} />
+            {page === 'new' ? (
+              <Builder key={route} onOpen={openRun} />
+            ) : page === 'data' ? (
+              <Assets create={create} />
+            ) : page === 'algorithms' ? (
+              <Hub create={create} />
+            ) : loading ? (
+              <Loading />
+            ) : page === 'runs' ? (
+              exp && run ? (
+                <RunPage experiment={exp} run={run} tab={tab} select={openRun} create={create} />
+              ) : q.isFetching ? (
+                <Loading />
+              ) : (
+                <div className="empty">
+                  This run is unavailable. <a href="#experiments">View experiments</a>
+                </div>
+              )
+            ) : (
+              <Experiments
+                history={experiments}
+                presets={presets}
+                create={create}
+                replayOnly={page === 'replays'}
+                open={openRun}
+              />
+            )}
+          </Boundary>
+        </div>
+      </main>
+      {help && (
+        <div className="scrim" onClick={() => setHelp(false)}>
+          <div
+            role="dialog"
+            aria-label="Quick guide"
+            className="panel dialog"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="between">
+              <h2>Run your first experiment</h2>
+              <Button variant="ghost" size="icon" aria-label="Close" onClick={() => setHelp(false)}>
+                <X />
+              </Button>
+            </div>
+            {[
+              [
+                HardDrive,
+                'Select a workload',
+                'Start with Synthetic, or import a road network followed by orders in Data Center.',
+              ],
+              [Box, 'Set the experiment', 'Choose an evaluation scope, fleet, time window and service rules.'],
+              [
+                Gauge,
+                'Choose methods',
+                'Pair algorithms with the same seeds. Select a compatible checkpoint for PPO.',
+              ],
+              [Map, 'Inspect decisions', 'Open a parcel to trace local matching, bids, payments and collection.'],
+              [
+                Radio,
+                'Compare results',
+                'Use Analysis to inspect each platform, compare seeds and export a report.',
+              ],
+            ].map(([Icon, title, body]: any) => (
+              <div className="tip" key={title}>
+                <Icon size={19} />
+                <div>
+                  <b>{title}</b>
+                  <p>{body}</p>
+                </div>
+              </div>
+            ))}
+            <Button
+              onClick={() => {
+                setHelp(false)
+                create()
+              }}
+            >
+              New experiment
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={queryClient}>
+    <App />
+  </QueryClientProvider>,
+)

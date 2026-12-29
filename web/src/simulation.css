@@ -1,0 +1,599 @@
+.sim-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  --sim-radius: 13px;
+}
+.sim-view button:not(.btn),
+.sim-view select,
+.sim-view input {
+  font: inherit;
+  color: inherit;
+}
+.sim-view button:not(.btn) {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.sim-view button:disabled:not(.btn) {
+  opacity: 0.4;
+  cursor: default;
+}
+.sim-view svg.lucide {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.sim-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(290px, 26%, 365px);
+  gap: 14px;
+  height: max(405px, calc(100dvh - 365px));
+}
+.sim-field,
+.sim-inspector,
+.sim-controls {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--sim-radius);
+  background: var(--paper);
+  box-shadow: 0 2px 5px #0c1d3705;
+  overflow: hidden;
+}
+.sim-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.sim-stats {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 19px;
+}
+.sim-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sim-stats b {
+  font-size: clamp(17px, 1.4vw, 22px);
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+  font-weight: 650;
+}
+.sim-stats span,
+.sim-stats small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.sim-stats small {
+  display: inline;
+  font-size: 13px;
+}
+.sim-chart {
+  width: 23%;
+  max-width: 215px;
+  min-width: 0;
+}
+.sim-chart span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sim-chart svg {
+  height: 26px;
+  width: 100%;
+  cursor: crosshair;
+}
+.sim-busy {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #fff9;
+  z-index: 4;
+}
+.sim-map {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  color: #f5f9ff;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    linear-gradient(0deg, #a5c5f20b 1px, transparent 1px) center/42px 42px,
+    linear-gradient(90deg, #a5c5f20b 1px, transparent 1px) center/42px 42px,
+    radial-gradient(ellipse at 50% 45%, #1c344d, #112236);
+}
+.sim-map .sim-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.sim-map .sim-surface:active {
+  cursor: grabbing;
+}
+.sim-map-tools,
+.sim-zoom,
+.sim-map-key,
+.sim-layer-list {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  font-size: 12px;
+}
+.sim-map-tools {
+  left: 14px;
+  top: 14px;
+  align-items: center;
+  gap: 8px;
+}
+.sim-map-tools > button:not(.btn),
+.sim-map-tools > select,
+.sim-zoom,
+.sim-map-key,
+.sim-layer-list {
+  border: 1px solid #a4c5e442;
+  border-radius: 8px;
+  background: #0d1d32ed;
+  color: #f6faff;
+  box-shadow: 0 2px 7px #0001;
+  backdrop-filter: blur(8px);
+}
+.sim-map-tools > button:not(.btn),
+.sim-map-tools > select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.sim-map-tools > select {
+  width: auto;
+  appearance: auto;
+  color-scheme: dark;
+}
+.sim-layer-list {
+  flex-direction: column;
+  left: 0;
+  top: 39px;
+  gap: 9px;
+  padding: 13px;
+  width: 162px;
+}
+.sim-layer-list label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.sim-layer-list label input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--blue);
+}
+.sim-map-key {
+  bottom: 12px;
+  left: 14px;
+  align-items: center;
+  padding: 6px 10px;
+  gap: 10px;
+  max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.sim-map-key span {
+  color: #c4d6e7;
+  white-space: nowrap;
+}
+.sim-map-key button:not(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px;
+}
+.sim-map-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.sim-zoom {
+  top: 14px;
+  right: 14px;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sim-zoom button:not(.btn) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.sim-zoom button:not(.btn) + button:not(.btn) {
+  border-top: 1px solid #a4c5e433;
+}
+.sim-map-tools > button:not(.btn):hover,
+.sim-zoom button:not(.btn):hover,
+.sim-map-key button:not(.btn):hover {
+  background: #284462;
+}
+.sim-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sim-inspector-head {
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.sim-inspector-head > div,
+.sim-inspector-head label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.sim-inspector-head strong {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.sim-inspector-head small {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+.sim-inspector-head label {
+  margin-top: 14px;
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 10px;
+  color: var(--muted);
+}
+.sim-inspector-head label:focus-within {
+  border-color: var(--blue);
+}
+.sim-inspector-head label input {
+  width: 100%;
+  min-width: 0;
+  height: 33px;
+  background: none;
+  border: none;
+  padding: 0;
+  outline: none;
+  box-shadow: none;
+  font-size: 12px;
+}
+.sim-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding: 0 15px 15px;
+  scrollbar-width: thin;
+  font-size: 12px;
+}
+.sim-inspector h4 {
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-size: 11px;
+  margin: 17px 0 8px;
+  text-transform: uppercase;
+}
+.sim-inspector h4 span {
+  margin-left: 4px;
+  background: #eef2f7;
+  border-radius: 5px;
+  padding: 2px 6px;
+  color: #475e74;
+}
+.sim-scroll p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  margin: 8px 0;
+}
+.sim-scroll .sim-row:not(.btn),
+.sim-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid #edf1f5;
+}
+.sim-scroll .sim-row:not(.btn) {
+  width: 100%;
+  text-align: left;
+}
+.sim-row span {
+  text-align: right;
+  margin-left: auto;
+  color: var(--muted);
+  text-transform: capitalize;
+  overflow-wrap: anywhere;
+}
+.sim-row b {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.sim-row svg {
+  color: #95a8bc;
+}
+.sim-scroll .sim-row:not(.btn):hover {
+  color: var(--blue);
+  background: #f6f9ff;
+}
+.sim-scroll button.sim-more:not(.btn),
+.sim-scroll button.sim-link:not(.btn),
+.sim-receipt button:not(.btn) {
+  color: var(--blue);
+  font-weight: 600;
+}
+.sim-scroll button.sim-more:not(.btn) {
+  padding: 10px 0;
+}
+.sim-facts {
+  margin: 0;
+}
+.sim-facts dt {
+  color: var(--muted);
+}
+.sim-facts dd {
+  text-align: right;
+  font-weight: 550;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sim-action {
+  padding-top: 14px;
+}
+.sim-action .btn {
+  width: 100%;
+}
+.sim-receipt {
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-top: 14px;
+  background: #e8f8f1;
+  color: #126849;
+}
+.sim-receipt h4 {
+  margin: 0;
+  color: inherit;
+}
+.sim-receipt .sim-facts > div {
+  border-color: #d5eee3;
+  padding: 6px 0;
+}
+.sim-receipt dt {
+  color: #297059;
+}
+.sim-scroll details {
+  margin-top: 14px;
+  color: var(--muted);
+}
+.sim-scroll summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.sim-controls {
+  padding: 12px 16px 14px;
+}
+.sim-stages {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.sim-stages button:not(.btn) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 0;
+  border-radius: 7px;
+  background: #f4f7fa;
+  color: #607085;
+  font-size: 12px;
+  font-weight: 550;
+}
+.sim-stages button span {
+  display: grid;
+  place-items: center;
+  background: #e2e8ef;
+  color: #627287;
+  font-size: 11px;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+}
+.sim-stages button.sim-past span {
+  background: #dbe7ff;
+  color: var(--blue);
+}
+.sim-stages button:not(.btn):hover,
+.sim-stages button:not(.btn)[aria-pressed='true'] {
+  background: #e7efff;
+  color: var(--blue);
+}
+.sim-stages button[aria-pressed='true'] span {
+  background: var(--blue);
+  color: white;
+}
+.sim-progress,
+.sim-transport,
+.sim-steps,
+.sim-seek,
+.sim-seek label,
+.sim-transport button:not(.btn) {
+  display: flex;
+  align-items: center;
+}
+.sim-progress {
+  gap: 13px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sim-progress input[type='range'] {
+  flex: 1;
+  min-width: 10px;
+  appearance: none;
+  height: 18px;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  background: linear-gradient(90deg, var(--blue) var(--played), #e2e8ef var(--played)) center/100% 5px no-repeat;
+  accent-color: var(--blue);
+}
+.sim-progress input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.sim-transport {
+  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.sim-steps {
+  gap: 4px;
+}
+.sim-transport button:not(.btn) {
+  justify-content: center;
+  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+}
+.sim-transport button:not(.btn):hover:enabled {
+  background: #f0f4f9;
+}
+.sim-transport .sim-play:not(.btn),
+.sim-transport .sim-play:not(.btn):hover:enabled {
+  background: var(--blue);
+  color: white;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+}
+.sim-transport .sim-live:not(.btn) {
+  width: auto;
+  gap: 6px;
+  padding: 0 8px;
+  color: #108864;
+  background: #e9f9f4;
+  opacity: 1;
+}
+.sim-seek {
+  gap: 15px;
+}
+.sim-seek label {
+  font-size: 12px;
+  gap: 7px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.sim-seek input,
+.sim-steps select {
+  appearance: auto;
+  border: 1px solid var(--line);
+  height: 30px;
+  min-height: 0;
+  width: 62px;
+  border-radius: 6px;
+  text-align: center;
+  padding: 0 4px;
+  background: white;
+}
+.sim-seek input {
+  color: var(--ink);
+  font-size: 13px;
+}
+.sim-seek input[type='text'] {
+  width: 84px;
+}
+.sim-steps select {
+  margin-left: 8px;
+}
+@media (max-width: 1100px) {
+  .sim-body {
+    grid-template-columns: minmax(0, 1fr) 270px;
+  }
+  .sim-stats {
+    padding: 12px;
+    gap: 7px;
+  }
+  .sim-stats .sim-chart {
+    width: 20%;
+  }
+  .sim-stats span {
+    font-size: 11px;
+  }
+  .sim-steps {
+    gap: 1px;
+  }
+  .sim-seek {
+    gap: 7px;
+  }
+}
+@media (max-width: 890px) {
+  .sim-body {
+    display: contents;
+  }
+  .sim-field {
+    height: 420px;
+  }
+  .sim-inspector {
+    order: 3;
+    max-height: 440px;
+  }
+  .sim-controls {
+    padding: 10px;
+  }
+  .sim-stages button:not(.btn) {
+    gap: 4px;
+    font-size: 11px;
+  }
+}
+@media (max-width: 550px) {
+  .sim-stats {
+    flex-wrap: wrap;
+  }
+  .sim-stats .sim-chart {
+    width: 100%;
+    max-width: none;
+  }
+  .sim-stages button span {
+    display: none;
+  }
+  .sim-stages button:not(.btn) {
+    font-size: 10px;
+  }
+  .sim-stats b {
+    font-size: 15px;
+  }
+  .sim-map-key {
+    gap: 6px;
+  }
+}

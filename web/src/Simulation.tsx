@@ -1,0 +1,847 @@
+import { useCallback, useEffect, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Clock3,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
+  Search,
+  X,
+} from 'lucide-react'
+import { active, api, type Dict, type Experiment, type Run } from './api'
+import { Button, ErrorNotice, Loading } from './ui'
+import SimulationMap, { type Entity } from './simulationMap'
+import './simulation.css'
+
+const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
+const stageKeys = ['workload', 'parcel', 'local', 'auction', 'settlement']
+const chunkSize = 10
+const number = (n: number) => n?.toLocaleString('en-US', { maximumFractionDigits: 3 }) ?? '—'
+const money = (n: number) =>
+  n?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—'
+const pad = (value: number) => String(Math.floor(value)).padStart(2, '0')
+const clock = (n: number) => [pad(n / 3600), pad((n / 60) % 60), pad(n % 60)].join(':')
+const words = (s?: string) => s?.replaceAll('_', ' ') ?? '—'
+
+function useLive(run: Run, path: string) {
+  const enabled = active(run)
+  const [live, setLive] = useState<Run>()
+  const [reconnecting, setReconnecting] = useState(false)
+  useEffect(() => {
+    if (!enabled) return
+    let socket: WebSocket,
+      timer: number,
+      stopped = false
+    function connect() {
+      socket = new WebSocket(
+        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path + '/live',
+      )
+      socket.onmessage = (e) => {
+        const state = JSON.parse(e.data)
+        setReconnecting(false)
+        setLive(state)
+        if (!active(state)) stopped = true
+      }
+      socket.onclose = () => {
+        if (!stopped) {
+          setReconnecting(true)
+          timer = window.setTimeout(connect, 1500)
+        }
+      }
+    }
+    connect()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      socket.close()
+    }
+  }, [enabled, path])
+  return {
+    count: Math.max(live?.frames ?? 0, run.frames),
+    running: enabled && (!live || active(live)),
+    reconnecting: enabled && reconnecting,
+  }
+}
+
+type Props = { experiment: Experiment; run: Run; onSelect: (id: string) => void }
+type ProfitPoint = { batch: number; decision_time_s: number; time_s: number; profit: number }
+export default function Simulation({ run }: Props) {
+  const path = '/api/runs/' + run.id
+  const { count, running, reconnecting } = useLive(run, path)
+  const saveKey = 'replay/' + run.id
+  const [saved] = useState(() => JSON.parse(sessionStorage.getItem(saveKey) ?? 'null'))
+  const [follow, setFollow] = useState<boolean>(saved?.follow ?? active(run))
+  const [position, setPosition] = useState<number>(saved?.position ?? 0)
+  const [playing, setPlaying] = useState(false)
+  const [speed, setSpeed] = useState<number>(saved?.speed ?? 1)
+  const [selection, setSelection] = useState<Entity | undefined>(saved?.selection)
+  const last = Math.max(0, count * 5 - 1)
+  const cursor = follow ? last : Math.min(position, last)
+  const batch = 1 + Math.floor(cursor / 5),
+    stage = cursor % 5
+  const block = Math.floor((batch - 1) / chunkSize)
+  const available = Math.min(chunkSize, count - block * chunkSize)
+  const shared = useQuery({
+    queryKey: ['shared', run.id],
+    enabled: count > 0,
+    queryFn: ({ signal }) => api<Dict>(path + '/shared', { signal }),
+    staleTime: Infinity,
+    structuralSharing: false,
+  })
+  const timeline = useQuery({
+    queryKey: ['timeline', run.id, running],
+    enabled: count > 0,
+    queryFn: ({ signal }) => api<ProfitPoint[]>(path + '/timeline', { signal }),
+    placeholderData: keepPreviousData,
+    refetchInterval: running ? 2500 : false,
+    staleTime: running ? 0 : Infinity,
+  })
+  const frames = useQuery({
+    queryKey: ['frames', run.id, block, available],
+    enabled: count > 0,
+    queryFn: ({ signal }) => api<Dict[]>(path + '/chunks/' + block, { signal }),
+    placeholderData: keepPreviousData,
+    staleTime: Infinity,
+    gcTime: 0,
+    structuralSharing: false,
+  })
+  const data = frames.data
+  const frame = data?.find((f) => f.batch === batch)
+  const visible = frame ?? data?.at(-1)
+  const watching = follow && running
+  useEffect(() => {
+    if (count && (follow || position <= last || !running))
+      sessionStorage.setItem(saveKey, JSON.stringify({ position: cursor, follow: watching, selection, speed }))
+  }, [saveKey, cursor, count, watching, selection, speed, follow, position, last, running])
+  useEffect(() => {
+    if (!playing || !frame) return
+    if (cursor === last) {
+      setPlaying(false)
+      setFollow(running)
+      return
+    }
+    const t = window.setTimeout(() => setPosition(cursor + 1), 850 / speed)
+    return () => clearTimeout(t)
+  }, [playing, cursor, last, running, frame, speed])
+  const pause = useCallback(() => {
+    setPosition(cursor)
+    setFollow(false)
+    setPlaying(false)
+  }, [cursor])
+  const select = useCallback(
+    (entity: Entity) => {
+      pause()
+      setSelection(entity)
+    },
+    [pause],
+  )
+  function seek(index: number) {
+    setPlaying(false)
+    setFollow(false)
+    setPosition(Math.max(0, Math.min(last, index)))
+  }
+  function toggle() {
+    if (playing || watching) {
+      pause()
+      return
+    }
+    setFollow(false)
+    setPosition(cursor === last ? 0 : cursor)
+    setPlaying(true)
+  }
+  function jump(n: number, toStage: number) {
+    seek((Math.min(count, Math.max(1, n)) - 1) * 5 + toStage)
+  }
+  const error = shared.error || frames.error
+  if (error)
+    return (
+      <div className="sim-empty">
+        <ErrorNotice error={error} />
+        <Button
+          onClick={() => {
+            if (shared.error) void shared.refetch()
+            if (frames.error) void frames.refetch()
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    )
+  if (!count)
+    return running ? (
+      <Loading text={reconnecting ? 'Reconnecting to simulation…' : 'Waiting for the first frame…'} />
+    ) : (
+      <p>{run.message}</p>
+    )
+  if (!shared.data || !visible || !data) return <Loading text="Loading network and replay…" />
+  const { meta } = shared.data
+  const metrics = stage === 4 ? visible.record : visible.prior_metrics
+  const waiting = stage < 4 && visible.batch === 1 ? visible.batch_parcels.length : metrics.waiting
+  const currentTime = stage === 4 ? visible.time_s : visible.decision_time_s
+  const step = meta.settings.step_size_s ?? visible.time_s - visible.decision_time_s
+  const start = visible.decision_time_s - step * (visible.batch - 1)
+  const end = start + step * count
+  return (
+    <div className="sim-view">
+      <div className="sim-body">
+        <div className="sim-field">
+          <div className="sim-stats">
+            <div>
+              <span>Assigned</span>
+              <b>
+                {number(metrics.assigned)}
+                <small> / {number(metrics.total)}</small>
+              </b>
+            </div>
+            <div>
+              <span>Waiting</span>
+              <b>{number(waiting)}</b>
+            </div>
+            <div>
+              <span>Collected</span>
+              <b>{number(metrics.collected)}</b>
+            </div>
+            <div>
+              <span>Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}</span>
+              <b>{money(metrics.profit)}</b>
+            </div>
+            {timeline.error && !timeline.data ? (
+              <Button size="sm" variant="outline" onClick={() => void timeline.refetch()}>
+                Retry profit chart
+              </Button>
+            ) : (
+              <ProfitChart
+                timeline={timeline.data ?? []}
+                chunk={data}
+                count={count}
+                currentTime={currentTime}
+                profit={metrics.profit}
+                jump={jump}
+              />
+            )}
+          </div>
+          <SimulationMap
+            shared={shared.data}
+            frame={visible}
+            stage={stage}
+            selection={selection}
+            select={select}
+          />
+          {!frame && (
+            <div className="sim-busy">
+              <Loading text={'Loading frame ' + batch + '…'} />
+            </div>
+          )}
+        </div>
+        <Inspector
+          path={path}
+          shared={shared.data}
+          frame={visible}
+          stage={stage}
+          selected={selection}
+          select={select}
+          clear={() => setSelection(undefined)}
+          jump={jump}
+          running={running}
+        />
+      </div>
+      <div className="sim-controls">
+        <div className="sim-stages" aria-label="Decision stages">
+          {stages.map((s, i) => (
+            <button
+              key={s}
+              aria-label={s}
+              className={i < stage ? 'sim-past' : ''}
+              aria-pressed={i === stage}
+              onClick={() => jump(batch, i)}
+            >
+              <span>{i + 1}</span>
+              {s}
+            </button>
+          ))}
+        </div>
+        <div className="sim-progress">
+          <span>{clock(start)}</span>
+          <input
+            aria-label="Replay timeline"
+            type="range"
+            min={0}
+            max={last}
+            value={cursor}
+            style={{ '--played': (cursor / (last || 1)) * 100 + '%' } as React.CSSProperties}
+            onChange={(e) => seek(+e.target.value)}
+          />
+          <span>{clock(end)}</span>
+        </div>
+        <div className="sim-transport">
+          <div className="sim-steps">
+            <button
+              title="Reset"
+              aria-label="Reset"
+              onClick={() => {
+                seek(0)
+                setSelection(undefined)
+              }}
+            >
+              <RotateCcw />
+            </button>
+            <button
+              title="Previous frame"
+              aria-label="Previous frame"
+              disabled={batch <= 1}
+              onClick={() => jump(batch - 1, stage)}
+            >
+              <ChevronsLeft />
+            </button>
+            <button
+              title="Previous stage"
+              aria-label="Previous stage"
+              disabled={!cursor}
+              onClick={() => seek(cursor - 1)}
+            >
+              <ChevronLeft />
+            </button>
+            <button
+              className="sim-play"
+              title={playing || watching ? 'Pause playback' : 'Play'}
+              aria-label={playing || watching ? 'Pause playback' : 'Play'}
+              onClick={toggle}
+            >
+              {playing || watching ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+            </button>
+            <button
+              title="Next stage"
+              aria-label="Next stage"
+              disabled={cursor === last}
+              onClick={() => seek(cursor + 1)}
+            >
+              <ChevronRight />
+            </button>
+            <button
+              title="Next frame"
+              aria-label="Next frame"
+              disabled={batch >= count}
+              onClick={() => jump(batch + 1, stage)}
+            >
+              <ChevronsRight />
+            </button>
+            <select aria-label="Playback speed" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
+              {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
+                <option key={n} value={n}>
+                  {n}×
+                </option>
+              ))}
+            </select>
+          </div>
+          {reconnecting ? (
+            <span role="status">Reconnecting…</span>
+          ) : (
+            running && (
+              <button
+                className="sim-live"
+                disabled={watching}
+                onClick={() => {
+                  setPlaying(false)
+                  setFollow(true)
+                }}
+              >
+                <Radio />
+                {watching ? 'Live' : 'Go live'}
+              </button>
+            )
+          )}
+          <div className="sim-seek">
+            <label>
+              Frame{' '}
+              <input
+                type="number"
+                aria-label="Frame"
+                min={1}
+                max={count}
+                key={batch}
+                defaultValue={batch}
+                onFocus={(e) => {
+                  pause()
+                  e.target.select()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
+                onBlur={(e) => {
+                  const n = Math.round(+e.target.value) || batch
+                  jump(n, stage)
+                  e.target.value = String(Math.min(count, Math.max(1, n)))
+                }}
+              />
+              / {count}
+            </label>
+            <label>
+              <Clock3 />{' '}
+              <input
+                type="text"
+                aria-label="Simulation time"
+                key={currentTime}
+                title="Jump to HH:MM:SS"
+                defaultValue={clock(currentTime)}
+                onFocus={(e) => {
+                  pause()
+                  e.target.select()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
+                onBlur={(e) => {
+                  const [h, m, s = 0] = e.target.value.split(':').map(Number)
+                  const t = h * 3600 + m * 60 + s
+                  e.target.value = clock(currentTime)
+                  if (Number.isFinite(t) && t !== currentTime)
+                    seek(t >= end ? last : Math.floor((t - start) / step) * 5)
+                }}
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+type Jump = (batch: number, stage: number) => void
+function ProfitChart({
+  timeline,
+  chunk,
+  count,
+  currentTime,
+  profit,
+  jump,
+}: {
+  timeline: ProfitPoint[]
+  chunk: Dict[]
+  count: number
+  currentTime: number
+  profit: number
+  jump: Jump
+}) {
+  const [hover, setHover] = useState<ProfitPoint>()
+  const points = timeline.filter((f) => f.batch <= count)
+  // A live frame can arrive between timeline updates.
+  for (const f of chunk) if (f.batch > (points.at(-1)?.batch ?? 0) && f.batch <= count) points.push(f.record)
+  if (!points.length || points[0].batch !== 1)
+    return (
+      <div className="sim-chart">
+        <span>Loading profit…</span>
+      </div>
+    )
+  const start = points[0].decision_time_s,
+    end = points.at(-1)!.time_s
+  const values = [0, ...points.map((f) => f.profit), profit]
+  const min = Math.min(...values),
+    span = Math.max(...values) - min
+  const x = (t: number) => 5 + (110 * (t - start)) / (end - start)
+  const y = (v: number) => (span ? 32 - ((v - min) / span) * 26 : 19)
+  function nearest(e: React.MouseEvent<SVGSVGElement>) {
+    const bounds = e.currentTarget.getBoundingClientRect()
+    const px = ((e.clientX - bounds.left) * 120) / bounds.width
+    const time = start + ((px - 5) / 110) * (end - start)
+    return points.reduce((a, b) => (Math.abs(b.time_s - time) < Math.abs(a.time_s - time) ? b : a))
+  }
+  return (
+    <div className="sim-chart">
+      <span>{hover ? '#' + hover.batch + ' · ' + money(hover.profit) : 'Profit · 1–' + points.at(-1)!.batch}</span>
+      <svg
+        viewBox="0 0 120 38"
+        preserveAspectRatio="none"
+        aria-label="Profit by frame"
+        onMouseMove={(e) => setHover(nearest(e))}
+        onMouseLeave={() => setHover(undefined)}
+        onClick={(e) => jump(nearest(e).batch, 4)}
+      >
+        <polyline
+          points={x(start) + ',' + y(0) + ' ' + points.map((f) => x(f.time_s) + ',' + y(f.profit)).join(' ')}
+          stroke="#8eafea"
+          fill="none"
+          strokeWidth="2"
+        />
+        <line x1={x(currentTime)} x2={x(currentTime)} y1="0" y2="38" stroke="#225ce5" strokeDasharray="3 2" />
+        <circle cx={x(currentTime)} cy={y(profit)} r="3" fill="#225ce5" />
+        {hover && <circle cx={x(hover.time_s)} cy={y(hover.profit)} r="3" fill="#142337" />}
+      </svg>
+    </div>
+  )
+}
+
+type InspectorProps = {
+  path: string
+  shared: Dict
+  frame: Dict
+  stage: number
+  selected?: Entity
+  select: (e: Entity) => void
+  clear: () => void
+  jump: Jump
+  running: boolean
+}
+type Row = { entity: Entity; title: string; note: string }
+
+function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
+  const rows: Row[] = []
+  const parcel = (id: string, note: string) => {
+    if (shared.catalog[id]) rows.push({ entity: { kind: 'parcel', id }, title: shared.catalog[id].label, note })
+  }
+  if (stage === 0) {
+    for (const id of frame.batch_parcels) parcel(id, words(frame.before.parcels[id]?.status))
+  } else if (stage === 1) {
+    for (const [id, action] of Object.entries<string>(frame.decisions)) parcel(id, action)
+  } else {
+    for (const [id, d] of Object.entries<Dict>(frame.details)) {
+      if (stage === 2 && (d.local_matches || d.local_options))
+        parcel(id, d.local_matches?.[0]?.vehicle_id ?? 'No local match')
+      if (stage === 3 && (d.auction_attempts || d.awards || d.valid_bids))
+        parcel(id, d.awards?.[0] ? 'Won by ' + d.awards[0].winner : 'Auction attempt')
+      if (stage === 4 && (d.origin_receipt || d.serving_receipt || d.outcome || d.local_matches || d.awards))
+        parcel(
+          id,
+          d.origin_receipt || d.serving_receipt
+            ? 'Pickup receipt'
+            : words(d.outcome ?? frame.after.parcels[id]?.status),
+        )
+    }
+  }
+  const listed = new Set(rows.map((r) => r.entity.id))
+  for (const e of frame.events ?? []) {
+    if (e.stage !== stage) continue
+    if (e.type === 'lifecycle' && !listed.has(e.parcel_id)) parcel(e.parcel_id, words(e.to_status))
+    if (e.type === 'dynamics' && !e.parcel_id && e.vehicle_id)
+      rows.push({ entity: { kind: 'courier', id: e.vehicle_id }, title: e.vehicle_id, note: words(e.event_type) })
+  }
+  return rows
+}
+
+function Inspector(props: InspectorProps) {
+  const { shared, frame, stage, selected, clear } = props
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(40)
+  const world = stage === 4 ? frame.after : frame.before
+  const metrics = stage === 4 ? frame.record : frame.prior_metrics
+  const term = query.trim().toLowerCase()
+  const rows: Row[] = []
+  if (term) {
+    for (const [id, p] of Object.entries<Dict>(shared.catalog)) {
+      if ((id + ' ' + p.label).toLowerCase().includes(term))
+        rows.push({ entity: { kind: 'parcel', id }, title: p.label, note: words(world.parcels[id]?.status) })
+    }
+    for (const id of Object.keys(world.vehicles))
+      if (id.toLowerCase().includes(term))
+        rows.push({ entity: { kind: 'courier', id }, title: id, note: words(world.vehicles[id].status) })
+  } else if (!selected) rows.push(...eventRows(props))
+  function select(e: Entity) {
+    setQuery('')
+    props.select(e)
+  }
+  const id = selected?.id ?? ''
+  const courier = world.vehicles[id]
+  const station = selected?.kind === 'station' && shared.geography.stations.find((s: Dict) => s.id === id)
+  const platform = metrics.platform_archive?.[id]
+  const previous = frame.prior_metrics.platform_archive?.[id]
+  const label = selected?.kind === 'parcel' ? shared.catalog[id]?.label : id
+  return (
+    <aside className="sim-inspector">
+      <div className="sim-inspector-head">
+        <div>
+          <strong>{selected ? label : 'Frame inspector'}</strong>
+          {selected ? (
+            <button title="Back to events" aria-label="Back to events" onClick={clear}>
+              <X />
+            </button>
+          ) : (
+            <small>
+              {frame.batch} · {stages[stage]}
+            </small>
+          )}
+        </div>
+        {!selected && (
+          <label>
+            <Search />
+            <input
+              type="search"
+              value={query}
+              placeholder="Find a parcel or courier"
+              aria-label="Find a parcel or courier"
+              onChange={(e) => {
+                setLimit(40)
+                setQuery(e.target.value)
+              }}
+            />
+          </label>
+        )}
+      </div>
+      <div className="sim-scroll" key={id || [frame.batch, stage, term].join('/')}>
+        {selected?.kind === 'parcel' && shared.catalog[id] && <ParcelDetails {...props} id={id} />}
+        {selected?.kind === 'courier' && courier && (
+          <>
+            <h4>Courier details</h4>
+            <Facts
+              items={{
+                Platform: courier.platform,
+                Status: words(courier.status),
+                Load: courier.load + ' / ' + courier.capacity,
+                'Next stops': courier.route.length,
+                Position: courier.point.map((n: number) => n.toFixed(5)).join(', '),
+              }}
+            />
+            {courier.route.length > 0 && (
+              <details>
+                <summary>Route</summary>
+                <p>{courier.route.join(' → ')}</p>
+              </details>
+            )}
+            <h4>Assigned parcels</h4>
+            {Object.entries<Dict>(world.parcels)
+              .filter(([, p]) => p.vehicle_id === id)
+              .map(([pid, p]) => (
+                <button className="sim-row" key={pid} onClick={() => select({ kind: 'parcel', id: pid })}>
+                  <b>{shared.catalog[pid]?.label}</b>
+                  <span>{words(p.status)}</span>
+                  <ChevronRight />
+                </button>
+              ))}
+          </>
+        )}
+        {station && (
+          <>
+            <h4>Station</h4>
+            <Facts items={{ 'Road node': station.node, Position: station.point.join(', ') }} />
+          </>
+        )}
+        {selected?.kind === 'platform' && (
+          <>
+            <h4>Platform ledger</h4>
+            {platform ? (
+              <Facts
+                items={{
+                  Profit: money(platform.profit),
+                  'Change this frame': money(platform.profit - (previous?.profit ?? 0)),
+                  Local: money(platform.local_profit),
+                  'Cross-platform': money(platform.cross_profit),
+                  Serving: money(platform.serving_profit),
+                  Dropoff: money(platform.dropoff_profit),
+                  Matched: platform.matched,
+                  Pending: platform.pending,
+                }}
+              />
+            ) : (
+              <p>Only the target platform has a recorded ledger in this replay.</p>
+            )}
+          </>
+        )}
+        {!selected && (
+          <>
+            <h4>
+              {term ? 'Results' : 'Events'} <span>{rows.length}</span>
+            </h4>
+            {rows.slice(0, limit).map((r, i) => (
+              <button key={i} className="sim-row" onClick={() => select(r.entity)}>
+                <b>{r.title}</b>
+                <span>{r.note}</span>
+                <ChevronRight />
+              </button>
+            ))}
+            {rows.length > limit && (
+              <button className="sim-more" onClick={() => setLimit(limit + 40)}>
+                Show more
+              </button>
+            )}
+            {!rows.length && (
+              <p>{term ? 'No matching parcels or couriers.' : 'No recorded activity at this stage.'}</p>
+            )}
+            {!term && (
+              <>
+                <h4>Platform profit</h4>
+                {Object.entries<Dict>(metrics.platform_archive ?? {}).map(([id, p]) => (
+                  <button key={id} className="sim-row" onClick={() => select({ kind: 'platform', id })}>
+                    <b>{id}</b>
+                    <span>{money(p.profit)}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  )
+}
+
+function Facts({ items }: { items: Dict }) {
+  return (
+    <dl className="sim-facts">
+      {Object.entries(items).map(
+        ([key, value]) =>
+          value != null && (
+            <div key={key}>
+              <dt>{key}</dt>
+              <dd>{value}</dd>
+            </div>
+          ),
+      )}
+    </dl>
+  )
+}
+
+function ParcelDetails({
+  path,
+  shared,
+  frame,
+  stage,
+  id,
+  select,
+  jump,
+  running,
+}: InspectorProps & { id: string }) {
+  const p = shared.catalog[id],
+    d = frame.details[id] ?? {}
+  const state = (stage === 4 ? frame.after : frame.before).parcels[id] ?? {}
+  const local = stage >= 2 && d.local_matches?.[0]
+  const award = stage >= 3 && d.awards?.[0]
+  const receipt = stage === 4 && d.origin_receipt
+  const peer = stage === 4 && d.serving_receipt
+  const crossAssigned = state.status === 'cross_assigned' || (stage < 4 && award)
+  const localAssigned = state.status === 'local_assigned' || (stage < 4 && local)
+  const vehicle =
+    state.vehicle_id || (local ? local.vehicle_id : award ? frame.after.parcels[id]?.vehicle_id : null)
+  const [message, setMessage] = useState('')
+  const [searching, setSearching] = useState(false)
+  useEffect(() => {
+    setMessage('')
+  }, [id, frame.batch, stage])
+  async function locate() {
+    setSearching(true)
+    setMessage('')
+    try {
+      const found = await api(path + '/receipt?' + new URLSearchParams({ parcel: id, batch: String(frame.batch) }))
+      if (found.batch) jump(found.batch, 4)
+      else setMessage(running ? 'Collection is still pending.' : 'No collection recorded in this run.')
+    } catch (e) {
+      setMessage(String(e))
+    } finally {
+      setSearching(false)
+    }
+  }
+  return (
+    <>
+      {p.parcel_type !== 'dropoff' && (crossAssigned || localAssigned) && !receipt && !peer && (
+        <div className="sim-action">
+          <Button size="sm" onClick={locate} disabled={searching}>
+            {searching ? 'Locating…' : crossAssigned ? 'Jump to pickup receipt' : 'Jump to collection'}
+            <ArrowRight />
+          </Button>
+          {message && <p role="status">{message}</p>}
+        </div>
+      )}
+      {(receipt || peer) && (
+        <div className="sim-receipt">
+          <h4>Pickup receipt · Frame {frame.batch}</h4>
+          <Facts
+            items={{
+              'Origin utility': money(receipt?.utility),
+              'Serving utility': money(peer?.utility),
+              Payment: money(receipt?.payment ?? peer?.payment),
+            }}
+          />
+          {receipt?.assignment_frame && (
+            <button onClick={() => jump(receipt.assignment_frame, 4)}>
+              Assignment · Frame {receipt.assignment_frame}
+            </button>
+          )}
+        </div>
+      )}
+      <h4>Parcel details</h4>
+      <Facts
+        items={{
+          [stage === 4 ? 'Status' : 'Opening status']: words(state.status),
+          Origin: p.origin,
+          Serving: state.serving_platform || award?.winner || local?.platform || '—',
+          Courier: vehicle ? (
+            <button className="sim-link" onClick={() => select({ kind: 'courier', id: vehicle })}>
+              {vehicle}
+            </button>
+          ) : (
+            '—'
+          ),
+          Action: stage >= 1 ? frame.decisions[id] : null,
+          Arrival: clock(p.arrival_s),
+          Deadline: p.deadline_s == null ? null : clock(p.deadline_s),
+          Fare: money(p.fare),
+        }}
+      />
+      {local && (
+        <>
+          <h4>Local match</h4>
+          <Facts items={{ Detour: number(local.extra_km) + ' km', ETA: clock(local.eta_s) }} />
+        </>
+      )}
+      {stage >= 2 && d.local_options?.length > 0 && (
+        <details>
+          <summary>Feasible insertions ({d.local_options.length})</summary>
+          {d.local_options.map((v: Dict, i: number) => (
+            <Facts key={i} items={{ [v.vehicle_id]: number(v.extra_km) + ' km' }} />
+          ))}
+        </details>
+      )}
+      {stage >= 3 && (d.auction_attempts || award) && (
+        <>
+          <h4>Auction</h4>
+          {award ? (
+            <Facts
+              items={{
+                Winner: award.winner,
+                'Winning bid': number(award.winner_bid),
+                Payment: money(award.payment),
+                Rule: award.pricing_rule,
+              }}
+            />
+          ) : (
+            <p>No award in this frame.</p>
+          )}
+          {(d.platform_bids ?? d.valid_bids ?? []).map((b: Dict, i: number) => (
+            <Facts
+              key={i}
+              items={{ [b.platform + ' bid']: number(b.amount) + (b.valid === false ? ' · Invalid' : '') }}
+            />
+          ))}
+          {d.courier_bids && (
+            <details>
+              <summary>Courier bids ({d.courier_bids.length})</summary>
+              {d.courier_bids.map((v: Dict, i: number) => (
+                <Facts key={i} items={{ [v.vehicle_id]: number(v.amount) }} />
+              ))}
+            </details>
+          )}
+        </>
+      )}
+      {(frame.events ?? []).some((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage]) && (
+        <details>
+          <summary>Stage events</summary>
+          {frame.events
+            .filter((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage])
+            .map((e: Dict, i: number) => (
+              <Facts key={i} items={{ [clock(e.sim_time_s)]: words(e.event_type ?? e.type) }} />
+            ))}
+        </details>
+      )}
+      <details>
+        <summary>Identifiers &amp; position</summary>
+        <p>{id}</p>
+        <p>{p.point.join(', ')}</p>
+        <p>{receipt?.assignment_id || (stage === 4 && d.assignment_id)}</p>
+      </details>
+    </>
+  )
+}
