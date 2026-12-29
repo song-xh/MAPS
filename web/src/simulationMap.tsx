@@ -238,6 +238,7 @@ function MapSurface({ scene }: { scene: Scene }) {
   const camera = useRef<Camera | null>(null)
   const overlay = useRef<MapboxOverlay | null>(null)
   const [fallback, setFallback] = useState(false)
+  const [viewport, setViewport] = useState<maplibregl.LngLatBounds>()
   const bounds = scene.bounds
   useEffect(() => {
     if (fallback) return
@@ -258,6 +259,11 @@ function MapSurface({ scene }: { scene: Scene }) {
     const deck = new MapboxOverlay({ interleaved: false, onError: () => setFallback(true) })
     overlay.current = deck
     map.addControl(deck)
+    function moved() {
+      setViewport(map.getBounds())
+    }
+    map.on('moveend', moved)
+    moved()
     camera.current = {
       fit: () => map.fitBounds(bounds, { padding: 55, maxZoom: 19, duration: 300 }),
       zoom: (step) => map.zoomTo(map.getZoom() + step, { duration: 180 }),
@@ -266,19 +272,22 @@ function MapSurface({ scene }: { scene: Scene }) {
     resize.observe(node)
     return () => {
       resize.disconnect()
+      map.off('moveend', moved)
       overlay.current = null
       map.remove()
     }
   }, [bounds, fallback])
   useEffect(() => {
     overlay.current?.setProps({
-      layers: deckLayers(scene),
+      layers: deckLayers(
+        viewport ? { ...scene, markers: scene.markers.filter((m) => viewport.contains(m.point)) } : scene,
+      ),
       getTooltip: ({ object }) => object?.label,
       onClick: ({ object }) => {
         if (object) scene.select({ kind: object.kind, id: object.id })
       },
     })
-  }, [scene])
+  }, [scene, viewport])
   return (
     <>
       {fallback ? <CanvasSurface scene={scene} camera={camera} /> : <div ref={host} className="sim-surface" />}

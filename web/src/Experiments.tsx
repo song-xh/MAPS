@@ -409,7 +409,13 @@ export function RunPage({
               </option>
             ))}
           </select>
-          <Status status={exp.preset ? 'replay' : run.status} />
+          {exp.preset ? (
+            <span className="tag">
+              Precomputed · Target {run.settings.primary_platform} · Analysis through {run.settings.window_end}
+            </span>
+          ) : (
+            <Status status={run.status} />
+          )}
         </div>
         <div className="row">
           {!exp.preset && (
