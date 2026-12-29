@@ -1,0 +1,114 @@
+"""Check event accounting, profile boundaries and the exported analysis views."""
+
+import csv
+import json
+from io import StringIO
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from maps_workbench import analysis, replay, runs, worker
+from maps_workbench.spec import ALL, TARGET, EvaluationProfile, ScenarioConfig
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPS_HOME", str(tmp_path))
+    runs.initialize(tmp_path)
+    app = FastAPI()
+    app.include_router(analysis.router)
+    with TestClient(app) as http:
+        yield http
+
+
+def _complete(root, mode):
+    settings = {**ScenarioConfig(dropoffs_per_platform=1).model_dump(),
+                **EvaluationProfile(mode=mode).model_dump(), "algorithm": "greedy", "seed": 11}
+    row = runs.submit(root, {"name": "Ledger & arrivals"}, [settings])["runs"][0]
+    with runs.database(root) as db:
+        db.execute("UPDATE runs SET status='running' WHERE id=?", (row["id"],))
+    worker.execute(root, row["id"])
+    result = runs.get_run(root, row["id"])
+    assert result["status"] == "succeeded", result["error"]
+    return result
+
+
+@pytest.mark.parametrize("mode", [ALL, TARGET])
+def test_engine_events_and_profile_window(tmp_path, client, mode):
+    run = _complete(tmp_path, mode)
+    summary = run["summary"]
+    path = f"/api/runs/{run['id']}/analysis"
+    data = client.get(path).raise_for_status().json()
+    assert data["reconciliation"]["status"] == "matched"
+    assert sum(row["profit"] for row in data["minutes"]) == pytest.approx(summary["profit"])
+    assert sum(link["count"] for link in data["flow"]) == summary["assigned"]
+    assert data["metrics"]["total"] == (10 if mode == TARGET else 40)
+    assert data["window"]["end_s"] == (60 if mode == TARGET else 120)
+    assert data["metrics"]["bpt_s"] == pytest.approx(summary["bpt_s"])
+    assert sum(row["profit"] for row in data["platforms"]) == pytest.approx(data["metrics"]["profit"])
+    if mode == ALL:
+        assert data["metrics"]["distance_km"] > 0
+        assert data["metrics"]["delivered"] > 0
+        region = data["parcels"]["regions"][0]
+        partial = client.get(path, params={"region": region, "parcel_type": "dropoff"}).json()
+        assert partial["parcels"]["activity"]["collected"] == 0
+        assert partial["metrics"] == data["metrics"]
+    (tmp_path / "runs" / run["id"] / "events.jsonl").write_text("", encoding="utf-8")
+    assert client.get(path).json()["reconciliation"]["status"] == "mismatch"
+
+
+def test_same_filtered_metrics_in_downloads(tmp_path, client):
+    run = _complete(tmp_path, ALL)
+    path = f"/api/runs/{run['id']}/analysis"
+    params = {"platform": "P1", "start_s": 30, "end_s": 60}
+    data = client.get(path, params=params).raise_for_status().json()
+    assert len(data["timeline"]) == len(data["platforms"]) == 1
+    assert data["metrics"]["total"] == 10
+    assert all(link["origin"] == "P1" for link in data["flow"])
+    assert data == client.get(path + ".json", params=params).json()
+    rows = csv.DictReader(StringIO(client.get(path + ".csv", params=params).text))
+    metrics = next(rows)
+    for k in ("profit", "assignment_rate", "bpt_s", "distance_km"):
+        assert float(metrics[k]) == pytest.approx(data["metrics"][k])
+    assert metrics["platform"] == "P1" and metrics["run_id"] == run["id"]
+    report = client.get(path + ".html", params=params).text
+    assert "Ledger &amp; arrivals" in report and run["id"] in report
+
+
+def test_latest_without_explicit_start(tmp_path, client, monkeypatch):
+    from maps_demo.engine import run_demo
+
+    settings = {**ScenarioConfig().model_dump(), "seed": 11, "algorithm": "greedy"}
+    run = run_demo(settings)
+    run["meta"]["settings"].pop("window_start")
+    latest = tmp_path / "latest.json"
+    latest.write_text(json.dumps(run), encoding="utf-8")
+    monkeypatch.setattr(replay, "LATEST", latest)
+    data = client.get("/api/runs/preset:latest:greedy/analysis").raise_for_status().json()
+    assert data["window"]["first_s"] == run["batches"][0]["decision_time_s"]
+    assert data["metrics"]["profit"] == pytest.approx(run["summary"]["profit"])
+    assert data["metrics"]["distance_km"] is None
+
+
+def test_shared_seeds_and_independent_mechanisms():
+    def sample(method, seed, value, mechanism="paper"):
+        return {"id": f"{method}/{seed}", "algorithm": method, "seed": seed,
+                    "settings": {"mode": ALL, "cross_mechanism": mechanism},
+                    "status": "succeeded" if value is not None else "failed",
+                    "summary": {"profit": value, "bpt_s": value, "assignment_rate": value}}
+
+    paper, fixed, pool = analysis.comparison({"runs": [
+        sample("a", 1, 3), sample("a", 1, 5), sample("a", 2, 7), sample("a", 3, 90),
+        sample("b", 1, 2), sample("b", 2, 6), sample("b", 3, None),
+        sample("c", 3, 0, "regional-fixed"),
+        sample("greedy", 3, 3, "pool-random"), sample("mra", 3, 9, "pool-random-fixed"),
+    ]})
+    assert paper["seeds"] == [1, 2]
+    stats = paper["methods"][0]["statistics"]["profit"]
+    assert stats["mean"] == 6 and stats["n"] == 2
+    assert stats["sd"] == pytest.approx(2**0.5)
+    assert stats["upper"] == pytest.approx(6 + 12.706205)
+    assert fixed["seeds"] == [3]
+    assert [m["algorithm"] for m in pool["methods"]] == ["greedy", "mra"]
+    assert fixed["methods"][0]["statistics"]["profit"] == {"n": 1, "mean": 0, "sd": None, "lower": None, "upper": None}
