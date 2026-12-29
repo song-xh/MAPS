@@ -1,0 +1,9 @@
+order_id,platform_id,parcel_type,arrival_time,longitude,latitude,fare_amount,capacity_units
+101,North,pickup,09:00:00,103.840,1.292,14.50,2
+102,North,dropoff,09:00:00,103.842,1.290,0,1
+103,North,pickup,09:00:40,103.842,1.292,11.25,2
+104,North,pickup,09:03:20,103.844,1.290,12.50,3
+201,South,pickup,09:00:20,103.844,1.288,10.80,3
+202,South,dropoff,09:00:25,103.840,1.290,0,2
+203,South,pickup,09:01:15,103.842,1.288,12.00,2
+204,South,pickup,09:04:35,103.840,1.288,14.00,1

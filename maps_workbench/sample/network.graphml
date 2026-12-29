@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="c" for="graph" attr.name="crs" attr.type="string"/>
+  <key id="x" for="node" attr.name="x" attr.type="double"/>
+  <key id="y" for="node" attr.name="y" attr.type="double"/>
+  <key id="l" for="edge" attr.name="length" attr.type="double"/>
+  <graph edgedefault="directed">
+    <data key="c">EPSG:4326</data>
+    <node id="a"><data key="x">103.840</data><data key="y">1.292</data></node>
+    <node id="b"><data key="x">103.842</data><data key="y">1.292</data></node>
+    <node id="c"><data key="x">103.844</data><data key="y">1.292</data></node>
+    <node id="d"><data key="x">103.844</data><data key="y">1.290</data></node>
+    <node id="e"><data key="x">103.842</data><data key="y">1.290</data></node>
+    <node id="f"><data key="x">103.840</data><data key="y">1.290</data></node>
+    <node id="g"><data key="x">103.840</data><data key="y">1.288</data></node>
+    <node id="h"><data key="x">103.842</data><data key="y">1.288</data></node>
+    <node id="i"><data key="x">103.844</data><data key="y">1.288</data></node>
+    <edge source="a" target="b"><data key="l">225</data></edge>
+    <edge source="b" target="c"><data key="l">230</data></edge>
+    <edge source="c" target="d"><data key="l">224</data></edge>
+    <edge source="d" target="i"><data key="l">230</data></edge>
+    <edge source="i" target="h"><data key="l">228</data></edge>
+    <edge source="h" target="g"><data key="l">223</data></edge>
+    <edge source="g" target="f"><data key="l">232</data></edge>
+    <edge source="f" target="a"><data key="l">224</data></edge>
+    <edge source="b" target="e"><data key="l">227</data></edge>
+    <edge source="e" target="b"><data key="l">227</data></edge>
+    <edge source="d" target="e"><data key="l">224</data></edge>
+    <edge source="e" target="d"><data key="l">224</data></edge>
+    <edge source="h" target="e"><data key="l">228</data></edge>
+    <edge source="e" target="h"><data key="l">228</data></edge>
+    <edge source="f" target="e"><data key="l">225</data></edge>
+    <edge source="e" target="f"><data key="l">225</data></edge>
+  </graph>
+</graphml>
