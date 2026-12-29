@@ -20,8 +20,8 @@ def initialize(root: Path) -> None:
 def builtins(kind: str) -> list[dict]:
     if kind not in ("datasets", "networks"):
         return []
-    from mpcs.experiments.Presets import dataset_preset
     from mpcs.config import DatasetSplit
+    from mpcs.experiments.Presets import dataset_preset
 
     results = []
     for key, label in (("synthetic", "Synthetic"), ("chengdu", "Chengdu"),
@@ -31,7 +31,7 @@ def builtins(kind: str) -> list[dict]:
         cfg = dataset_preset(key, output_root=Path("output"))
         generated = key == "synthetic"
         network = "shanghai" if key == "shanghai16" else key
-        data = dict(id=key, name=label, builtin=True, version=1, crs="EPSG:4326")
+        data = {"id": key, "name": label, "builtin": True, "version": 1, "crs": "EPSG:4326"}
         if kind == "networks":
             data.update(available=generated or cfg.paths.graph_path.is_file(),
                         format="Generated" if generated else cfg.dataset.road_parser,
@@ -95,6 +95,9 @@ def _import_key(options: dict, paths: list[Path]) -> str:
 
 
 def preview_asset(root: Path, kind: str, options: dict) -> dict:
+    from networkx import NetworkXException
+    from pyarrow import ArrowException
+
     from .imports import import_dataset, import_network
 
     paths = [Path(s).expanduser().resolve() for s in options.get("paths", []) if s.strip()]
@@ -125,8 +128,13 @@ def preview_asset(root: Path, kind: str, options: dict) -> dict:
             report.update(network=network["id"], splits=["test"])
         return register(root, kind, name, {**report, "options": options}, key=key,
                         preview=True, reuse_key=reuse)
-    except Exception:
+    except Exception as exc:
         shutil.rmtree(directory)
+        if isinstance(exc, (ValueError, NetworkXException, ArrowException)):
+            label = {"graphml": "GraphML", "parquet": "Parquet"}.get(options.get("format"))
+            if label:
+                names = ", ".join(p.name for p in paths)
+                raise ValueError(f"{label} import failed for {names}: {exc}") from exc
         raise
 
 
@@ -139,15 +147,31 @@ def confirm(root: Path, key: str) -> dict:
     return json.loads(row["data"])
 
 
+def _remove_outputs(root: Path, keys: list[str]) -> None:
+    for key in keys:
+        directory = root / "assets" / key
+        if directory.is_dir():
+            shutil.rmtree(directory)
+
+
+def discard_preview(root: Path, key: str) -> bool:
+    with database(root) as db:
+        deleted = db.execute("DELETE FROM assets WHERE id=? AND registered=0", (key,)).rowcount
+    if deleted:
+        _remove_outputs(root, [key])
+    return bool(deleted)
+
+
 def remove(root: Path, key: str, referenced: bool) -> None:
     with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT kind FROM assets WHERE id=?", (key,)).fetchone()
         if row is None:
             raise ValueError("Only local imports can be removed.")
-        linked = db.execute("SELECT 1 FROM assets WHERE json_extract(data, '$.network')=?", (key,)).fetchone()
-        if referenced or linked:
+        linked = db.execute("SELECT id,registered FROM assets WHERE json_extract(data, '$.network')=?",
+                            (key,)).fetchall()
+        if referenced or any(item["registered"] for item in linked):
             raise ValueError("This version is referenced by a dataset or an experiment.")
-        db.execute("DELETE FROM assets WHERE id=?", (key,))
-    directory = root / "assets" / key
-    if directory.is_dir():
-        shutil.rmtree(directory)
+        keys = [key, *(item["id"] for item in linked)]
+        db.executemany("DELETE FROM assets WHERE id=?", ((item,) for item in keys))
+    _remove_outputs(root, keys)

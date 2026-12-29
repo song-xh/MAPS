@@ -7,7 +7,10 @@ import networkx as nx
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from fastapi.testclient import TestClient
 
+from maps_workbench import assets, runs
+from maps_workbench.api import app
 from maps_workbench.engine import greedy_session
 from maps_workbench.imports import import_dataset, import_network, prepare_external
 from mpcs.core.RoadArtifact import load_road_network_artifact
@@ -164,3 +167,72 @@ def test_haikou_daily_files_exclude_other_months_and_report_source_anomalies(net
             assert row["road_node_id"] == "a" and 10 <= row["fare_amount"] <= 15
         else:
             assert row["road_node_id"] == "i" and row["fare_amount"] == 0
+
+
+@pytest.fixture
+def import_client(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPS_HOME", str(tmp_path))
+    assets.initialize(tmp_path)
+    runs.initialize(tmp_path)
+    client = TestClient(app)
+    yield client
+    client.close()
+
+
+def test_cancel_preview_preserves_source_and_reused_registration(import_client, tmp_path):
+    source = tmp_path / "streets.graphml"
+    source.write_bytes((SAMPLE / "network.graphml").read_bytes())
+    options = {"format": "graphml", "paths": [str(source)]}
+    route = "/api/imports/networks/preview"
+    draft = import_client.post(route, json=options).json()
+    draft_url = f"/api/imports/{draft['id']}"
+    assert import_client.delete(draft_url).json() == {"discarded": True}
+    assert not Path(draft["path"]).parent.exists()
+    assert import_client.post(draft_url + "/confirm").status_code == 422
+    assert source.read_bytes() == (SAMPLE / "network.graphml").read_bytes()
+
+    saved = import_client.post(route, json=options).json()
+    assert saved["version"] == 1
+    saved_url = f"/api/imports/{saved['id']}"
+    assert import_client.post(saved_url + "/confirm").is_success
+    reused = import_client.post(route, json=options).json()
+    assert reused["registered"] and reused["reused"] and reused["id"] == saved["id"]
+    assert import_client.delete(saved_url).json() == {"discarded": False}
+    assert Path(saved["path"]).is_dir()
+
+
+def test_only_registered_dataset_prevents_removing_network(import_client, tmp_path):
+    sample = import_client.post("/api/sample").json()
+    network = sample["network"]
+    source = tmp_path / "draft.csv"
+    source.write_bytes((SAMPLE / "orders.csv").read_bytes())
+    draft = import_client.post("/api/imports/datasets/preview", json={
+        "format": "csv", "paths": [str(source)], "network": network,
+    }).json()
+    network_url = f"/api/assets/{network}"
+    assert import_client.delete(network_url).status_code == 422
+    assert Path(draft["path"]).is_file()
+    assert import_client.delete(f"/api/assets/{sample['id']}").is_success
+    assert import_client.delete(network_url).is_success
+    assert not Path(draft["path"]).parent.exists()
+    assert import_client.post(f"/api/imports/{draft['id']}/confirm").status_code == 422
+    assert source.read_bytes() == (SAMPLE / "orders.csv").read_bytes()
+
+
+@pytest.mark.parametrize("kind, label", [("networks", "GraphML"), ("datasets", "Parquet")])
+def test_invalid_file_returns_format_and_filename(import_client, tmp_path, kind, label):
+    sample = import_client.post("/api/sample").json()
+    filename = f"broken.{label.lower()}"
+    path = tmp_path / filename
+    if kind == "networks":
+        path.write_text((SAMPLE / "network.graphml").read_text().replace("103.840", "missing"))
+    else:
+        path.write_bytes(b"truncated")
+    outputs = set((tmp_path / "assets").iterdir())
+    result = import_client.post(f"/api/imports/{kind}/preview", json={
+        "format": label.lower(), "paths": [str(path)], "network": sample["network"],
+    })
+    assert result.status_code == 422
+    detail = result.json()["detail"]
+    assert filename in detail and label in detail
+    assert path.is_file() and set((tmp_path / "assets").iterdir()) == outputs
