@@ -23,7 +23,7 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import { active, api, type Dict, type Experiment } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
-import { Builder } from './Builder'
+import { Builder, clearDraft } from './Builder'
 import { Assets, Hub } from './Library'
 import { Experiments, RunPage } from './Experiments'
 
@@ -80,8 +80,8 @@ function App() {
     page === 'runs' ? (exp?.preset ? 'replays' : 'experiments') : page === 'new' ? 'experiments' : page
   const heading = routes.find((r) => r[0] === current)?.[1] || 'Experiments'
   function create(spec?: Dict) {
+    clearDraft()
     if (spec) sessionStorage.setItem('draft', JSON.stringify(spec))
-    else sessionStorage.removeItem('draft')
     if (page === 'new') setRoute('new/' + Date.now())
     location.hash = 'new'
   }
@@ -155,22 +155,34 @@ function App() {
               </>
             )}
           </div>
-          <span className="system">
-            {q.isError ? (
-              <>
-                <WifiOff size={15} />
-                Disconnected
-              </>
-            ) : (
-              <>
-                <span className="online" />
-                {count ? count + ' active' : 'System ready'}
-              </>
+          <div className="row">
+            {page !== 'new' && sessionStorage.getItem('draft') && (
+              <a href="#new" className="resume-link">
+                Resume experiment
+              </a>
             )}
-          </span>
+            {page === 'experiments' && (
+              <button className="mobile-new" onClick={() => create()}>
+                <Plus size={15} /> New experiment
+              </button>
+            )}
+            <span className="system">
+              {q.isError ? (
+                <>
+                  <WifiOff size={15} />
+                  Disconnected
+                </>
+              ) : (
+                <>
+                  <span className="online" />
+                  {count ? count + ' active' : 'System ready'}
+                </>
+              )}
+            </span>
+          </div>
         </header>
         <div className={'content page-' + page}>
-          <Boundary key={route}>
+          <Boundary key={page === 'runs' ? id : route}>
             <ErrorNotice error={q.error || p.error} />
             {page === 'new' ? (
               <Builder key={route} onOpen={openRun} />

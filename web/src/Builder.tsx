@@ -10,11 +10,16 @@ import {
   Play,
   Plus,
   Settings2,
-  X,
+  Download,
 } from 'lucide-react'
 import { ALL, MIXED, TARGET, api, label, modes, post, type Dict, type Experiment } from './api'
 import { NetworkPreview, type Open } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
+
+import { ScenarioFields, Workload, parseSeeds, useScenarioPreview } from './ScenarioFields'
+import './builder.css'
+
+import { paymentName } from './api'
 
 export const base: Dict = {
   name: 'Platform evaluation',
@@ -29,6 +34,8 @@ export const base: Dict = {
     pickups_per_platform: 10,
     dropoffs_per_platform: 0,
     vehicles_per_platform: 2,
+    vehicle_capacity: 3,
+    speed_kmh: 72,
     step_size_s: 30,
     deadline_s: 60,
     service_radius_km: 10,
@@ -55,6 +62,7 @@ export function fromDataset(d: Dict): Dict {
     scenario: {
       ...base.scenario,
       dataset: d.id,
+      vehicle_capacity: d.id === 'synthetic' ? 3 : 30,
       network: d.network,
       platforms: d.platforms,
       sources: d.default_sources?.test ?? {},
@@ -110,7 +118,9 @@ function Params({
                 onChange={(e) => update(field.enum.find((a: any) => String(a) === e.target.value))}
               >
                 {field.enum.map((x: string) => (
-                  <option key={x}>{x}</option>
+                  <option key={x} value={x}>
+                    {key === 'cross_mechanism' ? paymentName(x) : x}
+                  </option>
                 ))}
               </select>
             ) : field.type === 'boolean' ? (
@@ -122,7 +132,7 @@ function Params({
                 max={field.maximum}
                 step={field.type === 'integer' ? 1 : 'any'}
                 value={v}
-                onChange={(e) => update(+e.target.value)}
+                onChange={(e) => update(e.target.value === '' ? '' : e.target.valueAsNumber)}
               />
             ) : (
               <input value={v} onChange={(e) => update(e.target.value)} />
@@ -133,10 +143,24 @@ function Params({
     </>
   )
 }
+export function clearDraft() {
+  for (const k of ['draft', 'draftStep', 'draftSeeds']) sessionStorage.removeItem(k)
+}
 export function Builder({ onOpen }: { onOpen: Open }) {
-  const [spec, setSpec] = useState<Dict>(() => JSON.parse(sessionStorage.getItem('draft') || 'null') ?? base)
-  const [seedText, setSeedText] = useState(spec.seeds.join(', '))
-  const [step, setStep] = useState(0)
+  const [spec, setSpec] = useState<Dict>(() => {
+    const draft = JSON.parse(sessionStorage.getItem('draft') || 'null') ?? base
+    const s = draft.scenario
+    return {
+      ...draft,
+      scenario: {
+        ...s,
+        vehicle_capacity: s.vehicle_capacity ?? (s.dataset === 'synthetic' ? 3 : 30),
+        speed_kmh: s.speed_kmh ?? 72,
+      },
+    }
+  })
+  const [seedText, setSeedText] = useState(sessionStorage.getItem('draftSeeds') ?? spec.seeds.join(', '))
+  const [step, setStep] = useState(Math.min(2, Number(sessionStorage.getItem('draftStep'))))
   const [message, setMessage] = useState('')
   const ds = useAssets('datasets'),
     nets = useAssets('networks'),
@@ -151,6 +175,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   const platforms = Array.from({ length: Math.min(16, Math.max(0, s.platforms)) }, (_, i) => 'P' + (i + 1))
   const d = ds.data?.find((d) => d.id === s.dataset),
     n = nets.data?.find((n) => n.id === s.network)
+  const info = useScenarioPreview(s, d, spec.seeds)
   const city = ['chengdu', 'shanghai', 'shanghai16'].includes(s.dataset)
   const cityKey = s.dataset === 'shanghai16' ? 'shanghai' : s.dataset
   const presets = useQuery({
@@ -181,7 +206,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     mutationFn: (data: Dict) => post<Experiment>('/api/experiments', data),
     onSuccess: async (e) => {
       await query.invalidateQueries({ queryKey: ['experiments'] })
-      sessionStorage.removeItem('draft')
+      clearDraft()
       onOpen(e.runs[0].id)
     },
   })
@@ -194,7 +219,13 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   })
   useEffect(() => {
     sessionStorage.setItem('draft', JSON.stringify(spec))
-  }, [spec])
+    sessionStorage.setItem('draftStep', String(step))
+    sessionStorage.setItem('draftSeeds', seedText)
+  }, [spec, step, seedText])
+  useEffect(() => {
+    const top = document.querySelector('.steps')
+    if (step && top) top.scrollIntoView({ block: 'start' })
+  }, [step])
   function update(values: Dict) {
     const next = { ...spec, ...values }
     if (next.profile.mode === MIXED) {
@@ -208,13 +239,26 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           mixed: Object.fromEntries(Object.entries(next.parameters.mixed).filter(([name]) => used.includes(name))),
         }
       }
-    } else if (!next.algorithms.includes('ppo')) next.models = {}
+    } else {
+      if (!next.algorithms.includes('ppo')) next.models = {}
+      next.parameters = Object.fromEntries(
+        Object.entries(next.parameters).filter(([id]) => next.algorithms.includes(id)),
+      )
+    }
     setSpec(next)
     setMessage('')
     check.reset()
     submit.reset()
   }
-  const scenario = (v: Dict) => update({ scenario: { ...s, ...v } })
+  function scenario(v: Dict) {
+    if ('platforms' in v)
+      update({
+        scenario: { ...s, ...v },
+        profile: { ...p, primary_platform: 'P1', platform_policies: mixed ? lineup(+v.platforms) : {} },
+        models: {},
+      })
+    else update({ scenario: { ...s, ...v } })
+  }
   function lineup(count: number) {
     return Object.fromEntries(
       Array.from({ length: Math.min(16, count) }, (_, i) => [
@@ -235,63 +279,32 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     })
   }
   function profile(mode: string) {
+    const compatible = selected.filter((k) => methods.find((m) => m.id === k)?.modes.includes(mode))
+    const retain = !mixed && mode !== MIXED && compatible.length > 0
     update({
       profile: { ...base.profile, mode, platform_policies: mode === MIXED ? lineup(s.platforms) : {} },
-      algorithms: [mode === MIXED ? 'mixed' : 'greedy'],
+      algorithms: retain ? compatible : [mode === MIXED ? 'mixed' : 'greedy'],
       models: {},
       parameters: {},
     })
   }
-  function numeric(title: string, k: string, min: number, max?: number, decimal = false) {
-    return (
-      <label>
-        {title}
-        <input
-          type="number"
-          min={min}
-          max={max}
-          step={decimal ? 'any' : 1}
-          value={s[k]}
-          onChange={(e) => {
-            const v = e.target.value === '' ? '' : Number(e.target.value)
-            if (k === 'platforms')
-              update({
-                scenario: { ...s, platforms: v },
-                profile: { ...p, primary_platform: 'P1', platform_policies: mixed ? lineup(+v) : {} },
-                models: {},
-              })
-            else scenario({ [k]: v })
-          }}
-        />
-      </label>
-    )
+  function mechanism(method: Dict): string {
+    if (method.id === 'rl-capa' && p.mode === TARGET) return 'dapa'
+    const id = spec.parameters[method.id]?.cross_mechanism ?? method.mechanism
+    return id === 'pool-random-fixed' ? 'pool-random' : id
   }
-  function quota(title: string, k: string) {
-    return (
-      <label>
-        {title}
-        <div className="row">
-          <input
-            type="number"
-            min={0}
-            disabled={s[k] === 'all'}
-            placeholder="All"
-            value={s[k] === 'all' ? '' : s[k]}
-            onChange={(e) => scenario({ [k]: e.target.value === '' ? '' : +e.target.value })}
-          />
-          {s.dataset !== 'synthetic' && (
-            <button
-              type="button"
-              className={'choice-sm ' + (s[k] === 'all' ? 'on' : '')}
-              onClick={() => scenario({ [k]: s[k] === 'all' ? 1 : 'all' })}
-            >
-              All
-            </button>
-          )}
-        </div>
-      </label>
-    )
-  }
+  const selectedMethods = selected.map((id) => methods.find((m) => m.id === id)).filter((m): m is Dict => !!m)
+  const groups = new Set(selectedMethods.map(mechanism))
+  const otherGroups = new Set(selectedMethods.filter((m) => m.id !== 'greedy').map(mechanism))
+  const alignWith =
+    otherGroups.size === 1 && p.mode === ALL && selected.includes('greedy') && groups.size > 1
+      ? [...otherGroups][0]
+      : null
+  const comparable = alignWith && ['paper', 'regional-fixed', 'pool-random'].includes(alignWith)
+  const methodName = (key: string) => methods.find((m) => m.id === key)?.name ?? label(key)
+  const names = selected.map(methodName)
+  const runs = spec.algorithms.length * spec.seeds.length
+  const model = checkpoint.find((m) => m.id === spec.models[modelKey])
   const basicError = !spec.name.trim()
     ? 'Name this experiment.'
     : !d?.available || !n?.available
@@ -301,27 +314,22 @@ export function Builder({ onOpen }: { onOpen: Open }) {
         : city && new Set(Object.values(s.sources)).size !== s.platforms
           ? 'Select one distinct date per platform.'
           : ''
-  const scenarioError =
-    s.window_start >= s.window_end
-      ? 'Check the arrival window.'
-      : s.platforms < 2 || s.platforms > 16
-        ? 'Use 2–16 platforms.'
-        : !(s.vehicles_per_platform > 0 && s.deadline_s > 0 && s.service_radius_km > 0)
-          ? 'Courier count, deadline and radius must be positive.'
-          : !/^\s*\d+(\s*,\s*\d+)*\s*$/.test(seedText) || new Set(spec.seeds).size !== spec.seeds.length
-            ? 'Use distinct seeds separated by commas.'
-            : ''
-  const modelError = !selected.length
-    ? 'Choose at least one method.'
-    : selected.some((id) => !methods.some((m) => m.id === id))
-      ? 'Choose methods available for this evaluation scope.'
-      : selected.includes('ppo') && !checkpoint.some((m) => m.id === spec.models[modelKey])
-        ? 'Select a compatible model.'
-        : ''
+  const scenarioError = Object.values(info.errors)[0]
+  const dapaError = selected.includes('rl-capa') && p.mode === TARGET && s.sharing_rate > 0.7
+  const modelError = dapaError
+    ? 'DAPA requires a revenue share of 0.7 or less. Adjust Scenario settings.'
+    : !selected.length
+      ? 'Choose at least one method.'
+      : selected.some((id) => !methods.some((m) => m.id === id))
+        ? 'Choose methods available for this evaluation scope.'
+        : selected.includes('ppo') && !checkpoint.some((m) => m.id === spec.models[modelKey])
+          ? 'Select a compatible model.'
+          : ''
   const error = basicError || (step > 0 ? scenarioError : '') || (step > 1 ? modelError : '')
   async function advance() {
     if (error) {
       setMessage(error)
+      document.querySelector<HTMLElement>('.form-panel [aria-invalid=true]')?.focus()
       return
     }
     if (step === 2) {
@@ -337,17 +345,61 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     }
     setStep(step + 1)
   }
-  if (ds.isLoading || nets.isLoading || alg.isLoading) return <Loading />
+  if (
+    ds.isLoading ||
+    nets.isLoading ||
+    alg.isLoading ||
+    models.isLoading ||
+    matchers.isLoading ||
+    mechanisms.isLoading
+  )
+    return <Loading />
+  function changeParams(id: string, v: Dict) {
+    update({
+      parameters: mixed ? { mixed: { ...spec.parameters.mixed, [id]: v } } : { ...spec.parameters, [id]: v },
+    })
+  }
+  function form(m: Dict) {
+    const show = Object.values<Dict>(m.schema?.properties ?? {}).some((f) => !f.modes || f.modes.includes(p.mode))
+    if (!show) return null
+    return (
+      <fieldset key={m.id} className="study-schema">
+        <legend>{m.name} parameters</legend>
+        <Params
+          method={m}
+          mode={p.mode}
+          value={(mixed ? spec.parameters.mixed?.[m.id] : spec.parameters[m.id]) ?? {}}
+          change={(v) => changeParams(m.id, v)}
+        />
+      </fieldset>
+    )
+  }
   const steps = ['Data & network', 'Scenario', 'Algorithms', 'Review']
   return (
     <>
-      <div className="page-head">
+      <div className="page-head between">
         <h1>New experiment</h1>
-        <p>Configure a shared workload, then evaluate one or more methods.</p>
+        <span className="study-run-count">
+          {spec.algorithms.length} {spec.algorithms.length === 1 ? 'method' : 'methods'} × {spec.seeds.length}{' '}
+          {spec.seeds.length === 1 ? 'seed' : 'seeds'}{' '}
+          <strong>
+            {runs} {runs === 1 ? 'run' : 'runs'}
+          </strong>
+        </span>
       </div>
       <div className="steps">
         {steps.map((title, i) => (
-          <button key={title} disabled={i > step} onClick={() => setStep(i)} className={i <= step ? 'on' : ''}>
+          <button
+            key={title}
+            aria-current={i === step ? 'step' : undefined}
+            disabled={i > step || check.isPending || submit.isPending}
+            onClick={() => {
+              setStep(i)
+              setMessage('')
+              check.reset()
+            }}
+            className={i <= step ? 'on' : ''}
+          >
             <span>{i < step ? <Check size={16} /> : i + 1}</span>
             {title}
           </button>
@@ -355,7 +407,17 @@ export function Builder({ onOpen }: { onOpen: Open }) {
       </div>
       <div className="builder">
         <section className="panel form-panel">
-          <ErrorNotice error={ds.error || nets.error || alg.error || models.error || sample.error} />
+          <ErrorNotice
+            error={
+              ds.error ||
+              nets.error ||
+              alg.error ||
+              models.error ||
+              matchers.error ||
+              mechanisms.error ||
+              sample.error
+            }
+          />
           {step === 0 && (
             <>
               <h2>Data & network</h2>
@@ -399,19 +461,13 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               </button>
               <div className="form-grid">
                 <label>
-                  Road network
-                  <select value={s.network} onChange={(e) => scenario({ network: e.target.value })}>
-                    {nets.data?.map((a) => (
-                      <option key={a.id} value={a.id} disabled={a.id !== d?.network}>
-                        {a.name}
-                        {!a.builtin ? ' · v' + a.version : ''}
-                      </option>
-                    ))}
-                  </select>
+                  Linked road network
+                  <input readOnly value={n ? n.name + ' · v' + n.version : 'Network unavailable'} />
                 </label>
                 <label>
                   Data split
                   <select
+                    disabled={d?.splits.length === 1}
                     value={s.split}
                     onChange={(e) =>
                       scenario({ split: e.target.value, sources: d?.default_sources?.[e.target.value] ?? {} })
@@ -425,6 +481,19 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   </select>
                 </label>
               </div>
+              <small>
+                Orders are matched to this road network. To use another, import the orders against it in Data
+                Center.
+              </small>
+              {d?.platform_map && (
+                <div className="study-sources">
+                  {Object.entries(d.platform_map).map(([source, id]) => (
+                    <span key={source}>
+                      <b>{String(id)}</b> {source}
+                    </span>
+                  ))}
+                </div>
+              )}
               {city && (
                 <details>
                   <summary>Source dates by platform</summary>
@@ -445,88 +514,22 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               )}
             </>
           )}
-          {step === 1 && (
-            <>
-              <h2>Scenario settings</h2>
-              <div className="form-grid">
-                <label>
-                  Evaluation scope
-                  <select value={p.mode} onChange={(e) => profile(e.target.value)}>
-                    {Object.entries(modes).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {s.dataset === 'synthetic' ? (
-                  numeric('Platforms', 'platforms', 2, 16)
-                ) : (
-                  <label>
-                    Platforms
-                    <input readOnly value={s.platforms} />
-                  </label>
-                )}
-                {p.mode === TARGET && (
-                  <label>
-                    Target platform
-                    <select
-                      value={p.primary_platform}
-                      onChange={(e) => update({ profile: { ...p, primary_platform: e.target.value } })}
-                    >
-                      {platforms.map((k) => (
-                        <option key={k}>{k}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  Random seeds
-                  <input
-                    value={seedText}
-                    placeholder="11, 17"
-                    onChange={(e) => {
-                      setSeedText(e.target.value)
-                      update({ seeds: e.target.value.split(',').map(Number) })
-                    }}
-                  />
-                </label>
-                <label>
-                  Arrival start
-                  <input
-                    type="time"
-                    value={s.window_start}
-                    onChange={(e) => scenario({ window_start: e.target.value })}
-                  />
-                </label>
-                <label>
-                  Arrival end
-                  <input
-                    type={s.window_end === '24:00' ? 'text' : 'time'}
-                    value={s.window_end}
-                    onChange={(e) => scenario({ window_end: e.target.value })}
-                  />
-                </label>
-                {quota('Pickups / platform', 'pickups_per_platform')}
-                {quota('Dropoffs / platform', 'dropoffs_per_platform')}
-              </div>
-              <hr />
-              <h3>Fleet & service rules</h3>
-              <div className="form-grid">
-                {numeric('Couriers / platform', 'vehicles_per_platform', 1)}
-                {numeric('Service radius (km)', 'service_radius_km', 0, undefined, true)}
-                {numeric('Pickup deadline (s)', 'deadline_s', 1)}
-                {numeric('Revenue share (0–1)', 'sharing_rate', 0, 1, true)}
-                <label>
-                  Frame interval (s)
-                  <select value={s.step_size_s} onChange={(e) => scenario({ step_size_s: +e.target.value })}>
-                    {[10, 15, 20, 30, 60].map((i) => (
-                      <option key={i}>{i}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </>
+          {step === 1 && d && (
+            <ScenarioFields
+              s={s}
+              p={p}
+              d={d}
+              info={info}
+              platforms={platforms}
+              seeds={seedText}
+              setSeeds={(text) => {
+                setSeedText(text)
+                update({ seeds: parseSeeds(text) })
+              }}
+              update={update}
+              change={scenario}
+              profile={profile}
+            />
           )}
           {step === 2 && (
             <>
@@ -537,6 +540,44 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   Register
                 </a>
               </div>
+              {!mixed && selectedMethods.length > 1 && (
+                <div className={'study-comparison ' + (groups.size === 1 ? 'matched' : 'separate')}>
+                  <div>
+                    <b>{groups.size === 1 ? 'Paired comparison' : groups.size + ' comparison groups'}</b>
+                    <p>
+                      {groups.size === 1
+                        ? 'Baseline is ' + names[0] + '. Differences use the same successful seeds.'
+                        : 'Different cooperation mechanisms have separate statistics.'}
+                    </p>
+                  </div>
+                  {comparable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => changeParams('greedy', { cross_mechanism: alignWith })}
+                    >
+                      Match Greedy to {methodName(selected.find((k) => k !== 'greedy')!)}
+                    </Button>
+                  )}
+                  {groups.size === 1 && (
+                    <label>
+                      Baseline
+                      <select
+                        value={selected[0]}
+                        onChange={(e) =>
+                          update({ algorithms: [e.target.value, ...selected.filter((v) => v !== e.target.value)] })
+                        }
+                      >
+                        {selected.map((id) => (
+                          <option key={id} value={id}>
+                            {methodName(id)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )}
               {mixed ? (
                 <div className="form-grid">
                   {platforms.map((k) => (
@@ -592,28 +633,28 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               ) : (
                 <div className="method-list">
                   {methods.map((m) => (
-                    <label className={'method ' + (selected.includes(m.id) ? 'on' : '')} key={m.id}>
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(m.id)}
-                        onChange={(e) =>
-                          update({
-                            algorithms: e.target.checked
-                              ? [...selected, m.id]
-                              : selected.filter((v) => v !== m.id),
-                          })
-                        }
-                      />
-                      <span>
-                        <b>{m.name}</b>
-                        <small>{m.description}</small>
-                      </span>
-                      <span className="tag">
-                        {m.id === 'rl-capa' && p.mode === TARGET
-                          ? 'DAPA'
-                          : (spec.parameters[m.id]?.cross_mechanism ?? m.mechanism)}
-                      </span>
-                    </label>
+                    <div key={m.id} className={'study-method ' + (selected.includes(m.id) ? 'chosen' : '')}>
+                      <label className={'method ' + (selected.includes(m.id) ? 'on' : '')}>
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(m.id)}
+                          onChange={(e) =>
+                            update({
+                              algorithms: e.target.checked
+                                ? [...selected, m.id]
+                                : selected.filter((v) => v !== m.id),
+                            })
+                          }
+                        />
+                        <span>
+                          <b>{m.name}</b>
+                          {m.future_orders && <span className="tag warn">Future orders</span>}
+                          <small>{m.description}</small>
+                        </span>
+                        <span className="tag">{paymentName(mechanism(m))}</span>
+                      </label>
+                      {selected.includes(m.id) && form(m)}
+                    </div>
                   ))}
                 </div>
               )}
@@ -636,56 +677,98 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   )}
                 </label>
               )}
-              {methods
-                .filter((m) => selected.includes(m.id))
-                .map((m) => (
-                  <Params
-                    key={m.id}
-                    method={m}
-                    mode={p.mode}
-                    value={(mixed ? spec.parameters.mixed?.[m.id] : spec.parameters[m.id]) ?? {}}
-                    change={(v) =>
-                      update({
-                        parameters: mixed
-                          ? { mixed: { ...spec.parameters.mixed, [m.id]: v } }
-                          : { ...spec.parameters, [m.id]: v },
-                      })
-                    }
-                  />
+              {mixed && selectedMethods.map(form)}
+              {selected
+                .filter((id) => !methods.some((m) => m.id === id))
+                .map((id) => (
+                  <div key={id} className="between notice">
+                    <span>{id} is unavailable in this scope.</span>
+                    {!mixed && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => update({ algorithms: selected.filter((k) => k !== id) })}
+                      >
+                        Remove
+                      </Button>
+                    )}
+                  </div>
                 ))}
             </>
           )}
           {step === 3 && (
             <>
-              <h2>Review & run</h2>
-              <p>Each method and seed has an independent run and a saved configuration.</p>
+              <div className="between">
+                <h2>Review & run</h2>
+                <a
+                  className="file"
+                  download="experiment.json"
+                  href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(spec, null, 2))}
+                >
+                  <Download size={15} /> Save spec
+                </a>
+              </div>
               <ProfileSummary
                 pairs={[
                   ['Name', spec.name],
-                  ['Scope', modes[p.mode]],
+                  ['Dataset', d?.name + ' · v' + d?.version + ' · ' + s.split],
+                  ['Road network', n?.name + ' · v' + n?.version],
+                  ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
                   ['Seeds', spec.seeds.join(', ')],
-                  ['Couriers per platform', s.vehicles_per_platform],
-                  ['Pickup / dropoff quota', s.pickups_per_platform + ' / ' + s.dropoffs_per_platform],
+                  ['Arrival window', s.window_start + ' – ' + s.window_end + ' ' + (d?.timezone ?? '')],
+                  [
+                    'Fleet per platform',
+                    s.vehicles_per_platform +
+                      ' couriers · ' +
+                      s.vehicle_capacity +
+                      ' units each · ' +
+                      s.speed_kmh +
+                      ' km/h',
+                  ],
+                  [
+                    'Pickup / dropoff limits per platform',
+                    s.pickups_per_platform + ' / ' + s.dropoffs_per_platform,
+                  ],
                   ['Radius / deadline', s.service_radius_km + ' km · ' + s.deadline_s + ' s'],
                   ['Frame interval', s.step_size_s + ' s'],
                   ['Revenue share', s.sharing_rate],
+                  ...(model ? [['Checkpoint', model.name + ' · v' + model.version] as [string, string]] : []),
                 ]}
               />
+              {groups.size > 1 && !mixed && (
+                <div className="notice">
+                  {groups.size} separate comparison groups. Choose a common cooperation mechanism for paired
+                  statistics.
+                </div>
+              )}
               {check.data
                 ?.filter((r, i, a) => a.findIndex((c) => c.algorithm === r.algorithm) === i)
                 .map((r) => (
                   <div key={r.algorithm} className="method">
                     <CircleCheck className="good" size={18} />
                     <span>
-                      <b>{label(r.algorithm)}</b>
+                      <b>
+                        {methodName(r.algorithm)} · v{r.algorithm_version}
+                      </b>
                       <small>
                         {mixed
                           ? Object.entries(p.platform_policies)
                               .map(([k, v]) => k + ' ' + label(String(v)))
                               .join(' · ')
-                          : 'Matcher: ' + r.local_matcher}{' '}
-                        · {r.cross_mechanism}
+                          : 'Matcher · ' + r.local_matcher}{' '}
+                        · {paymentName(r.cross_mechanism)}
                       </small>
+                      {r.future_orders && <small>Uses future orders</small>}
+                      {Object.keys(r.params ?? {}).length > 0 && (
+                        <small>
+                          {Object.entries(r.params)
+                            .map(
+                              ([k, v]) =>
+                                k.replaceAll('_', ' ') + ' = ' + (typeof v === 'object' ? JSON.stringify(v) : v),
+                            )
+                            .join(' · ')}
+                        </small>
+                      )}
                     </span>
                   </div>
                 ))}
@@ -695,34 +778,43 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               </details>
             </>
           )}
-          <ErrorNotice error={message || check.error || submit.error} />
-          <div className="between foot-actions">
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (step) {
-                  setStep(step - 1)
-                  setMessage('')
-                  check.reset()
-                } else location.hash = 'experiments'
-              }}
-            >
-              <ArrowLeft />
-              {step ? 'Back' : 'Cancel'}
-            </Button>
-            <Button disabled={check.isPending || submit.isPending} onClick={advance}>
-              {step === 3 ? (
-                <>
-                  <Play />
-                  {submit.isPending ? 'Submitting…' : 'Run experiment'}
-                </>
-              ) : (
-                <>
-                  {check.isPending ? 'Validating…' : 'Continue'}
-                  <ArrowRight />
-                </>
-              )}
-            </Button>
+          <div className="study-actions">
+            <ErrorNotice error={check.error || submit.error || (step === 1 ? undefined : message)} />
+            <div className="between foot-actions">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (step) {
+                    setStep(step - 1)
+                    setMessage('')
+                    check.reset()
+                  } else {
+                    clearDraft()
+                    location.hash = 'experiments'
+                  }
+                }}
+              >
+                <ArrowLeft />
+                {step ? 'Back' : 'Cancel'}
+              </Button>
+              <small>Step {step + 1} of 4</small>
+              <Button
+                disabled={check.isPending || submit.isPending || (step > 0 && info.loading)}
+                onClick={advance}
+              >
+                {step === 3 ? (
+                  <>
+                    <Play />
+                    {submit.isPending ? 'Submitting…' : 'Run experiment'}
+                  </>
+                ) : (
+                  <>
+                    {check.isPending ? 'Validating…' : 'Continue'}
+                    <ArrowRight />
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         </section>
         <aside className="panel preview">
@@ -730,46 +822,56 @@ export function Builder({ onOpen }: { onOpen: Open }) {
             <h3>Scenario preview</h3>
             <Settings2 size={18} />
           </div>
-          <div className="map-preview">
-            {city && preview.data ? (
-              <NetworkPreview data={preview.data} />
-            ) : d?.spatial_preview ? (
-              <NetworkPreview data={{ ...n, spatial_preview: d.spatial_preview }} />
-            ) : s.dataset === 'synthetic' ? (
-              <div className="synthetic">
-                <i />
-                <span>100 m</span>
-                <i />
-              </div>
-            ) : (
-              <div className="empty">
-                {preview.isLoading ? 'Loading city preview…' : 'No map preview available'}
-              </div>
-            )}
-          </div>
-          {city && preview.data && <small>Overview from the saved city replay</small>}
+          {step === 0 && (
+            <div className="map-preview">
+              {city && preview.data ? (
+                <NetworkPreview data={preview.data} />
+              ) : d?.spatial_preview ? (
+                <NetworkPreview data={{ ...n, spatial_preview: d.spatial_preview }} />
+              ) : s.dataset === 'synthetic' ? (
+                <div className="synthetic">
+                  <i />
+                  <span>100 m</span>
+                  <i />
+                </div>
+              ) : (
+                <div className="empty">
+                  {preview.isLoading ? 'Loading city preview…' : 'No map preview available'}
+                </div>
+              )}
+            </div>
+          )}
+          {step === 0 && city && preview.data && <small>Overview from the saved city replay</small>}
           <h2>{d?.name}</h2>
           <p>
             {n?.name} · {n?.crs}
           </p>
+          {step > 0 && d && <Workload info={info} d={d} s={s} p={p} />}
           <ProfileSummary
             pairs={[
-              ['Platforms', s.platforms],
-              ['Window', s.window_start + ' – ' + s.window_end],
-              ['Couriers', s.vehicles_per_platform * s.platforms],
-              ['Scope', modes[p.mode]],
-              ['Methods', selected.map(label).join(', ') || '—'],
-              ['Runs', spec.algorithms.length * spec.seeds.length],
+              ['Platforms', s.platforms || '—'],
+              ...(step === 0
+                ? [['Arrival window', s.window_start + ' – ' + s.window_end] as [string, string]]
+                : []),
+              [
+                'Couriers',
+                Number.isInteger(s.vehicles_per_platform) && s.vehicles_per_platform > 0
+                  ? s.vehicles_per_platform * s.platforms
+                  : '—',
+              ],
+              ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
+              ['Methods', names.join(', ') || '—'],
+              ['Runs', runs],
             ]}
           />
           {error ? (
             <ErrorNotice error={error} />
-          ) : (
+          ) : step === 3 && check.data ? (
             <div className="valid">
               <CircleCheck size={17} />
-              {step === 3 ? 'Configuration validated' : 'Inputs selected'}
+              Configuration validated
             </div>
-          )}
+          ) : null}
         </aside>
       </div>
     </>

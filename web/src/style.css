@@ -349,6 +349,15 @@ main {
   font-size: 12px;
   flex-shrink: 0;
 }
+.resume-link, .mobile-new {
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mobile-new {
+  display: none;
+}
 .online {
   box-shadow: 0 0 0 3px #e3f8ef;
 }
@@ -1133,8 +1142,12 @@ pre {
     display: flex;
     gap: 2px;
     margin: 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
   .sidebar nav a {
+    flex: none;
     white-space: nowrap;
     padding: 8px 10px;
     font-size: 12px;
@@ -1142,6 +1155,11 @@ pre {
   }
   main {
     margin-left: 0;
+  }
+  .mobile-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
   .top {
     height: 44px;
@@ -1164,6 +1182,15 @@ pre {
   }
 }
 @media (max-width: 620px) {
+  .top .row:has(.resume-link, .mobile-new) .system {
+    display: none;
+  }
+  .top .row:has(.resume-link) .mobile-new {
+    display: none;
+  }
+  .crumb {
+    overflow: hidden;
+  }
   .content {
     padding: 16px 12px 28px;
   }

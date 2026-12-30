@@ -44,6 +44,16 @@ export const methods: Record<string, string> = {
   mixed: 'Mixed policies',
 }
 export const label = (method: string) => methods[method] ?? method
+export const mechanismNames: Record<string, string> = {
+  'regional-fixed': 'Regional fixed payment',
+  'pool-random-fixed': 'Random pool · fixed payment',
+  paper: 'Paper auction',
+  dapa: 'DAPA',
+  ramcom: 'RamCOM',
+  'pool-random': 'Random pool · fixed payment',
+  'residual-random': 'Random residual assignment',
+}
+export const paymentName = (id: string) => mechanismNames[id] ?? id
 export const active = (r: Run) => r.status === 'queued' || r.status === 'running'
 export async function api<T = any>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(path, options)
