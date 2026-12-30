@@ -116,7 +116,7 @@ def _read(root: Path, key: str, modified: int):
         hour, minute = map(int, settings["window_start"].split(":"))
         first = 3600 * hour + 60 * minute
         batches = _event_batches(root / "runs" / key / "events.jsonl", catalog, platforms, first, end, step)
-    return catalog, batches, platforms, first, end, step
+    return catalog, batches, platforms, meta["platforms"], first, end, step
 
 
 def _aggregate(batches, catalog, platforms, legacy):
@@ -218,7 +218,7 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
     if legacy:
         name = key.split(":")[1]
         path = replay.LATEST if name == "latest" else replay.PRESET_ROOT / name / "manifest.json.gz"
-    catalog, frames, platforms, first, limit, step = _read(root, key, path.stat().st_mtime_ns)
+    catalog, frames, platforms, platform_order, first, limit, step = _read(root, key, path.stat().st_mtime_ns)
     start = first if start_s is None else start_s
     end = limit if end_s is None else end_s
     if not first <= start < end <= limit or (start-first) % step or (end != limit and (end-first) % step):
@@ -246,7 +246,8 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
     return {
         "window": {"first_s": first, "limit_s": limit, "step_s": step, "start_s": start, "end_s": end},
         "filters": {"platform": platform, "region": region, "parcel_type": parcel_type},
-        "platform_ids": platforms, "metrics": metrics, "platforms": rows, "timeline": timeline, "minutes": minutes,
+        "platform_ids": platforms, "platform_order": platform_order,
+        "metrics": metrics, "platforms": rows, "timeline": timeline, "minutes": minutes,
         "flow": flow, "reconciliation": reconciliation,
         "parcels": _parcel_view(batches, catalog, selected, start, end, region, parcel_type, legacy),
     }

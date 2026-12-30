@@ -40,6 +40,8 @@ def test_engine_events_and_profile_window(tmp_path, client, mode):
     summary = run["summary"]
     path = f"/api/runs/{run['id']}/analysis"
     data = client.get(path).raise_for_status().json()
+    assert data["platform_order"] == ["P1", "P2", "P3", "P4"]
+    assert data["platform_ids"] == (["P1"] if mode == TARGET else data["platform_order"])
     assert data["reconciliation"]["status"] == "matched"
     assert sum(row["profit"] for row in data["minutes"]) == pytest.approx(summary["profit"])
     assert sum(link["count"] for link in data["flow"]) == summary["assigned"]

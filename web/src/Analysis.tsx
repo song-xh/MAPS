@@ -2,21 +2,28 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight,
-  ChartNoAxesCombined,
   CheckCircle2,
   Clock3,
+  Database,
   Download,
   FileText,
   Info,
-  Layers3,
+  ListFilter,
   Split,
   X,
 } from 'lucide-react'
 import { init, use, type ECharts } from 'echarts/core'
 import { BarChart, HeatmapChart, LineChart, SankeyChart } from 'echarts/charts'
-import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
+import {
+  GridComponent,
+  LegendComponent,
+  MarkLineComponent,
+  TooltipComponent,
+  VisualMapComponent,
+} from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { api, label, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
+import { platformColor } from './platforms'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
 
@@ -27,6 +34,7 @@ use([
   SankeyChart,
   GridComponent,
   LegendComponent,
+  MarkLineComponent,
   TooltipComponent,
   VisualMapComponent,
   SVGRenderer,
@@ -46,6 +54,7 @@ const num = (v: number | null, dp = 0) =>
 const pct = (v: number) => num(v * 100, 1) + '%'
 const pad = (v: number) => String(Math.floor(v)).padStart(2, '0')
 const clock = (t: number) => [pad(t / 3600), pad((t / 60) % 60), pad(t % 60)].join(':')
+const decisionTime = (t: number) => (t % 60 ? clock(t) : clock(t).slice(0, 5))
 const shortId = (id: string) => (id.startsWith('preset:') ? id.split(':')[1] + ' preset' : id.slice(0, 8))
 const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
   [
@@ -56,7 +65,11 @@ const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
     clock(w.start_s) + '–' + clock(w.end_s),
   ].join(' · ')
 const grid = { top: 16, bottom: 32, left: 55, right: 23 }
-const valueAxis = { type: 'value', splitLine: { lineStyle: { color: '#e7ecf3', type: 'dashed' } } }
+const valueAxis = {
+  type: 'value',
+  splitNumber: 4,
+  splitLine: { lineStyle: { color: '#e1e8f1', type: 'dashed' } },
+}
 const category = (data: string[]) => ({
   type: 'category',
   data,
@@ -178,7 +191,10 @@ function Chart({
     <>
       <div className="an-plot" style={{ height }} role="img" aria-label={title} ref={root} />
       <div className="an-footer">
-        <span>{source}</span>
+        <div>
+          <span>{source}</span>
+          <p className="an-hint">{caption}</p>
+        </div>
         <div>
           {['png', 'svg'].map((format) => (
             <button
@@ -191,7 +207,6 @@ function Chart({
           ))}
         </div>
       </div>
-      <p className="an-hint">{caption}</p>
     </>
   )
 }
@@ -221,19 +236,56 @@ function Panel({
   )
 }
 
-function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => void }) {
+function ProfitTrend({ timeline, color }: { timeline: Dict[]; color: string }) {
+  const values = timeline.map((frame) => frame.profit)
+  const low = Math.min(0, ...values)
+  const span = Math.max(0, ...values) - low || 1
+  const points = values.map((v, i) => [
+    2 + (84 * i) / Math.max(1, values.length - 1),
+    33 - (29 * (v - low)) / span,
+  ])
+  const last = points.at(-1)
+  if (!last) return null
+  return (
+    <svg className="an-trend" aria-hidden="true" viewBox="0 0 90 38" fill="none">
+      <polygon points={[[2, 36], ...points, [last[0], 36]].join(' ')} fill={color} opacity={0.1} />
+      <polyline points={points.join(' ')} stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <circle cx={last[0]} cy={last[1]} fill={color} r="3" />
+    </svg>
+  )
+}
+
+function Overview({
+  data,
+  filter,
+  arrivalEnd,
+}: {
+  data: Dict
+  filter: (value: Filters) => void
+  arrivalEnd: number
+}) {
   const [minute, setMinute] = useState(false)
   const { metrics: m, registry, platforms: rows, run, window: w } = data
   const source = sourceLabel(data)
   const points = minute ? data.minutes : data.timeline
+  const platform = data.filters.platform || data.profile.primary_platform
+  const profitColor = platform ? platformColor(platform, data.platform_order) : colors[0]
+  const cutoff = points.findIndex((p: Dict) => p.time_s === arrivalEnd)
+  const tickStep = Math.ceil((w.end_s - w.start_s) / (8 * 60)) * 60
   const profit = {
     tooltip: tip,
-    grid: { ...grid, left: 64, right: 30 },
+    color: [profitColor],
+    grid: { ...grid, left: 50, top: 24, right: 28 },
     yAxis: valueAxis,
     xAxis: {
-      ...category(points.map((p: Dict) => clock(p.time_s))),
+      ...category(points.map((p: Dict) => decisionTime(p.time_s))),
       boundaryGap: minute || points.length === 1,
-      axisLabel: { hideOverlap: true },
+      axisLabel: {
+        hideOverlap: true,
+        margin: 12,
+        interval:
+          w.end_s - w.start_s > 180 ? (i: number) => i === 0 || points[i].time_s % tickStep === 0 : 'auto',
+      },
     },
     series: [
       {
@@ -242,8 +294,21 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         data: points.map((p: Dict) => p.profit),
         barMaxWidth: 54,
         symbol: 'circle',
-        symbolSize: points.length > 40 ? 4 : 8,
+        symbolSize: points.length > 40 ? 3.5 : 8,
         lineStyle: { width: 2.6 },
+        markLine: cutoff > 0 && {
+          silent: true,
+          symbol: 'none',
+          lineStyle: { type: 'dashed', color: '#8496ac', width: 1.3 },
+          label: {
+            position: 'end',
+            color: '#50647c',
+            fontSize: 11,
+            align: cutoff < points.length * 0.5 ? 'left' : 'right',
+            formatter: 'Arrivals close · ' + decisionTime(arrivalEnd),
+          },
+          data: [{ xAxis: cutoff }],
+        },
         itemStyle: { borderRadius: [4, 4, 0, 0] },
         areaStyle: {
           color: {
@@ -253,8 +318,8 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: '#98bdff9c' },
-              { offset: 1, color: '#e5efff1a' },
+              { offset: 0, color: profitColor + '48' },
+              { offset: 1, color: profitColor + '04' },
             ],
           },
         },
@@ -267,19 +332,39 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
     sessionStorage.setItem('replay/' + run.id, JSON.stringify({ position: 5 * index + 4, follow: false }))
     location.hash = 'runs/' + run.id + '/simulation'
   }
+  const largest = Math.max(...rows.map((r: Dict) => r.total))
   const bars = {
+    color: ['#5475c2', '#12a795', '#e2e9f3'],
     legend,
-    grid: { ...grid, left: 37, top: 37, bottom: 23 },
+    grid: { ...grid, left: 48, top: 36, bottom: 28 },
     tooltip: { trigger: 'axis', confine: true },
-    xAxis: { ...valueAxis, minInterval: 1 },
-    yAxis: { ...category(rows.map((r: Dict) => r.platform)), inverse: true },
-    series: ['local_count', 'cross_count'].map((k, i) => ({
+    xAxis: { ...valueAxis, minInterval: 1, splitNumber: 5 },
+    yAxis: {
+      ...category(rows.map((r: Dict) => r.platform)),
+      inverse: true,
+      axisLabel: {
+        formatter: (id: string, i: number) => '{dot' + i + '|●} ' + id,
+        rich: Object.fromEntries(
+          rows.map((r: Dict, i: number) => ['dot' + i, { color: platformColor(r.platform, data.platform_order) }]),
+        ),
+        color: '#31455f',
+        fontWeight: 600,
+      },
+    },
+    series: ['Local', 'Cross-platform', 'Unassigned in window'].map((name, i) => ({
       type: 'bar',
       stack: 'assignments',
-      name: i ? 'Cross-platform' : 'Local',
-      barMaxWidth: 26,
-      data: rows.map((r: Dict) => r[k]),
-      itemStyle: { borderRadius: i ? [0, 3, 3, 0] : [3, 0, 0, 3] },
+      name,
+      barMaxWidth: 30,
+      data: rows.map((r: Dict) => [r.local_count, r.cross_count, r.total - r.assigned][i]),
+      label: {
+        show: true,
+        position: 'inside',
+        fontWeight: 600,
+        color: i === 2 ? '#43546a' : 'white',
+        formatter: ({ value }: Dict) => (value > largest * 0.07 ? num(value) : ''),
+      },
+      itemStyle: { borderRadius: i === 0 ? [4, 0, 0, 4] : i === 2 ? [0, 4, 4, 0] : 0 },
     })),
   }
   const tiles = [
@@ -288,21 +373,34 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
       k: 'profit',
       v: num(m.profit, 2),
       note: 'Realized ledger gains',
-      Icon: ChartNoAxesCombined,
+      graphic: <ProfitTrend timeline={data.timeline} color={profitColor} />,
     },
     {
       name: 'Assignment rate (AR)',
       k: 'assignment_rate',
       v: pct(m.assignment_rate),
       note: num(m.assigned) + ' of ' + num(m.total) + ' sampled pickups',
-      Icon: Layers3,
+      graphic: (
+        <svg className="an-ring" aria-hidden="true" viewBox="0 0 44 44">
+          <circle cx="22" cy="22" r="18" stroke="#e3efee" />
+          <circle
+            cx="22"
+            cy="22"
+            r="18"
+            stroke="#0ea58f"
+            strokeDasharray={100 * m.assignment_rate + ' 100'}
+            pathLength="100"
+            transform="rotate(-90 22 22)"
+          />
+        </svg>
+      ),
     },
     {
       name: 'Cross-platform',
       k: 'cross_count',
       v: num(m.cross_count),
-      note: num(m.local_count) + ' local assignments',
-      Icon: Split,
+      note: num(m.local_count) + ' local · ' + num(m.assigned) + ' assigned',
+      graphic: <Split className="an-cross" size={36} />,
     },
     {
       name: 'Batch time (BPT)',
@@ -313,22 +411,22 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         num(m.active_batches) +
         (m.active_batches === 1 ? ' active frame · ' : ' active frames · ') +
         (data.profile.primary_platform || 'all platforms'),
-      Icon: Clock3,
+      graphic: <Clock3 className="an-clock" size={36} />,
     },
   ]
   return (
     <>
-      <div className="an-cards">
-        {tiles.map(({ name, k, v, note, unit, Icon }) => (
-          <div className="an-card an-tile" key={k} title={registry[k].formula}>
+      <div className="an-card an-cards">
+        {tiles.map(({ name, k, v, note, unit, graphic }) => (
+          <div className="an-tile" key={k} title={registry[k].formula}>
+            <span>{name}</span>
             <div className="an-between">
-              <span>{name}</span>
-              <Icon size={17} />
+              <strong>
+                {v}
+                <small>{unit}</small>
+              </strong>
+              {graphic}
             </div>
-            <strong>
-              {v}
-              <small>{unit}</small>
-            </strong>
             <p>{note}</p>
           </div>
         ))}
@@ -359,17 +457,23 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
             }
           />
         </Panel>
-        <Panel title="Pickup assignments" subtitle="Committed pickups by origin">
+        <Panel title="Pickup assignments" subtitle="Full pickup sample by origin">
           <Chart
             option={bars}
             title="Pickup assignments by origin (parcels)"
-            onClick={(e) => filter({ platform: e.name })}
+            onClick={
+              data.platform_ids.length > 1
+                ? (e) => filter({ platform: data.filters.platform ? '' : e.name })
+                : undefined
+            }
             height={Math.max(225, rows.length * 21 + 62)}
             source={source}
             caption={
-              data.filters.platform || rows.length === 1
-                ? 'Local and cross-platform assignments.'
-                : 'Select a bar to filter the run by origin.'
+              data.filters.platform
+                ? 'Select the bar to show all platforms.'
+                : rows.length === 1
+                  ? 'Local and cross-platform assignments.'
+                  : 'Select a bar to filter the run by origin.'
             }
           />
         </Panel>
@@ -402,6 +506,7 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
               {rows.map((r: Dict) => (
                 <tr key={r.platform}>
                   <td>
+                    <i className="an-dot" style={{ background: platformColor(r.platform, data.platform_order) }} />
                     {data.platform_ids.length > 1 ? (
                       <button onClick={() => filter({ platform: data.filters.platform ? '' : r.platform })}>
                         {r.platform}
@@ -414,7 +519,19 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
                   <td>
                     {num(r.assigned)} / {num(r.total)}
                   </td>
-                  <td>{pct(r.assignment_rate)}</td>
+                  <td>
+                    <span className="an-rate">
+                      <i>
+                        <span
+                          style={{
+                            width: 100 * r.assignment_rate + '%',
+                            background: platformColor(r.platform, data.platform_order),
+                          }}
+                        />
+                      </i>
+                      {pct(r.assignment_rate)}
+                    </span>
+                  </td>
                   {['local_profit', 'origin_profit', 'serving_profit', 'dropoff_profit'].map((k) => (
                     <td key={k}>{num(r[k], 2)}</td>
                   ))}
@@ -472,7 +589,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
           [...new Set<string>(flow.map((r: Dict) => r[k]))].sort().map((platform) => ({
             name: (i ? 'To ' : 'From ') + platform,
             origin: i ? undefined : platform,
-            itemStyle: { color: colors[(Number(platform.slice(1)) - 1) % colors.length] },
+            itemStyle: { color: platformColor(platform, data.platform_order) },
           })),
         ),
         links: flow.map((r: Dict) => ({
@@ -501,8 +618,16 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
   const heat = d && {
     grid: { left: 65, right: 22, bottom: 30, top: 12 },
     tooltip: { confine: true, formatter: detail },
-    xAxis: { ...category(d.longitude.map((v: number) => v.toFixed(4))), axisLabel: { hideOverlap: true } },
-    yAxis: { ...category(d.latitude.map((v: number) => v.toFixed(4))), axisLabel: { hideOverlap: true } },
+    xAxis: {
+      ...category(d.longitude.map((v: number) => v.toFixed(4))),
+      axisLabel: { hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: '#eef3f8' } },
+    },
+    yAxis: {
+      ...category(d.latitude.map((v: number) => v.toFixed(4))),
+      axisLabel: { hideOverlap: true },
+      splitLine: { show: true, lineStyle: { color: '#eef3f8' } },
+    },
     visualMap: {
       show: false,
       min: 0,
@@ -546,7 +671,11 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
       </Panel>
       <Panel title="Parcel activity" subtitle="Region and type apply only to this panel.">
         <div className="an-row">
-          <select aria-label="Parcel region" value={f.region} onChange={(e) => filter({ region: e.target.value })}>
+          <select
+            aria-label="Parcel region"
+            value={f.region}
+            onChange={(e) => filter({ region: e.target.value })}
+          >
             <option value="">All regions</option>
             {p.regions.map((r: string) => (
               <option key={r}>{r}</option>
@@ -633,7 +762,7 @@ function ComparisonGroup({
   )
   const showSpread = seeds.length > 1
   const chart = {
-    grid: { ...grid, left: 68, top: 38 },
+    grid: { ...grid, left: 58, right: 16, top: 38 },
     legend: { ...legend, type: 'scroll' },
     tooltip: {
       ...tip,
@@ -646,11 +775,13 @@ function ComparisonGroup({
       axisLabel: { formatter: metric === 'assignment_rate' ? '{value}%' : '{value}' },
     },
     xAxis: category(seeds.map((seed: number) => 'Seed ' + seed)),
-    series: methods.map((method: Dict) => ({
+    series: methods.map((method: Dict, index: number) => ({
       type: 'line',
       name: label(method.algorithm),
-      symbol: 'circle',
-      symbolSize: 9,
+      symbol: index % 2 ? 'diamond' : 'circle',
+      symbolSize: index % 2 ? 13 : 10,
+      lineStyle: { width: 2.6 },
+      itemStyle: { borderColor: '#fff', borderWidth: 1.5 },
       data: seeds.map((seed: number) => {
         const sample = method.samples.find((s: Dict) => s.seed === seed)
         return { value: scaled(metric, sample[metric]), id: sample.id }
@@ -670,31 +801,41 @@ function ComparisonGroup({
       }
     >
       <div className="an-scroll">
-        <table aria-label={name + ' means'}>
+        <table className="an-means" aria-label={name + ' means'}>
           <thead>
             <tr>
               <th>Method</th>
               <th>Local matcher</th>
               {Object.entries(metrics).map(([key, text]) => (
-                <th key={key} title={data.registry[key].name}>
+                <th key={key} title={data.registry[key].name} className={key === metric ? 'an-selected' : ''}>
                   Mean {text}
+                  {paired && <span className="an-difference">Δ</span>}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {methods.map((method: Dict) => (
+            {methods.map((method: Dict, index: number) => (
               <tr key={method.algorithm}>
                 <td>
+                  <i className="an-dot" style={{ background: colors[index % colors.length] }} />
                   <b>{label(method.algorithm)}</b>
                   {paired && method.algorithm === baseline && <span className="an-baseline">Baseline</span>}
                   {method.future_orders && <small>Uses future orders</small>}
                 </td>
                 <td>{label(method.matcher)}</td>
                 {Object.keys(metrics).map((key) => (
-                  <td key={key}>
+                  <td key={key} className={key === metric ? 'an-selected' : ''}>
                     <b>{display(key, method.statistics[key].mean)}</b>
-                    <Delta metric={key} value={method.statistics[key].delta} />
+                    {paired && (
+                      <span className="an-difference">
+                        {method.statistics[key].delta == null ? (
+                          '—'
+                        ) : (
+                          <Delta metric={key} value={method.statistics[key].delta} />
+                        )}
+                      </span>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -712,86 +853,99 @@ function ComparisonGroup({
         </p>
       )}
       <h4 className="an-subheading">{metricName} by seed</h4>
-      <div className="an-scroll">
-        <table className="an-seeds" aria-label={name + ' ' + metricName + ' by seed'}>
-          <thead>
-            <tr>
-              <th>Method</th>
-              {showSpread && (
-                <>
-                  <th>Sample SD</th>
-                  <th>95% t interval for mean</th>
-                </>
-              )}
-              {allSeeds.map((seed) => (
-                <th key={seed}>
-                  Seed {seed}
-                  {!seeds.includes(seed) && ' *'}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {methods.map((method: Dict) => {
-              const stats = method.statistics[metric]
-              return (
-                <tr key={method.algorithm}>
-                  <td>
-                    <b>{label(method.algorithm)}</b>
-                  </td>
-                  {showSpread && (
-                    <>
-                      <td>{display(metric, stats.sd, true)}</td>
-                      <td>
-                        {display(metric, stats.lower)} to {display(metric, stats.upper)}
-                      </td>
-                    </>
-                  )}
-                  {allSeeds.map((seed) => {
-                    const s = method.samples.find((item: Dict) => item.seed === seed)
-                    return (
-                      <td key={seed}>
-                        {s?.status === 'succeeded' ? (
-                          <button
-                            aria-current={s.id === data.run.id}
-                            title={'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + s.id}
-                            onClick={() => onSelect(s.id)}
-                          >
-                            {display(metric, s[metric])}
-                            <Delta metric={metric} value={s.delta[metric]} />
-                            <ArrowUpRight size={12} />
-                          </button>
-                        ) : (
-                          (s?.status ?? '—')
-                        )}
-                      </td>
-                    )
-                  })}
+      <div className={showSpread ? 'an-breakdown' : ''}>
+        {showSpread && (
+          <div className="an-graph">
+            <Chart
+              title={metricName + ' by seed · ' + unit}
+              source={[data.experiment, name, modes[group.mode], group.owner, 'n = ' + seeds.length]
+                .filter(Boolean)
+                .join(' · ')}
+              caption={metricName + ' · ' + unit + ' · Select a point to open its run.'}
+              height={198}
+              option={chart}
+              onClick={(e) => onSelect(e.data.id)}
+            />
+          </div>
+        )}
+        <div>
+          <div className="an-scroll">
+            <table className="an-seeds" aria-label={name + ' ' + metricName + ' by seed'}>
+              <thead>
+                <tr>
+                  <th>Seed</th>
+                  {methods.map((method: Dict, index: number) => (
+                    <th key={method.algorithm}>
+                      <i className="an-dot" style={{ background: colors[index % colors.length] }} />
+                      {label(method.algorithm)}
+                    </th>
+                  ))}
                 </tr>
-              )
-            })}
-          </tbody>
-        </table>
+              </thead>
+              <tbody>
+                {allSeeds.map((seed) => (
+                  <tr key={seed}>
+                    <td>
+                      <b>
+                        {seed}
+                        {!seeds.includes(seed) && ' *'}
+                      </b>
+                    </td>
+                    {methods.map((method: Dict) => {
+                      const sample = method.samples.find((item: Dict) => item.seed === seed)
+                      return (
+                        <td key={method.algorithm}>
+                          {sample?.status === 'succeeded' ? (
+                            <button
+                              aria-current={sample.id === data.run.id}
+                              title={'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + sample.id}
+                              onClick={() => onSelect(sample.id)}
+                            >
+                              {display(metric, sample[metric])}
+                              <Delta metric={metric} value={sample.delta[metric]} />
+                              <ArrowUpRight size={12} />
+                            </button>
+                          ) : (
+                            (sample?.status ?? '—')
+                          )}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+              {showSpread && (
+                <tfoot>
+                  <tr>
+                    <td>Sample SD</td>
+                    {methods.map((method: Dict) => (
+                      <td key={method.algorithm}>{display(metric, method.statistics[metric].sd, true)}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td>95% t interval</td>
+                    {methods.map((method: Dict) => {
+                      const stats = method.statistics[metric]
+                      return (
+                        <td key={method.algorithm}>
+                          {display(metric, stats.lower)} to {display(metric, stats.upper)}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <p className="an-explain">
+            {showSpread
+              ? 'Two-sided 95% Student t intervals estimate each method’s mean. With few seeds, intervals can be wide.' +
+                (metric === 'assignment_rate' ? ' Intervals may extend outside 0–100%.' : '')
+              : 'Sample SD and 95% t intervals require at least two successful seeds.'}
+            {allSeeds.length !== seeds.length && ' * Excluded from group statistics.'}
+          </p>
+        </div>
       </div>
-      <p className="an-explain">
-        {showSpread
-          ? 'Two-sided 95% Student t intervals estimate each method’s mean. With few seeds, intervals can be wide.' +
-            (metric === 'assignment_rate' ? ' Intervals may extend outside 0–100%.' : '')
-          : 'Sample SD and 95% t intervals require at least two successful seeds.'}
-        {allSeeds.length !== seeds.length && ' * Excluded from group statistics.'}
-      </p>
-      {showSpread && (
-        <Chart
-          title={metricName + ' by seed · ' + unit}
-          source={[data.experiment, name, modes[group.mode], group.owner, 'n = ' + seeds.length]
-            .filter(Boolean)
-            .join(' · ')}
-          caption={metricName + ' · ' + unit + ' · Select a point to open its run.'}
-          height={194}
-          option={chart}
-          onClick={(e) => onSelect(e.data.id)}
-        />
-      )}
     </Panel>
   )
 }
@@ -829,8 +983,8 @@ function Definitions({ data }: { data: Dict }) {
         Metric definitions · {data.registry.profit.version}
       </summary>
       <p>
-        Frame windows include their start and exclude their end. The ledger and travel column refer to the platform
-        earning or spending the amount. Assignments count parcels by origin.
+        Frame windows include their start and exclude their end. The ledger and travel column refer to the
+        platform earning or spending the amount. Assignments count parcels by origin.
       </p>
       <dl>
         {Object.entries<Dict>(data.registry).map(([id, m]) => (
@@ -895,7 +1049,11 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
           </button>
         </div>
         <div className="an-window">
-          {profile.dataset_name && <b title={profile.dataset_name}>{profile.dataset_name}</b>}
+          {profile.dataset_name && (
+            <b title={profile.dataset_name}>
+              <Database size={14} /> {profile.dataset_name}
+            </b>
+          )}
           <span>
             Arrivals {profile.window_start ?? clock(w.first_s)}–{profile.window_end ?? clock(w.limit_s)}
           </span>
@@ -955,6 +1113,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
       ) : (
         <>
           <div className="an-row an-filter">
+            <ListFilter size={16} />
             <select
               aria-label="Platform"
               value={f.platform}
@@ -1030,7 +1189,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
               </span>
             )}
           </div>
-          <Overview data={data} filter={filter} />
+          <Overview data={data} filter={filter} arrivalEnd={arrivalEnd} />
           <Geography key={params} data={data} filter={filter} />
         </>
       )}
