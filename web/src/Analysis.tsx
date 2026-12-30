@@ -1068,7 +1068,10 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
             if (!e.currentTarget.contains(e.relatedTarget)) setExport(false)
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setExport(false)
+            if (e.key === 'Escape' && showExport) {
+              e.preventDefault()
+              setExport(false)
+            }
           }}
         >
           <Button

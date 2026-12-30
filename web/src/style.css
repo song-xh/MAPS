@@ -371,6 +371,42 @@ main {
   padding: 16px 22px 16px;
   max-width: none;
 }
+.expand-run {
+  display: none;
+}
+@media (min-width: 891px) {
+  .expand-run {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    font-weight: 550;
+    font-size: 12px;
+    white-space: nowrap;
+    color: #455774;
+    padding: 5px 9px;
+    border-radius: 6px;
+  }
+  .expand-run:hover, .expand-run[aria-pressed='true'] {
+    background: #ecf2ff;
+    color: var(--blue);
+  }
+  .shell.expanded .sidebar {
+    display: none;
+  }
+  .shell.expanded main {
+    margin-left: 0;
+  }
+  .shell.expanded .top {
+    height: 40px;
+    padding-inline: 18px;
+  }
+  .shell.expanded .page-runs {
+    padding: 10px 14px;
+  }
+  .shell.expanded .page-runs:has(.sim-view) {
+    height: calc(100dvh - 40px);
+  }
+}
 .page-head {
   margin-bottom: 24px;
 }

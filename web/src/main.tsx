@@ -13,6 +13,8 @@ import {
   HardDrive,
   History,
   Map,
+  Maximize2,
+  Minimize2,
   Plus,
   Radio,
   Server,
@@ -55,8 +57,18 @@ const routes = [
 function App() {
   const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
   const [help, setHelp] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [page, id, tab] = route.split('/')
   const refreshing = page === 'runs'
+  useEffect(() => {
+    if (!refreshing) setExpanded(false)
+    if (!expanded) return
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setExpanded(false)
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [expanded, refreshing])
   useEffect(() => {
     const change = () => {
       setRoute(location.hash.slice(1) || 'experiments')
@@ -68,7 +80,8 @@ function App() {
   const q = useQuery({
     queryKey: ['experiments'],
     queryFn: () => api<Experiment[]>('/api/experiments'),
-    refetchInterval: (q) => (q.state.data?.some((e) => e.runs.some(active)) ? 900 : refreshing ? 4000 : 10000),
+    refetchInterval: (q) =>
+      q.state.data?.some((e) => e.runs.some(active)) ? 900 : refreshing ? 4000 : 10000,
   })
   const p = useQuery({ queryKey: ['presets'], queryFn: () => api<Experiment[]>('/api/presets') })
   const experiments = q.data ?? [],
@@ -91,7 +104,7 @@ function App() {
   }
   const loading = q.isLoading || p.isLoading
   return (
-    <div className="shell">
+    <div className={refreshing && expanded ? 'shell expanded' : 'shell'}>
       <aside className="sidebar">
         <a href="#experiments" className="brand" aria-label="MAPS experiments">
           <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
@@ -156,6 +169,17 @@ function App() {
             )}
           </div>
           <div className="row">
+            {refreshing && (
+              <button
+                className="expand-run"
+                aria-pressed={expanded}
+                onClick={() => setExpanded(!expanded)}
+                title={expanded ? 'Restore workspace (Esc)' : 'Hide navigation and expand this run'}
+              >
+                {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                {expanded ? 'Exit focus' : 'Focus view'}
+              </button>
+            )}
             {page !== 'new' && sessionStorage.getItem('draft') && (
               <a href="#new" className="resume-link">
                 Resume experiment
@@ -232,15 +256,23 @@ function App() {
               [
                 HardDrive,
                 'Select a workload',
-                'Start with Synthetic, or import a road network followed by orders in Data Center.',
+                'Start with Synthetic, open City presets for Chengdu or Shanghai, or import a network and orders in Data Center.',
               ],
-              [Box, 'Set the experiment', 'Choose an evaluation scope, fleet, time window and service rules.'],
+              [
+                Box,
+                'Set the experiment',
+                'Choose an evaluation scope, fleet, time window and service rules.',
+              ],
               [
                 Gauge,
                 'Choose methods',
                 'Pair algorithms with the same seeds. Select a compatible checkpoint for PPO.',
               ],
-              [Map, 'Inspect decisions', 'Open a parcel to trace local matching, bids, payments and collection.'],
+              [
+                Map,
+                'Inspect decisions',
+                'Open a parcel to trace local matching, bids, payments and collection.',
+              ],
               [
                 Radio,
                 'Compare results',
