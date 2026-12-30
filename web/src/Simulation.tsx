@@ -14,9 +14,9 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { active, api, type Dict, type Experiment, type Run } from './api'
+import { active, api, paymentName, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
-import SimulationMap, { type Entity } from './simulationMap'
+import SimulationMap, { parcelCourier, type Entity } from './simulationMap'
 import './simulation.css'
 
 const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
@@ -189,7 +189,7 @@ export default function Simulation({ run }: Props) {
   const end = start + step * count
   return (
     <div className="sim-view">
-      <div className="sim-body">
+      <div className="sim-body" aria-busy={!frame}>
         <div className="sim-field">
           <div className="sim-stats">
             <div>
@@ -243,6 +243,7 @@ export default function Simulation({ run }: Props) {
           path={path}
           shared={shared.data}
           frame={visible}
+          count={count}
           stage={stage}
           selected={selection}
           select={select}
@@ -480,6 +481,7 @@ type InspectorProps = {
   path: string
   shared: Dict
   frame: Dict
+  count: number
   stage: number
   selected?: Entity
   select: (e: Entity) => void
@@ -515,7 +517,7 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
   }
   const listed = new Set(rows.map((r) => r.entity.id))
   for (const e of frame.events ?? []) {
-    if (e.stage !== stage) continue
+    if (e.stage !== stageKeys[stage]) continue
     if (e.type === 'lifecycle' && !listed.has(e.parcel_id)) parcel(e.parcel_id, words(e.to_status))
     if (e.type === 'dynamics' && !e.parcel_id && e.vehicle_id)
       rows.push({ entity: { kind: 'courier', id: e.vehicle_id }, title: e.vehicle_id, note: words(e.event_type) })
@@ -532,8 +534,9 @@ function Inspector(props: InspectorProps) {
   const term = query.trim().toLowerCase()
   const rows: Row[] = []
   if (term) {
+    const labelTerm = term.replace(/[ ·]/g, '')
     for (const [id, p] of Object.entries<Dict>(shared.catalog)) {
-      if ((id + ' ' + p.label).toLowerCase().includes(term))
+      if (id.toLowerCase().includes(term) || p.label.toLowerCase().replace(/[ ·]/g, '').includes(labelTerm))
         rows.push({ entity: { kind: 'parcel', id }, title: p.label, note: words(world.parcels[id]?.status) })
     }
     for (const id of Object.keys(world.vehicles))
@@ -581,7 +584,7 @@ function Inspector(props: InspectorProps) {
           </label>
         )}
       </div>
-      <div className="sim-scroll" key={id || [frame.batch, stage, term].join('/')}>
+      <div className="sim-scroll" key={[id || frame.batch, stage, term].join('/')}>
         {selected?.kind === 'parcel' && shared.catalog[id] && <ParcelDetails {...props} id={id} />}
         {selected?.kind === 'courier' && courier && (
           <>
@@ -603,11 +606,11 @@ function Inspector(props: InspectorProps) {
             )}
             <h4>Assigned parcels</h4>
             {Object.entries<Dict>(world.parcels)
-              .filter(([, p]) => p.vehicle_id === id)
+              .filter(([pid]) => parcelCourier(frame, stage, pid) === id)
               .map(([pid, p]) => (
                 <button className="sim-row" key={pid} onClick={() => select({ kind: 'parcel', id: pid })}>
                   <b>{shared.catalog[pid]?.label}</b>
-                  <span>{words(p.status)}</span>
+                  <span>{p.vehicle_id ? words(p.status) : 'New match'}</span>
                   <ChevronRight />
                 </button>
               ))}
@@ -699,6 +702,7 @@ function ParcelDetails({
   path,
   shared,
   frame,
+  count,
   stage,
   id,
   select,
@@ -712,10 +716,15 @@ function ParcelDetails({
   const award = stage >= 3 && d.awards?.[0]
   const receipt = stage === 4 && d.origin_receipt
   const peer = stage === 4 && d.serving_receipt
+  const collected = receipt?.time_s ?? peer?.time_s
   const crossAssigned = state.status === 'cross_assigned' || (stage < 4 && award)
   const localAssigned = state.status === 'local_assigned' || (stage < 4 && local)
-  const vehicle =
-    state.vehicle_id || (local ? local.vehicle_id : award ? frame.after.parcels[id]?.vehicle_id : null)
+  const vehicle = parcelCourier(frame, stage, id)
+  const step = shared.meta.settings.step_size_s ?? frame.time_s - frame.decision_time_s
+  const firstBatch = Math.max(1, frame.batch + Math.ceil((p.arrival_s - frame.decision_time_s) / step))
+  const firstDecision = p.parcel_type === 'pickup' && firstBatch !== frame.batch && firstBatch <= count
+  const auction = stage >= 3 && (d.auction_attempts || award)
+  const events = (frame.events ?? []).filter((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage])
   const [message, setMessage] = useState('')
   const [searching, setSearching] = useState(false)
   useEffect(() => {
@@ -736,6 +745,14 @@ function ParcelDetails({
   }
   return (
     <>
+      {firstDecision && !receipt && !peer && !crossAssigned && !localAssigned && (
+        <div className="sim-action">
+          <Button size="sm" variant="outline" onClick={() => jump(firstBatch, 1)}>
+            First decision · Frame {firstBatch}
+            <ArrowRight />
+          </Button>
+        </div>
+      )}
       {p.parcel_type !== 'dropoff' && (crossAssigned || localAssigned) && !receipt && !peer && (
         <div className="sim-action">
           <Button size="sm" onClick={locate} disabled={searching}>
@@ -750,9 +767,10 @@ function ParcelDetails({
           <h4>Pickup receipt · Frame {frame.batch}</h4>
           <Facts
             items={{
-              'Origin utility': money(receipt?.utility),
-              'Serving utility': money(peer?.utility),
-              Payment: money(receipt?.payment ?? peer?.payment),
+              Collected: collected == null ? null : clock(collected),
+              'Origin utility': number(receipt?.utility),
+              'Serving utility': number(peer?.utility),
+              Payment: number(receipt?.payment ?? peer?.payment),
             }}
           />
           {receipt?.assignment_frame && (
@@ -762,12 +780,13 @@ function ParcelDetails({
           )}
         </div>
       )}
-      <h4>Parcel details</h4>
+      <h4>{auction ? 'Auction' : local ? 'Local match' : p.parcel_type === 'dropoff' ? 'Dropoff' : 'Pickup'}</h4>
+      {auction && !award && <p>No award in this frame.</p>}
       <Facts
         items={{
-          [stage === 4 ? 'Status' : 'Opening status']: words(state.status),
+          Action: stage >= 1 ? frame.decisions[id] : null,
           Origin: p.origin,
-          Serving: state.serving_platform || award?.winner || local?.platform || '—',
+          [award ? 'Winner' : 'Serving']: state.serving_platform || award?.winner || local?.platform || '—',
           Courier: vehicle ? (
             <button className="sim-link" onClick={() => select({ kind: 'courier', id: vehicle })}>
               {vehicle}
@@ -775,18 +794,13 @@ function ParcelDetails({
           ) : (
             '—'
           ),
-          Action: stage >= 1 ? frame.decisions[id] : null,
-          Arrival: clock(p.arrival_s),
-          Deadline: p.deadline_s == null ? null : clock(p.deadline_s),
-          Fare: money(p.fare),
+          Detour: local ? number(local.extra_km) + ' km' : null,
+          ETA: local ? clock(local.eta_s) : null,
+          'Winning bid': award ? number(award.winner_bid) : null,
+          Payment: award ? number(award.payment) : null,
+          Mechanism: auction ? paymentName(shared.meta.mechanism) : null,
         }}
       />
-      {local && (
-        <>
-          <h4>Local match</h4>
-          <Facts items={{ Detour: number(local.extra_km) + ' km', ETA: clock(local.eta_s) }} />
-        </>
-      )}
       {stage >= 2 && d.local_options?.length > 0 && (
         <details>
           <summary>Feasible insertions ({d.local_options.length})</summary>
@@ -795,21 +809,8 @@ function ParcelDetails({
           ))}
         </details>
       )}
-      {stage >= 3 && (d.auction_attempts || award) && (
+      {auction && (
         <>
-          <h4>Auction</h4>
-          {award ? (
-            <Facts
-              items={{
-                Winner: award.winner,
-                'Winning bid': number(award.winner_bid),
-                Payment: money(award.payment),
-                Rule: award.pricing_rule,
-              }}
-            />
-          ) : (
-            <p>No award in this frame.</p>
-          )}
           {(d.platform_bids ?? d.valid_bids ?? []).map((b: Dict, i: number) => (
             <Facts
               key={i}
@@ -826,14 +827,28 @@ function ParcelDetails({
           )}
         </>
       )}
-      {(frame.events ?? []).some((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage]) && (
+      <h4>Parcel details</h4>
+      <Facts
+        items={{
+          [stage === 4 ? 'Status' : 'Opening status']: words(state.status),
+          Arrival: clock(p.arrival_s),
+          Deadline: p.deadline_s == null ? null : clock(p.deadline_s),
+          Fare: money(p.fare),
+        }}
+      />
+      {events.length > 0 && (
         <details>
           <summary>Stage events</summary>
-          {frame.events
-            .filter((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage])
-            .map((e: Dict, i: number) => (
-              <Facts key={i} items={{ [clock(e.sim_time_s)]: words(e.event_type ?? e.type) }} />
-            ))}
+          {events.map((e: Dict, i: number) => (
+            <Facts
+              key={i}
+              items={{
+                [clock(e.sim_time_s)]: e.type === 'lifecycle'
+                  ? words(e.from_status) + ' → ' + words(e.to_status)
+                  : words(e.event_type ?? e.type),
+              }}
+            />
+          ))}
         </details>
       )}
       <details>

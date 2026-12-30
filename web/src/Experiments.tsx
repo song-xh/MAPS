@@ -226,6 +226,20 @@ export function Experiments({
       header: '',
       cell: ({ row }) => (
         <div className="row-actions">
+          {row.original.runs.some((r) => r.status === 'succeeded') && (
+            <Button
+              size="icon"
+              variant="ghost"
+              title={row.original.runs.length > 1 ? 'Compare runs' : 'View analysis'}
+              onClick={(e) => {
+                e.stopPropagation()
+                const runs = row.original.runs
+                open(runs.find((r) => r.status === 'succeeded')!.id, runs.length > 1 ? 'compare' : 'analysis')
+              }}
+            >
+              <ChartNoAxesCombined />
+            </Button>
+          )}
           {!row.original.preset && (
             <Button
               size="icon"
@@ -368,6 +382,7 @@ export function RunPage({
   create: Create
 }) {
   const [details, setDetails] = useState(false)
+  const inAnalysis = tab === 'analysis' || tab === 'compare'
   const log = useQuery({
     queryKey: ['log', run.id, run.status],
     enabled: details && !exp.preset,
@@ -391,16 +406,34 @@ export function RunPage({
       <div className="run-head between">
         <div className="row">
           <div className="tabs">
-            <button aria-pressed={tab !== 'analysis'} onClick={() => select(run.id)}>
+            <button aria-pressed={!inAnalysis} onClick={() => select(run.id)}>
               <CirclePlay />
               Simulation
             </button>
-            <button aria-pressed={tab === 'analysis'} onClick={() => select(run.id, 'analysis')}>
+            <button aria-pressed={inAnalysis} onClick={() => select(run.id, 'analysis')}>
               <ChartNoAxesCombined />
               Analysis
             </button>
           </div>
-          <select aria-label="Displayed run" value={run.id} onChange={(e) => select(e.target.value, tab)}>
+          <select
+            aria-label="Displayed run"
+            value={run.id}
+            onChange={(e) => {
+              const id = e.target.value
+              const next = exp.runs.find((r) => r.id === id)
+              if (
+                !inAnalysis &&
+                !exp.preset &&
+                run.status === 'succeeded' &&
+                next?.status === 'succeeded' &&
+                next.seed === run.seed
+              ) {
+                const replay = sessionStorage.getItem('replay/' + run.id)
+                if (replay) sessionStorage.setItem('replay/' + id, replay)
+              }
+              select(id, tab)
+            }}
+          >
             {exp.runs.map((r, i) => (
               <option key={r.id} value={r.id}>
                 {label(r.algorithm)} · Seed {r.seed}
@@ -506,14 +539,20 @@ export function RunPage({
           <b>{Math.floor(run.progress)}%</b>
         </div>
       )}
-      {tab === 'analysis' && !run.summary ? (
+      {inAnalysis && !run.summary ? (
         <div className="panel empty">Results are available after a successful run.</div>
       ) : !run.frames && !active(run) ? (
         <div className="panel empty">{run.message}</div>
       ) : (
         <Suspense fallback={<Loading />}>
-          {tab === 'analysis' ? (
-            <Analysis experiment={exp} run={run} onSelect={(id) => select(id, 'analysis')} />
+          {inAnalysis ? (
+            <Analysis
+              experiment={exp}
+              run={run}
+              onSelect={(id) => select(id, 'analysis')}
+              compare={tab === 'compare'}
+              setCompare={(value) => select(run.id, value ? 'compare' : 'analysis')}
+            />
           ) : (
             <Simulation key={run.id} experiment={exp} run={run} onSelect={(id) => select(id)} />
           )}

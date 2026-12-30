@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
-  ArrowDown,
   ArrowUpRight,
   ChartNoAxesCombined,
   CheckCircle2,
@@ -17,7 +16,7 @@ import { init, use, type ECharts } from 'echarts/core'
 import { BarChart, HeatmapChart, LineChart, SankeyChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent, VisualMapComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
-import { api, label, modes, type Dict, type Experiment, type Run } from './api'
+import { api, label, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
 
@@ -33,24 +32,29 @@ use([
   SVGRenderer,
 ])
 
-type Props = { experiment: Experiment; run: Run; onSelect: (id: string) => void }
+type Props = {
+  experiment: Experiment
+  run: Run
+  onSelect: (id: string) => void
+  compare: boolean
+  setCompare: (value: boolean) => void
+}
 type Filters = { platform?: string; start_s?: string; end_s?: string; parcel_type?: string; region?: string }
 const colors = ['#245fe6', '#13aa9c', '#e59839', '#886bd4', '#dd6887', '#457d98', '#83a441', '#409fda']
-const names: Record<string, string> = {
-  'regional-fixed': 'Regional fixed payment',
-  'pool-random-fixed': 'Random pool · fixed payment',
-  paper: 'Paper auction',
-  dapa: 'DAPA',
-  ramcom: 'RamCOM',
-  'pool-random': 'Random pool · fixed payment',
-  'residual-random': 'Random residual assignment',
-}
 const num = (v: number | null, dp = 0) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: dp, minimumFractionDigits: dp })
 const pct = (v: number) => num(v * 100, 1) + '%'
 const pad = (v: number) => String(Math.floor(v)).padStart(2, '0')
 const clock = (t: number) => [pad(t / 3600), pad((t / 60) % 60), pad(t % 60)].join(':')
 const shortId = (id: string) => (id.startsWith('preset:') ? id.split(':')[1] + ' preset' : id.slice(0, 8))
+const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
+  [
+    label(run.algorithm),
+    'Seed ' + run.seed,
+    shortId(run.id),
+    filters.platform || profile.primary_platform || 'All platforms',
+    clock(w.start_s) + '–' + clock(w.end_s),
+  ].join(' · ')
 const grid = { top: 16, bottom: 32, left: 55, right: 23 }
 const valueAxis = { type: 'value', splitLine: { lineStyle: { color: '#e7ecf3', type: 'dashed' } } }
 const category = (data: string[]) => ({
@@ -75,7 +79,7 @@ function saveChart(chart: ECharts, name: string, format: string) {
   function download(href: string) {
     const a = document.createElement('a')
     a.href = href
-    a.download = titleId(name) + '.' + format
+    a.download = titleId(name).replaceAll(':', '') + '.' + format
     a.click()
   }
   if (format === 'svg') return download(svg)
@@ -96,12 +100,14 @@ function saveChart(chart: ECharts, name: string, format: string) {
 function Chart({
   option,
   title,
+  source,
   caption,
   onClick,
   height = 225,
 }: {
   option: Dict
   title: string
+  source: string
   caption: string
   onClick?: (e: Dict) => void
   height?: number
@@ -136,19 +142,20 @@ function Chart({
     <>
       <div className="an-plot" style={{ height }} role="img" aria-label={title} ref={root} />
       <div className="an-footer">
-        <span>{caption}</span>
+        <span>{source}</span>
         <div>
           {['png', 'svg'].map((format) => (
             <button
               key={format}
               title={'Download ' + title + ' as ' + format.toUpperCase()}
-              onClick={() => saveChart(graph.current!, title, format)}
+              onClick={() => saveChart(graph.current!, title + ' ' + source, format)}
             >
               {format.toUpperCase()}
             </button>
           ))}
         </div>
       </div>
+      <p className="an-hint">{caption}</p>
     </>
   )
 }
@@ -181,7 +188,7 @@ function Panel({
 function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => void }) {
   const [minute, setMinute] = useState(false)
   const { metrics: m, registry, platforms: rows, run, window: w } = data
-  const source = shortId(run.id) + ' · Seed ' + run.seed
+  const source = sourceLabel(data)
   const points = minute ? data.minutes : data.timeline
   const profit = {
     tooltip: tip,
@@ -241,17 +248,17 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
   }
   const tiles = [
     {
-      name: 'Operating profit',
+      name: 'Operating profit (OP)',
       k: 'profit',
       v: num(m.profit, 2),
-      note: minute ? 'Sum of minute gains' : 'Realized ledger gains',
+      note: 'Realized ledger gains',
       Icon: ChartNoAxesCombined,
     },
     {
-      name: 'Assignment rate',
+      name: 'Assignment rate (AR)',
       k: 'assignment_rate',
       v: pct(m.assignment_rate),
-      note: num(m.assigned) + ' of ' + num(m.total) + ' pickups',
+      note: num(m.assigned) + ' of ' + num(m.total) + ' sampled pickups',
       Icon: Layers3,
     },
     {
@@ -262,11 +269,14 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
       Icon: Split,
     },
     {
-      name: 'Batch time',
+      name: 'Batch time (BPT)',
       k: 'bpt_s',
       v: num(m.bpt_s * 1000, 2),
       unit: 'ms',
-      note: num(m.active_batches) + ' active frames · full profile',
+      note:
+        num(m.active_batches) +
+        (m.active_batches === 1 ? ' active frame · ' : ' active frames · ') +
+        (data.profile.primary_platform || 'all platforms'),
       Icon: Clock3,
     },
   ]
@@ -290,7 +300,7 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
       <div className="an-grid">
         <Panel
           title="Operating profit"
-          subtitle="Select a point to inspect settlement"
+          subtitle={minute ? 'Ledger gains per decision minute' : 'Ledger gains since the selected start'}
           tools={
             <div className="an-switch">
               {['Cumulative', 'Per minute'].map((title, i) => (
@@ -303,9 +313,14 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         >
           <Chart
             option={profit}
-            title="Operating profit"
+            title={minute ? 'Profit per minute' : 'Cumulative operating profit'}
             onClick={jump}
-            caption={source + ' · ' + (minute ? 'Decision minute' : 'Decision time')}
+            source={source}
+            caption={
+              minute
+                ? 'Select a bar to replay its first frame.'
+                : 'Select a point to inspect settlement in the full replay.'
+            }
           />
         </Panel>
         <Panel title="Pickup assignments" subtitle="Committed pickups by origin">
@@ -314,11 +329,19 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
             title="Pickup assignments"
             onClick={(e) => filter({ platform: e.name })}
             height={Math.max(225, rows.length * 21 + 62)}
-            caption={source + ' · Select a bar to isolate its origin'}
+            source={source}
+            caption={
+              data.filters.platform || rows.length === 1
+                ? 'Local and cross-platform assignments.'
+                : 'Select a bar to filter the run by origin.'
+            }
           />
         </Panel>
       </div>
-      <Panel title="Platform ledger" subtitle="Realized profit by component and travel costs frozen at assignment">
+      <Panel
+        title="Platform ledger"
+        subtitle="Profit includes local, cross-platform and drop-off gains. Travel cost is fixed at assignment."
+      >
         <div className="an-scroll">
           <table>
             <thead>
@@ -328,8 +351,8 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
                   'Assigned',
                   'AR',
                   'Local',
-                  'Origin',
-                  'Serving',
+                  'Cross · origin',
+                  'Cross · serving',
                   'Drop-off',
                   'Profit',
                   'Travel cost',
@@ -343,7 +366,14 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
               {rows.map((r: Dict) => (
                 <tr key={r.platform}>
                   <td>
-                    <button onClick={() => filter({ platform: r.platform })}>{r.platform}</button>
+                    {data.platform_ids.length > 1 ? (
+                      <button onClick={() => filter({ platform: data.filters.platform ? '' : r.platform })}>
+                        {r.platform}
+                        {data.filters.platform && ' ×'}
+                      </button>
+                    ) : (
+                      r.platform
+                    )}
                   </td>
                   <td>
                     {num(r.assigned)} / {num(r.total)}
@@ -365,7 +395,7 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         <div className="an-facts">
           {['collected', 'unloaded', 'delivered', 'expired', 'mean_wait_s', 'distance_km'].map((k) => (
             <span key={k} title={registry[k].formula}>
-              {registry[k].name}
+              {k === 'delivered' ? 'Drop-offs delivered' : registry[k].name}
               <b>
                 {num(m[k], ['mean_wait_s', 'distance_km'].includes(k) ? 2 : 0)}
                 {m[k] != null && registry[k].unit !== 'parcels' ? ' ' + registry[k].unit : ''}
@@ -381,7 +411,8 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
 function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => void }) {
   const [location, setLocation] = useState('')
   const { run, parcels: p, filters: f, flow } = data
-  const source = shortId(run.id) + ' · Seed ' + run.seed
+  const source = sourceLabel(data)
+  const parcelSource = [source, f.region, f.parcel_type].filter(Boolean).join(' · ')
   const sankey = {
     tooltip: { trigger: 'item', confine: true },
     series: [
@@ -404,7 +435,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
         data: ['origin', 'serving'].flatMap((k, i) =>
           [...new Set<string>(flow.map((r: Dict) => r[k]))].sort().map((platform) => ({
             name: (i ? 'To ' : 'From ') + platform,
-            platform,
+            origin: i ? undefined : platform,
             itemStyle: { color: colors[(Number(platform.slice(1)) - 1) % colors.length] },
           })),
         ),
@@ -412,15 +443,24 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
           source: 'From ' + r.origin,
           target: 'To ' + r.serving,
           value: r.count,
-          platform: r.origin,
+          origin: r.origin,
         })),
       },
     ],
   }
   const d = p.density
+  const peak = d && Math.max(...d.cells.map((c: number[]) => c[2]))
   const detail = (e: Dict) => {
     const [x, y, n] = e.value
-    return num(n) + ' arrivals · ' + d.longitude[x].toFixed(4) + '° E, ' + d.latitude[y].toFixed(4) + '° N'
+    return (
+      num(n) +
+      (n === 1 ? ' arrival' : ' arrivals') +
+      ' · ' +
+      d.longitude[x].toFixed(4) +
+      '°, ' +
+      d.latitude[y].toFixed(4) +
+      '°'
+    )
   }
   const heat = d && {
     grid: { left: 65, right: 22, bottom: 30, top: 12 },
@@ -430,7 +470,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
     visualMap: {
       show: false,
       min: 0,
-      max: Math.max(...d.cells.map((c: number[]) => c[2])),
+      max: peak,
       inRange: { color: ['#cceaff', '#6cbbf6', '#4479e9', '#133dba'] },
     },
     series: [
@@ -444,15 +484,22 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
   }
   return (
     <div className="an-grid an-equal">
-      <Panel title="Platform flows" subtitle="Origin → service platform · assigned pickups">
+      <Panel title="Platform flows" subtitle="Pickup origin → serving platform">
         {flow.length ? (
           <Chart
             title="Platform flows"
             option={sankey}
             height={Math.max(252, data.platform_ids.length * 24)}
-            caption={source + ' · Select a flow to isolate its origin'}
+            source={source}
+            caption={
+              num(data.metrics.local_count) +
+              ' local · ' +
+              num(data.metrics.cross_count) +
+              ' cross-platform' +
+              (data.platform_ids.length > 1 ? ' · Select a flow to filter by origin.' : '')
+            }
             onClick={(e) => {
-              if (data.platform_ids.includes(e.data.platform)) filter({ platform: e.data.platform })
+              if (e.data.origin && data.platform_ids.length > 1) filter({ platform: e.data.origin })
             }}
           />
         ) : (
@@ -461,7 +508,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
           </div>
         )}
       </Panel>
-      <Panel title="Parcel activity" subtitle={num(p.arrivals) + ' arrivals · longitude × latitude'}>
+      <Panel title="Parcel activity" subtitle="Region and type apply only to this panel.">
         <div className="an-row">
           <select aria-label="Parcel region" value={f.region} onChange={(e) => filter({ region: e.target.value })}>
             <option value="">All regions</option>
@@ -481,6 +528,9 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
               </option>
             ))}
           </select>
+          <b>
+            {num(p.arrivals)} {p.arrivals === 1 ? 'arrival' : 'arrivals'}
+          </b>
         </div>
         {heat ? (
           <Chart
@@ -488,7 +538,12 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
             option={heat}
             height={185}
             onClick={(e) => setLocation(detail(e))}
-            caption={source + ' · ' + (location || 'Darker cells have more arrivals')}
+            source={parcelSource}
+            caption={
+              location ||
+              'Longitude × latitude · ' +
+                (peak === 1 ? '1 arrival per cell' : '1–' + num(peak) + ' arrivals per cell')
+            }
           />
         ) : (
           <div className="an-empty">No arrivals match these filters.</div>
@@ -507,10 +562,205 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
 const metrics: Record<string, string> = { profit: 'OP', assignment_rate: 'AR', bpt_s: 'BPT' }
 const scaled = (key: string, value: number) =>
   key === 'assignment_rate' ? 100 * value : key === 'bpt_s' ? 1000 * value : value
-const display = (key: string, value: number) =>
-  value == null
-    ? '—'
-    : num(scaled(key, value), 2) + (key === 'assignment_rate' ? '%' : key === 'bpt_s' ? ' ms' : '')
+function display(key: string, value: number | null, difference = false) {
+  if (value == null) return '—'
+  const unit = key === 'assignment_rate' ? (difference ? ' pp' : '%') : key === 'bpt_s' ? ' ms' : ''
+  return num(scaled(key, value), 2) + unit
+}
+
+function Delta({ metric, value }: { metric: string; value: number | null }) {
+  if (value == null) return null
+  return (
+    <span className="an-delta">
+      {value > 0 && '+'}
+      {display(metric, value, true)}
+    </span>
+  )
+}
+
+function ComparisonGroup({
+  data,
+  group,
+  metric,
+  onSelect,
+}: {
+  data: Dict
+  group: Dict
+  metric: string
+  onSelect: Props['onSelect']
+}) {
+  const { methods, seeds, mechanism, baseline } = group
+  const name = names[mechanism] ?? mechanism
+  const paired = methods.length > 1
+  const allSeeds = [...new Set<number>(methods.flatMap((m: Dict) => m.samples.map((s: Dict) => s.seed)))].sort(
+    (a, b) => a - b,
+  )
+  const showSpread = seeds.length > 1
+  const chart = {
+    grid: { ...grid, left: 68, top: 38 },
+    legend: { ...legend, type: 'scroll' },
+    tooltip: {
+      ...tip,
+      valueFormatter: (v: number) =>
+        num(v, 2) + (metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? ' ms' : ''),
+    },
+    yAxis: {
+      ...valueAxis,
+      scale: true,
+      axisLabel: { formatter: metric === 'assignment_rate' ? '{value}%' : '{value}' },
+    },
+    xAxis: category(seeds.map((seed: number) => 'Seed ' + seed)),
+    series: methods.map((method: Dict) => ({
+      type: 'line',
+      name: label(method.algorithm),
+      symbol: 'circle',
+      symbolSize: 9,
+      data: seeds.map((seed: number) => {
+        const sample = method.samples.find((s: Dict) => s.seed === seed)
+        return { value: scaled(metric, sample[metric]), id: sample.id }
+      }),
+    })),
+  }
+  const metricName = data.registry[metric].name
+  return (
+    <Panel
+      title={name}
+      subtitle={modes[group.mode] + (group.owner ? ' · ' + group.owner : '')}
+      tools={
+        <b className="an-sample">
+          n = {seeds.length} · {paired ? 'matched' : 'successful'} {seeds.length === 1 ? 'seed' : 'seeds'}
+        </b>
+      }
+    >
+      <div className="an-scroll">
+        <table aria-label={name + ' means'}>
+          <thead>
+            <tr>
+              <th>Method</th>
+              <th>Local matcher</th>
+              {Object.entries(metrics).map(([key, text]) => (
+                <th key={key} title={data.registry[key].name}>
+                  Mean {text}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {methods.map((method: Dict) => (
+              <tr key={method.algorithm}>
+                <td>
+                  <b>{label(method.algorithm)}</b>
+                  {paired && method.algorithm === baseline && <span className="an-baseline">Baseline</span>}
+                  {method.future_orders && <small>Uses future orders</small>}
+                </td>
+                <td>{label(method.matcher)}</td>
+                {Object.keys(metrics).map((key) => (
+                  <td key={key}>
+                    <b>{display(key, method.statistics[key].mean)}</b>
+                    <Delta metric={key} value={method.statistics[key].delta} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {paired && (
+        <p className="an-explain">
+          {seeds.length
+            ? 'Differences are relative to ' +
+              label(baseline) +
+              ' on matched seeds. AR changes are in percentage points (pp).'
+            : 'No seed has a successful run for every method in this group.'}
+        </p>
+      )}
+      <h4 className="an-subheading">{metricName} by seed</h4>
+      <div className="an-scroll">
+        <table className="an-seeds" aria-label={name + ' ' + metricName + ' by seed'}>
+          <thead>
+            <tr>
+              <th>Method</th>
+              {showSpread && (
+                <>
+                  <th>Sample SD</th>
+                  <th>95% t interval for mean</th>
+                </>
+              )}
+              {allSeeds.map((seed) => (
+                <th key={seed}>
+                  Seed {seed}
+                  {!seeds.includes(seed) && ' *'}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {methods.map((method: Dict) => {
+              const stats = method.statistics[metric]
+              return (
+                <tr key={method.algorithm}>
+                  <td>
+                    <b>{label(method.algorithm)}</b>
+                  </td>
+                  {showSpread && (
+                    <>
+                      <td>{display(metric, stats.sd, true)}</td>
+                      <td>
+                        {display(metric, stats.lower)} to {display(metric, stats.upper)}
+                      </td>
+                    </>
+                  )}
+                  {allSeeds.map((seed) => {
+                    const s = method.samples.find((item: Dict) => item.seed === seed)
+                    return (
+                      <td key={seed}>
+                        {s?.status === 'succeeded' ? (
+                          <button
+                            aria-current={s.id === data.run.id}
+                            title={'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + s.id}
+                            onClick={() => onSelect(s.id)}
+                          >
+                            {display(metric, s[metric])}
+                            <Delta metric={metric} value={s.delta[metric]} />
+                            <ArrowUpRight size={12} />
+                          </button>
+                        ) : (
+                          (s?.status ?? '—')
+                        )}
+                      </td>
+                    )
+                  })}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="an-explain">
+        {showSpread
+          ? 'Two-sided 95% Student t intervals estimate each method’s mean. With few seeds, intervals can be wide.' +
+            (metric === 'assignment_rate' ? ' Intervals may extend outside 0–100%.' : '')
+          : 'Sample SD and 95% t intervals require at least two successful seeds.'}
+        {allSeeds.length !== seeds.length && ' * Excluded from group statistics.'}
+      </p>
+      {showSpread && (
+        <Chart
+          title={name + ' ' + metrics[metric]}
+          source={data.experiment + ' · ' + name + ' · n = ' + seeds.length}
+          caption={
+            metricName +
+            ' · ' +
+            (metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? 'ms' : 'currency') +
+            ' · Select a point to open its run.'
+          }
+          height={194}
+          option={chart}
+          onClick={(e) => onSelect(e.data.id)}
+        />
+      )}
+    </Panel>
+  )
+}
 
 function Comparison({ data, onSelect }: { data: Dict; onSelect: Props['onSelect'] }) {
   const [metric, setMetric] = useState('profit')
@@ -519,123 +769,20 @@ function Comparison({ data, onSelect }: { data: Dict; onSelect: Props['onSelect'
       <div className="an-between">
         <div>
           <h2>Experiment comparison</h2>
-          <p>Full analysis windows · latest successful run per method and seed · grouped by mechanism</p>
+          <p>Full evaluation windows · latest successful run per method and seed</p>
+          {data.comparison.length > 1 && <p>Each mechanism has its own comparison group.</p>}
         </div>
-        <div className="an-switch">
-          {Object.entries(metrics).map(([key, name]) => (
-            <button
-              key={key}
-              aria-pressed={key === metric}
-              title={data.registry[key].name}
-              onClick={() => setMetric(key)}
-            >
-              {name}
+        <div className="an-switch" aria-label="Metric by seed" role="group">
+          {Object.keys(metrics).map((key) => (
+            <button key={key} aria-pressed={key === metric} onClick={() => setMetric(key)}>
+              {data.registry[key].name}
             </button>
           ))}
         </div>
       </div>
-      {data.comparison.map((group: Dict) => {
-        const { methods, seeds, mechanism } = group
-        const name = names[mechanism] ?? mechanism
-        const chart = {
-          grid: { ...grid, left: 66, top: 38 },
-          legend,
-          tooltip: tip,
-          yAxis: valueAxis,
-          xAxis: category(seeds.map((seed: number) => 'Seed ' + seed)),
-          series: methods.map((method: Dict) => ({
-            type: 'line',
-            name: label(method.algorithm),
-            symbol: 'circle',
-            symbolSize: 8,
-            data: seeds.map((seed: number) => {
-              const sample = method.samples.find((s: Dict) => s.seed === seed)
-              return { value: scaled(metric, sample[metric]), id: sample.id }
-            }),
-          })),
-        }
-        return (
-          <Panel
-            key={mechanism}
-            title={name}
-            subtitle={modes[group.mode] + (group.owner ? ' · ' + group.owner : '')}
-            tools={<b className="an-sample">n = {seeds.length}</b>}
-          >
-            <div className="an-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Method</th>
-                    <th>Local matcher</th>
-                    <th>{metrics[metric]} mean</th>
-                    <th>Sample SD</th>
-                    <th>95% t interval</th>
-                    <th>Seed · {metrics[metric]}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {methods.map((method: Dict) => {
-                    const stats = method.statistics[metric]
-                    return (
-                      <tr key={method.algorithm}>
-                        <td>
-                          <b>{label(method.algorithm)}</b>
-                          {method.future_orders && <small>Uses future orders</small>}
-                        </td>
-                        <td>{label(method.matcher)}</td>
-                        <td>{display(metric, stats.mean)}</td>
-                        <td>{display(metric, stats.sd)}</td>
-                        <td>
-                          {stats.n > 1
-                            ? display(metric, stats.lower) + ' to ' + display(metric, stats.upper)
-                            : '—'}
-                        </td>
-                        <td>
-                          <div className="an-seeds">
-                            {method.samples.map((s: Dict) => (
-                              <button
-                                key={s.id}
-                                disabled={s.status !== 'succeeded'}
-                                aria-current={s.id === data.run.id}
-                                title={s.id + (seeds.includes(s.seed) ? '' : ' · Excluded from paired statistics')}
-                                onClick={() => onSelect(s.id)}
-                              >
-                                {s.seed} · {s.status === 'succeeded' ? display(metric, s[metric]) : s.status}
-                                {!seeds.includes(s.seed) ? ' *' : <ArrowUpRight size={11} />}
-                              </button>
-                            ))}
-                          </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {seeds.length > 1 && (
-              <Chart
-                title={name + ' ' + metrics[metric]}
-                caption={
-                  metrics[metric] +
-                  ' · ' +
-                  (metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? 'ms' : 'currency') +
-                  ' · Select a point to open its run'
-                }
-                height={194}
-                option={chart}
-                onClick={(e) => onSelect(e.data.id)}
-              />
-            )}
-            <p className="an-explain">
-              {seeds.length ? 'Shared seeds ' + seeds.join(', ') : 'No shared successful seeds.'}
-              {seeds.length < 2 ? ' · SD and 95% intervals require two or more shared seeds.' : ''}
-              {methods.some((m: Dict) => m.samples.length !== seeds.length)
-                ? ' · * Excluded from paired statistics.'
-                : ''}
-            </p>
-          </Panel>
-        )
-      })}
+      {data.comparison.map((group: Dict) => (
+        <ComparisonGroup key={group.mechanism} data={data} group={group} metric={metric} onSelect={onSelect} />
+      ))}
     </div>
   )
 }
@@ -665,7 +812,7 @@ function Definitions({ data }: { data: Dict }) {
   )
 }
 
-export default function Analysis({ experiment, run, onSelect }: Props) {
+export default function Analysis({ experiment, run, onSelect, compare, setCompare }: Props) {
   const [filters, setFilters] = useState<Filters>({})
   const [showExport, setExport] = useState(false)
   const path = '/api/runs/' + run.id + '/analysis'
@@ -684,120 +831,175 @@ export default function Analysis({ experiment, run, onSelect }: Props) {
     )
   if (!query.data) return <Loading text="Reading run metrics…" />
   const data = query.data
-  const { window: w, filters: f, reconciliation: check, run: meta } = data
+  const { window: w, filters: f, reconciliation: check, run: meta, profile } = data
+  const [hour, minute] = (profile.window_end ?? clock(w.limit_s)).split(':').map(Number)
+  const arrivalEnd = 3600 * hour + 60 * minute
+  const arrivalsOnly = w.start_s === w.first_s && w.end_s === arrivalEnd
   const steps = Math.ceil((w.limit_s - w.first_s) / w.step_s)
   const bounds = Array.from({ length: steps }, (_, i) => w.first_s + i * w.step_s).filter(
     (v, i) => steps <= 500 || v % 60 === 0 || i === 0,
   )
   bounds.push(w.limit_s)
   const filter = (values: Filters) => setFilters((current) => ({ ...current, ...values }))
-  const report = path + '.html' + params
+  const exportParams = compare ? '' : params
+  const partial = w.start_s !== w.first_s || w.end_s !== w.limit_s
+  function openSample(id: string) {
+    if (id !== run.id) return onSelect(id)
+    setFilters({})
+    setCompare(false)
+    window.scrollTo(0, 0)
+  }
   return (
     <div className="an-wrap an-stack" aria-busy={query.isPlaceholderData}>
       <div className="an-between">
-        <div className="an-row">
-          <select aria-label="Platform" value={f.platform} onChange={(e) => filter({ platform: e.target.value })}>
-            <option value="">
-              {data.platform_ids.length === 1 ? 'Target · ' + data.platform_ids[0] : 'All platforms'}
-            </option>
-            {data.platform_ids.length > 1 && data.platform_ids.map((id: string) => <option key={id}>{id}</option>)}
-          </select>
-          <label>
-            From{' '}
-            <select value={w.start_s} onChange={(e) => filter({ start_s: e.target.value })}>
-              {bounds
-                .filter((t) => t < w.end_s)
-                .map((t) => (
-                  <option value={t} key={t}>
-                    {clock(t)}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            To{' '}
-            <select value={w.end_s} onChange={(e) => filter({ end_s: e.target.value })}>
-              {bounds
-                .filter((t) => t > w.start_s)
-                .map((t) => (
-                  <option value={t} key={t}>
-                    {clock(t)}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {Object.keys(filters).length > 0 && (
-            <Button variant="ghost" size="sm" onClick={() => setFilters({})}>
-              Reset
-            </Button>
+        <div className="an-switch an-views" role="group" aria-label="Analysis view">
+          <button aria-pressed={!compare} onClick={() => setCompare(false)}>
+            Run overview
+          </button>
+          <button aria-pressed={compare} onClick={() => setCompare(true)}>
+            Compare runs <span aria-hidden="true">{experiment.runs.length}</span>
+          </button>
+        </div>
+        <div className="an-window">
+          {profile.dataset_name && <b title={profile.dataset_name}>{profile.dataset_name}</b>}
+          <span>
+            Arrivals {profile.window_start ?? clock(w.first_s)}–{profile.window_end ?? clock(w.limit_s)}
+          </span>
+          <span>
+            Evaluation {clock(w.first_s)}–{clock(w.limit_s)}
+          </span>
+          <span>{w.step_s} s frames</span>
+        </div>
+        <div
+          className="an-export"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setExport(false)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setExport(false)
+          }}
+        >
+          <Button
+            size="sm"
+            disabled={query.isPlaceholderData}
+            aria-expanded={showExport}
+            onClick={() => setExport(!showExport)}
+          >
+            <Download />
+            Export
+          </Button>
+          {showExport && !query.isPlaceholderData && (
+            <div className="an-pop">
+              <div className="an-between">
+                <b>Export results</b>
+                <button title="Close exports" onClick={() => setExport(false)}>
+                  <X size={15} />
+                </button>
+              </div>
+              <p>
+                {!compare && (partial || f.platform || f.region || f.parcel_type) ? 'Filtered run' : 'Full run'} ·{' '}
+                {label(run.algorithm)} · Seed {run.seed}
+                <br />
+                Includes the full comparison.
+              </p>
+              <a href={path + '.html' + exportParams} download onClick={() => setExport(false)}>
+                <FileText size={15} />
+                HTML report
+              </a>
+              {['csv', 'json'].map((ext) => (
+                <a key={ext} download href={path + '.' + ext + exportParams} onClick={() => setExport(false)}>
+                  <Download size={15} />
+                  {ext.toUpperCase()} data
+                </a>
+              ))}
+            </div>
           )}
         </div>
-        <div className="an-row">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => document.getElementById('an-comparison')?.scrollIntoView({ behavior: 'smooth' })}
-          >
-            <ArrowDown />
-            Compare runs
-          </Button>
-          <div className="an-export">
-            <Button
-              size="sm"
-              disabled={query.isPlaceholderData}
-              aria-expanded={showExport}
-              onClick={() => setExport(!showExport)}
+      </div>
+      {compare ? (
+        <Comparison data={data} onSelect={openSample} />
+      ) : (
+        <>
+          <div className="an-row an-filter">
+            <select
+              aria-label="Platform"
+              value={f.platform}
+              onChange={(e) => filter({ platform: e.target.value })}
             >
-              <Download />
-              Export
-            </Button>
-            {showExport && !query.isPlaceholderData && (
-              <div className="an-pop">
-                <div className="an-between">
-                  <b>Export results</b>
-                  <button title="Close exports" onClick={() => setExport(false)}>
-                    <X size={15} />
-                  </button>
-                </div>
-                <a href={report} download>
-                  <FileText size={15} />
-                  HTML report
-                </a>
-                {['csv', 'json'].map((ext) => (
-                  <a key={ext} download href={path + '.' + ext + params}>
-                    <Download size={15} />
-                    {ext.toUpperCase()} data
-                  </a>
-                ))}
-              </div>
+              <option value="">
+                {data.platform_ids.length === 1 ? 'Target · ' + data.platform_ids[0] : 'All platforms'}
+              </option>
+              {data.platform_ids.length > 1 &&
+                data.platform_ids.map((id: string) => <option key={id}>{id}</option>)}
+            </select>
+            <label>
+              From{' '}
+              <select aria-label="From" value={w.start_s} onChange={(e) => filter({ start_s: e.target.value })}>
+                {bounds
+                  .filter((t) => t < w.end_s)
+                  .map((t) => (
+                    <option value={t} key={t}>
+                      {clock(t)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Until{' '}
+              <select aria-label="Until" value={w.end_s} onChange={(e) => filter({ end_s: e.target.value })}>
+                {bounds
+                  .filter((t) => t > w.start_s)
+                  .map((t) => (
+                    <option value={t} key={t}>
+                      {clock(t)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {arrivalEnd < w.limit_s && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  filter({ start_s: String(w.first_s), end_s: String(arrivalsOnly ? w.limit_s : arrivalEnd) })
+                }
+              >
+                {arrivalsOnly ? 'Full evaluation' : 'Arrival window'}
+              </Button>
+            )}
+            {(partial || f.platform || f.region || f.parcel_type) && (
+              <Button variant="ghost" size="sm" onClick={() => setFilters({})}>
+                Reset
+              </Button>
+            )}
+            <span className="an-meta">End excluded · AR uses all sampled pickups for the selected origins.</span>
+          </div>
+          <div className="an-between an-meta">
+            <span title={run.id}>
+              {f.platform || modes[meta.mode]} · {names[meta.mechanism] ?? meta.mechanism} · {shortId(run.id)} ·
+              Seed {run.seed}
+            </span>
+            {check.status === 'matched' ? (
+              <span className="an-ok">
+                <CheckCircle2 size={14} />
+                Full run events match summary
+              </span>
+            ) : check.status === 'legacy' ? (
+              <span>
+                <Info size={14} />
+                Saved batches · event details unavailable
+              </span>
+            ) : (
+              <span className="an-warn">
+                <Info size={14} />
+                Summary mismatch · {check.differences.join(', ')}
+              </span>
             )}
           </div>
-        </div>
-      </div>
-      <div className="an-between an-meta">
-        <span title={run.id}>
-          {modes[meta.mode]} · {names[meta.mechanism] ?? meta.mechanism} · {shortId(run.id)} · Seed {run.seed}
-        </span>
-        {check.status === 'matched' ? (
-          <span className="an-ok">
-            <CheckCircle2 size={14} />
-            Run events match summary
-          </span>
-        ) : check.status === 'legacy' ? (
-          <span>
-            <Info size={14} />
-            Saved batches · event details unavailable
-          </span>
-        ) : (
-          <span className="an-warn">
-            <Info size={14} />
-            Summary mismatch · {check.differences.join(', ')}
-          </span>
-        )}
-      </div>
-      <Overview data={data} filter={filter} />
-      <Geography key={params} data={data} filter={filter} />
-      <Comparison data={data} onSelect={onSelect} />
+          <Overview data={data} filter={filter} />
+          <Geography key={params} data={data} filter={filter} />
+        </>
+      )}
       <Definitions data={data} />
     </div>
   )
