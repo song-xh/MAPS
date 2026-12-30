@@ -2,19 +2,28 @@ import { useCallback, useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
+  Building2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Clock3,
+  Hourglass,
+  Package,
+  PackageCheck,
+  PackageOpen,
   Pause,
   Play,
   Radio,
   RotateCcw,
   Search,
+  TrendingUp,
+  UserRound,
+  Warehouse,
   X,
 } from 'lucide-react'
 import { active, api, paymentName, type Dict, type Experiment, type Run } from './api'
+import { platformColor } from './platforms'
 import { Button, ErrorNotice, Loading } from './ui'
 import SimulationMap, { parcelCourier, type Entity } from './simulationMap'
 import './simulation.css'
@@ -23,8 +32,8 @@ const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
 const stageKeys = ['workload', 'parcel', 'local', 'auction', 'settlement']
 const chunkSize = 10
 const number = (n: number) => n?.toLocaleString('en-US', { maximumFractionDigits: 3 }) ?? '—'
-const money = (n: number) =>
-  n?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '—'
+const money = (n: number, precision = 2) =>
+  n?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: precision }) ?? '—'
 const pad = (value: number) => String(Math.floor(value)).padStart(2, '0')
 const clock = (n: number) => [pad(n / 3600), pad((n / 60) % 60), pad(n % 60)].join(':')
 const words = (s?: string) => s?.replaceAll('_', ' ') ?? '—'
@@ -117,7 +126,10 @@ export default function Simulation({ run }: Props) {
   const watching = follow && running
   useEffect(() => {
     if (count && (follow || position <= last || !running))
-      sessionStorage.setItem(saveKey, JSON.stringify({ position: cursor, follow: watching, selection, speed }))
+      sessionStorage.setItem(
+        saveKey,
+        JSON.stringify({ position: cursor, follow: watching, selection, speed }),
+      )
   }, [saveKey, cursor, count, watching, selection, speed, follow, position, last, running])
   useEffect(() => {
     if (!playing || !frame) return
@@ -193,22 +205,34 @@ export default function Simulation({ run }: Props) {
         <div className="sim-field">
           <div className="sim-stats">
             <div>
-              <span>Assigned</span>
+              <span>
+                <PackageCheck />
+                Assigned
+              </span>
               <b>
                 {number(metrics.assigned)}
                 <small> / {number(metrics.total)}</small>
               </b>
             </div>
             <div>
-              <span>Waiting</span>
+              <span>
+                <Hourglass />
+                Waiting
+              </span>
               <b>{number(waiting)}</b>
             </div>
             <div>
-              <span>Collected</span>
+              <span>
+                <PackageOpen />
+                Collected
+              </span>
               <b>{number(metrics.collected)}</b>
             </div>
             <div>
-              <span>Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}</span>
+              <span>
+                <TrendingUp />
+                Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}
+              </span>
               <b>{money(metrics.profit)}</b>
             </div>
             {timeline.error && !timeline.data ? (
@@ -232,6 +256,7 @@ export default function Simulation({ run }: Props) {
             stage={stage}
             selection={selection}
             select={select}
+            pause={pause}
           />
           {!frame && (
             <div className="sim-busy">
@@ -253,7 +278,7 @@ export default function Simulation({ run }: Props) {
         />
       </div>
       <div className="sim-controls">
-        <div className="sim-stages" aria-label="Decision stages">
+        <div className="sim-stages" role="group" aria-label="Decision stages">
           {stages.map((s, i) => (
             <button
               key={s}
@@ -267,19 +292,7 @@ export default function Simulation({ run }: Props) {
             </button>
           ))}
         </div>
-        <div className="sim-progress">
-          <span>{clock(start)}</span>
-          <input
-            aria-label="Replay timeline"
-            type="range"
-            min={0}
-            max={last}
-            value={cursor}
-            style={{ '--played': (cursor / (last || 1)) * 100 + '%' } as React.CSSProperties}
-            onChange={(e) => seek(+e.target.value)}
-          />
-          <span>{clock(end)}</span>
-        </div>
+        <Timeline start={start} step={step} count={count} cursor={cursor} seek={seek} />
         <div className="sim-transport">
           <div className="sim-steps">
             <button
@@ -340,10 +353,10 @@ export default function Simulation({ run }: Props) {
               ))}
             </select>
           </div>
-          {reconnecting ? (
-            <span role="status">Reconnecting…</span>
-          ) : (
-            running && (
+          <div className="sim-playback">
+            {reconnecting ? (
+              <span role="status">Reconnecting…</span>
+            ) : running ? (
               <button
                 className="sim-live"
                 disabled={watching}
@@ -355,8 +368,12 @@ export default function Simulation({ run }: Props) {
                 <Radio />
                 {watching ? 'Live' : 'Go live'}
               </button>
-            )
-          )}
+            ) : (
+              <span className={playing ? 'sim-playing' : ''}>
+                {playing ? 'Playing' : cursor === last ? 'End of replay' : 'Paused'}
+              </span>
+            )}
+          </div>
           <div className="sim-seek">
             <label>
               Frame{' '}
@@ -414,6 +431,63 @@ export default function Simulation({ run }: Props) {
 }
 
 type Jump = (batch: number, stage: number) => void
+function Timeline({
+  start,
+  step,
+  count,
+  cursor,
+  seek,
+}: {
+  start: number
+  step: number
+  count: number
+  cursor: number
+  seek: (index: number) => void
+}) {
+  const [hover, setHover] = useState<number>()
+  const last = count * stages.length - 1
+  const at = (position: number) => clock(start + step * Math.floor((position + 1) / stages.length))
+  const describe = (position: number) =>
+    'Frame ' + (1 + Math.floor(position / stages.length)) + ' · ' + stages[position % stages.length]
+  return (
+    <div className="sim-progress">
+      <input
+        aria-label="Replay timeline"
+        aria-valuetext={describe(cursor) + ' · ' + at(cursor)}
+        type="range"
+        min={0}
+        max={last}
+        value={cursor}
+        style={{ '--played': (cursor / last) * 100 + '%' } as React.CSSProperties}
+        onChange={(e) => seek(+e.target.value)}
+        onPointerMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect()
+          const fraction = (e.clientX - box.left - 8) / (box.width - 16)
+          setHover(Math.round(Math.min(1, Math.max(0, fraction)) * last))
+        }}
+        onPointerLeave={() => setHover(undefined)}
+      />
+      <div>
+        <span>{at(0)}</span>
+        {hover === undefined ? (
+          count > 4 &&
+          [1, 2, 3].map((i) => (
+            <span className="sim-tick" key={i} style={{ left: i * 25 + '%' }}>
+              {at(Math.round((last * i) / 4))}
+            </span>
+          ))
+        ) : (
+          <span className="sim-preview">
+            {describe(hover)}
+            <span> · {at(hover)}</span>
+          </span>
+        )}
+        <span>{at(last)}</span>
+      </div>
+    </div>
+  )
+}
+
 function ProfitChart({
   timeline,
   chunk,
@@ -446,6 +520,7 @@ function ProfitChart({
     span = Math.max(...values) - min
   const x = (t: number) => 5 + (110 * (t - start)) / (end - start)
   const y = (v: number) => (span ? 32 - ((v - min) / span) * 26 : 19)
+  const line = '5,' + y(0) + ' ' + points.map((f) => x(f.time_s) + ',' + y(f.profit)).join(' ')
   function nearest(e: React.MouseEvent<SVGSVGElement>) {
     const bounds = e.currentTarget.getBoundingClientRect()
     const px = ((e.clientX - bounds.left) * 120) / bounds.width
@@ -454,7 +529,7 @@ function ProfitChart({
   }
   return (
     <div className="sim-chart">
-      <span>{hover ? '#' + hover.batch + ' · ' + money(hover.profit) : 'Profit · 1–' + points.at(-1)!.batch}</span>
+      <span>{hover ? 'Frame ' + hover.batch + ' · ' + money(hover.profit) : 'Profit by frame'}</span>
       <svg
         viewBox="0 0 120 38"
         preserveAspectRatio="none"
@@ -463,11 +538,19 @@ function ProfitChart({
         onMouseLeave={() => setHover(undefined)}
         onClick={(e) => jump(nearest(e).batch, 4)}
       >
+        <defs>
+          <linearGradient id="profit-fill" x2="0" y2="1">
+            <stop stopColor="#4381ed" stopOpacity=".25" />
+            <stop offset="1" stopColor="#4381ed" stopOpacity=".02" />
+          </linearGradient>
+        </defs>
+        <polygon points={line + ' 115,38 5,38'} fill="url(#profit-fill)" />
         <polyline
-          points={x(start) + ',' + y(0) + ' ' + points.map((f) => x(f.time_s) + ',' + y(f.profit)).join(' ')}
-          stroke="#8eafea"
+          points={line}
+          stroke="#6396ee"
           fill="none"
-          strokeWidth="2"
+          vectorEffect="non-scaling-stroke"
+          strokeWidth="1.7"
         />
         <line x1={x(currentTime)} x2={x(currentTime)} y1="0" y2="38" stroke="#225ce5" strokeDasharray="3 2" />
         <circle cx={x(currentTime)} cy={y(profit)} r="3" fill="#225ce5" />
@@ -489,12 +572,27 @@ type InspectorProps = {
   jump: Jump
   running: boolean
 }
-type Row = { entity: Entity; title: string; note: string }
+type Row = { entity: Entity; title: string; note: string; highlight?: boolean }
+const entityIcons = { parcel: Package, courier: UserRound, platform: Building2, station: Warehouse }
+
+function EntityIcon({ entity, shared, world }: { entity: Entity; shared: Dict; world: Dict }) {
+  const { kind, id } = entity
+  const Icon = entityIcons[kind]
+  const owner =
+    kind === 'parcel' ? shared.catalog[id]?.origin : kind === 'courier' ? world.vehicles[id]?.platform : id
+  const color = kind === 'station' ? '#5a718a' : platformColor(owner, shared.meta.platforms)
+  return (
+    <i className="sim-entity" style={{ color }} aria-hidden="true">
+      <Icon />
+    </i>
+  )
+}
 
 function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
   const rows: Row[] = []
-  const parcel = (id: string, note: string) => {
-    if (shared.catalog[id]) rows.push({ entity: { kind: 'parcel', id }, title: shared.catalog[id].label, note })
+  const parcel = (id: string, note: string, highlight = false) => {
+    if (shared.catalog[id])
+      rows.push({ entity: { kind: 'parcel', id }, title: shared.catalog[id].label, note, highlight })
   }
   if (stage === 0) {
     for (const id of frame.batch_parcels) parcel(id, words(frame.before.parcels[id]?.status))
@@ -505,13 +603,14 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
       if (stage === 2 && (d.local_matches || d.local_options))
         parcel(id, d.local_matches?.[0]?.vehicle_id ?? 'No local match')
       if (stage === 3 && (d.auction_attempts || d.awards || d.valid_bids))
-        parcel(id, d.awards?.[0] ? 'Won by ' + d.awards[0].winner : 'Auction attempt')
+        parcel(id, d.awards?.[0] ? 'Won by ' + d.awards[0].winner : 'Auction attempt', !!d.awards?.[0])
       if (stage === 4 && (d.origin_receipt || d.serving_receipt || d.outcome || d.local_matches || d.awards))
         parcel(
           id,
           d.origin_receipt || d.serving_receipt
             ? 'Pickup receipt'
             : words(d.outcome ?? frame.after.parcels[id]?.status),
+          !!(d.origin_receipt || d.serving_receipt),
         )
     }
   }
@@ -520,8 +619,13 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
     if (e.stage !== stageKeys[stage]) continue
     if (e.type === 'lifecycle' && !listed.has(e.parcel_id)) parcel(e.parcel_id, words(e.to_status))
     if (e.type === 'dynamics' && !e.parcel_id && e.vehicle_id)
-      rows.push({ entity: { kind: 'courier', id: e.vehicle_id }, title: e.vehicle_id, note: words(e.event_type) })
+      rows.push({
+        entity: { kind: 'courier', id: e.vehicle_id },
+        title: e.vehicle_id,
+        note: words(e.event_type),
+      })
   }
+  if (stage >= 3) rows.sort((a, b) => Number(!!b.highlight) - Number(!!a.highlight))
   return rows
 }
 
@@ -547,16 +651,23 @@ function Inspector(props: InspectorProps) {
     setQuery('')
     props.select(e)
   }
+  const highlighted = rows.filter((row) => row.highlight).length
   const id = selected?.id ?? ''
   const courier = world.vehicles[id]
   const station = selected?.kind === 'station' && shared.geography.stations.find((s: Dict) => s.id === id)
   const platform = metrics.platform_archive?.[id]
   const previous = frame.prior_metrics.platform_archive?.[id]
   const label = selected?.kind === 'parcel' ? shared.catalog[id]?.label : id
+  const profits = Object.entries<Dict>(metrics.platform_archive ?? {})
+  const assigned =
+    selected?.kind === 'courier'
+      ? Object.entries<Dict>(world.parcels).filter(([pid]) => parcelCourier(frame, stage, pid) === id)
+      : []
   return (
-    <aside className="sim-inspector">
+    <aside className="sim-inspector" aria-label="Frame inspector">
       <div className="sim-inspector-head">
         <div>
+          {selected && <EntityIcon entity={selected} world={world} shared={shared} />}
           <strong>{selected ? label : 'Frame inspector'}</strong>
           {selected ? (
             <button title="Back to events" aria-label="Back to events" onClick={clear}>
@@ -564,7 +675,7 @@ function Inspector(props: InspectorProps) {
             </button>
           ) : (
             <small>
-              {frame.batch} · {stages[stage]}
+              #{frame.batch} · {stages[stage]}
             </small>
           )}
         </div>
@@ -604,16 +715,18 @@ function Inspector(props: InspectorProps) {
                 <p>{courier.route.join(' → ')}</p>
               </details>
             )}
-            <h4>Assigned parcels</h4>
-            {Object.entries<Dict>(world.parcels)
-              .filter(([pid]) => parcelCourier(frame, stage, pid) === id)
-              .map(([pid, p]) => (
-                <button className="sim-row" key={pid} onClick={() => select({ kind: 'parcel', id: pid })}>
-                  <b>{shared.catalog[pid]?.label}</b>
-                  <span>{p.vehicle_id ? words(p.status) : 'New match'}</span>
-                  <ChevronRight />
-                </button>
-              ))}
+            <h4>
+              Assigned parcels <span>{assigned.length}</span>
+            </h4>
+            {assigned.map(([pid, p]) => (
+              <button className="sim-row" key={pid} onClick={() => select({ kind: 'parcel', id: pid })}>
+                <EntityIcon entity={{ kind: 'parcel', id: pid }} world={world} shared={shared} />
+                <b>{shared.catalog[pid]?.label}</b>
+                <span className="sim-note">{p.vehicle_id ? words(p.status) : 'New match'}</span>
+                <ChevronRight />
+              </button>
+            ))}
+            {!assigned.length && <p>No parcels assigned to this courier.</p>}
           </>
         )}
         {station && (
@@ -647,11 +760,19 @@ function Inspector(props: InspectorProps) {
           <>
             <h4>
               {term ? 'Results' : 'Events'} <span>{rows.length}</span>
+              {highlighted > 0 && (
+                <span className="sim-highlights">
+                  {highlighted} {stage === 3 ? 'awarded' : highlighted === 1 ? 'receipt' : 'receipts'}
+                </span>
+              )}
             </h4>
             {rows.slice(0, limit).map((r, i) => (
               <button key={i} className="sim-row" onClick={() => select(r.entity)}>
+                <EntityIcon entity={r.entity} world={world} shared={shared} />
                 <b>{r.title}</b>
-                <span>{r.note}</span>
+                <span className="sim-note" data-status={r.note}>
+                  {r.note}
+                </span>
                 <ChevronRight />
               </button>
             ))}
@@ -663,21 +784,24 @@ function Inspector(props: InspectorProps) {
             {!rows.length && (
               <p>{term ? 'No matching parcels or couriers.' : 'No recorded activity at this stage.'}</p>
             )}
-            {!term && (
-              <>
-                <h4>Platform profit</h4>
-                {Object.entries<Dict>(metrics.platform_archive ?? {}).map(([id, p]) => (
-                  <button key={id} className="sim-row" onClick={() => select({ kind: 'platform', id })}>
-                    <b>{id}</b>
-                    <span>{money(p.profit)}</span>
-                    <ChevronRight />
-                  </button>
-                ))}
-              </>
-            )}
           </>
         )}
       </div>
+      {!selected && !term && profits.length > 0 && (
+        <section className="sim-ledgers">
+          <h4>Platform profit</h4>
+          <div>
+            {profits.map(([id, p]) => (
+              <button key={id} onClick={() => select({ kind: 'platform', id })}>
+                <i style={{ background: platformColor(id, shared.meta.platforms) }} />
+                {id}
+                <b>{money(p.profit)}</b>
+                <ChevronRight />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </aside>
   )
 }
@@ -734,7 +858,9 @@ function ParcelDetails({
     setSearching(true)
     setMessage('')
     try {
-      const found = await api(path + '/receipt?' + new URLSearchParams({ parcel: id, batch: String(frame.batch) }))
+      const found = await api(
+        path + '/receipt?' + new URLSearchParams({ parcel: id, batch: String(frame.batch) }),
+      )
       if (found.batch) jump(found.batch, 4)
       else setMessage(running ? 'Collection is still pending.' : 'No collection recorded in this run.')
     } catch (e) {
@@ -768,9 +894,9 @@ function ParcelDetails({
           <Facts
             items={{
               Collected: collected == null ? null : clock(collected),
-              'Origin utility': number(receipt?.utility),
-              'Serving utility': number(peer?.utility),
-              Payment: number(receipt?.payment ?? peer?.payment),
+              'Origin utility': money(receipt?.utility, 3),
+              'Serving utility': money(peer?.utility, 3),
+              Payment: money(receipt?.payment ?? peer?.payment, 3),
             }}
           />
           {receipt?.assignment_frame && (
@@ -780,7 +906,9 @@ function ParcelDetails({
           )}
         </div>
       )}
-      <h4>{auction ? 'Auction' : local ? 'Local match' : p.parcel_type === 'dropoff' ? 'Dropoff' : 'Pickup'}</h4>
+      <h4>
+        {auction ? 'Auction' : local ? 'Local match' : p.parcel_type === 'dropoff' ? 'Dropoff' : 'Pickup'}
+      </h4>
       {auction && !award && <p>No award in this frame.</p>}
       <Facts
         items={{
@@ -796,8 +924,8 @@ function ParcelDetails({
           ),
           Detour: local ? number(local.extra_km) + ' km' : null,
           ETA: local ? clock(local.eta_s) : null,
-          'Winning bid': award ? number(award.winner_bid) : null,
-          Payment: award ? number(award.payment) : null,
+          'Winning bid': award ? money(award.winner_bid, 3) : null,
+          Payment: award ? money(award.payment, 3) : null,
           Mechanism: auction ? paymentName(shared.meta.mechanism) : null,
         }}
       />
@@ -814,14 +942,14 @@ function ParcelDetails({
           {(d.platform_bids ?? d.valid_bids ?? []).map((b: Dict, i: number) => (
             <Facts
               key={i}
-              items={{ [b.platform + ' bid']: number(b.amount) + (b.valid === false ? ' · Invalid' : '') }}
+              items={{ [b.platform + ' bid']: money(b.amount, 3) + (b.valid === false ? ' · Invalid' : '') }}
             />
           ))}
           {d.courier_bids && (
             <details>
               <summary>Courier bids ({d.courier_bids.length})</summary>
               {d.courier_bids.map((v: Dict, i: number) => (
-                <Facts key={i} items={{ [v.vehicle_id]: number(v.amount) }} />
+                <Facts key={i} items={{ [v.vehicle_id]: money(v.amount, 3) }} />
               ))}
             </details>
           )}
@@ -843,9 +971,10 @@ function ParcelDetails({
             <Facts
               key={i}
               items={{
-                [clock(e.sim_time_s)]: e.type === 'lifecycle'
-                  ? words(e.from_status) + ' → ' + words(e.to_status)
-                  : words(e.event_type ?? e.type),
+                [clock(e.sim_time_s)]:
+                  e.type === 'lifecycle'
+                    ? words(e.from_status) + ' → ' + words(e.to_status)
+                    : words(e.event_type ?? e.type),
               }}
             />
           ))}

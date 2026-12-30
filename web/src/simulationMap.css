@@ -1,0 +1,322 @@
+.sim-map {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  color: #f5f9ff;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    linear-gradient(0deg, #a5c5f206 1px, transparent 1px) center/54px 54px,
+    linear-gradient(90deg, #a5c5f206 1px, transparent 1px) center/54px 54px,
+    radial-gradient(ellipse at 50% 45%, #1c364c, #101f32);
+}
+.sim-map .sim-surface {
+  isolation: isolate;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.sim-map .sim-surface:active {
+  cursor: grabbing;
+}
+.sim-map-tools,
+.sim-zoom,
+.sim-map-key,
+.sim-layer-list {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  font-size: 12px;
+}
+.sim-map-tools {
+  z-index: 3;
+  left: 14px;
+  top: 14px;
+  align-items: center;
+  gap: 8px;
+}
+.sim-map .sim-map-tools > button:not(.btn),
+.sim-map-tools > select,
+.sim-zoom,
+.sim-map-key,
+.sim-layer-list {
+  border: 1px solid #a4c5e442;
+  border-radius: 8px;
+  background: #0d1d32ed;
+  color: #f6faff;
+  box-shadow: 0 2px 7px #0001;
+  backdrop-filter: blur(8px);
+}
+.sim-map .sim-map-tools > button:not(.btn),
+.sim-map-tools > select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.sim-map-tools > select {
+  width: auto;
+  appearance: auto;
+  color-scheme: dark;
+}
+.sim-layer-list {
+  flex-direction: column;
+  left: 0;
+  top: 39px;
+  gap: 9px;
+  padding: 13px;
+  width: 162px;
+  max-height: calc(100dvh - 200px);
+  overflow: auto;
+}
+.sim-layer-list label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.sim-layer-list label input {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--blue);
+}
+.sim-map-key {
+  bottom: 12px;
+  left: 14px;
+  align-items: center;
+  padding: 6px 10px;
+  gap: 10px;
+  max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.sim-map-key span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #c4d6e7;
+  white-space: nowrap;
+}
+.sim-map-key span i {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+.sim-map .sim-map-key button:not(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.sim-map-key .map-key-role svg {
+  height: 17px;
+  width: 17px;
+  color: #7a9ac0;
+}
+.sim-map .sim-map-key .map-key-role:not(.btn) {
+  color: #dbe7f7;
+  font-weight: 500;
+  padding-inline: 2px;
+}
+.sim-map-key .map-key-role[aria-pressed='false'] {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.sim-map-key > button i {
+  width: 10px;
+  height: 10px;
+  outline: 1px solid #ffffff66;
+}
+.sim-map-key i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.sim-zoom {
+  top: 14px;
+  right: 14px;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sim-zoom button:not(.btn) {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+.sim-zoom button:not(.btn) + button:not(.btn) {
+  border-top: 1px solid #a4c5e433;
+}
+.sim-map-tools > button:not(.btn):hover,
+.sim-zoom button:not(.btn):hover,
+.sim-map-key button[aria-pressed='true']:not(.map-key-role),
+.sim-map-key button:not(.btn):hover {
+  background: #284462;
+}
+
+.map-symbols {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sim-map .map-symbols button.map-symbol {
+  position: absolute;
+  width: 29px;
+  height: 29px;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  border-radius: 50%;
+  filter: drop-shadow(0 1px 1.5px #041423bb);
+}
+.map-symbol > span {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+.map-symbol svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sim-map .map-symbols button.map-parcel {
+  width: 25px;
+  height: 25px;
+}
+.sim-map .map-symbols button.map-station {
+  width: 15px;
+  height: 15px;
+  opacity: 0.7;
+}
+.map-symbols button.schematic.map-station {
+  width: 28px;
+  height: 28px;
+  opacity: 1;
+}
+.map-symbol em {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 7px;
+  background: #0c2038f2;
+  color: white;
+  border: 1px solid #a4c5e44d;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: normal;
+  border-radius: 5px;
+}
+.map-symbol em.above {
+  bottom: calc(100% + 9px);
+}
+.map-symbol em.below {
+  top: calc(100% + 9px);
+}
+.map-symbol.schematic.map-station em,
+.map-symbol:is(:hover, :focus-visible, [aria-pressed='true']) em {
+  display: block;
+}
+.map-symbol.map-station.schematic em {
+  padding: 1px 4px;
+  bottom: calc(100% + 2px);
+}
+.map-symbol > i {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 1px;
+  transform-origin: left center;
+  background: #d9e9fc9c;
+}
+.map-symbol > b {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 16px;
+  padding: 0 3px;
+  border: 1px solid #fff9;
+  border-radius: 12px;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 650;
+  background: #0a1d32;
+  font-variant-numeric: tabular-nums;
+}
+.sim-map .map-symbols .map-symbol[aria-pressed='true'],
+.sim-map .map-symbols .map-symbol:hover,
+.sim-map .map-symbols .map-symbol:focus-visible {
+  z-index: 1;
+  opacity: 1;
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+  background: #17324a;
+  box-shadow: 0 0 0 9px #addbfc42;
+}
+.sim-map .map-symbols .map-symbol[aria-pressed='true'] {
+  width: 32px;
+  height: 32px;
+}
+.map-cluster {
+  position: absolute;
+  z-index: 3;
+  pointer-events: auto;
+  background: #102237f7;
+  border: 1px solid #aacfee77;
+  box-shadow: 0 5px 20px #0004;
+  border-radius: 10px;
+  width: 214px;
+  max-height: 210px;
+  overflow-y: auto;
+  font-size: 12px;
+  scrollbar-width: thin;
+  color-scheme: dark;
+}
+.map-cluster header,
+.sim-map .map-cluster > button:not(.btn) {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 6px 11px;
+  gap: 9px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.map-cluster header {
+  position: sticky;
+  top: 0;
+  background: #1e3955;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.map-cluster header button {
+  display: grid;
+  place-items: center;
+}
+.sim-map .map-cluster > button:hover {
+  background: #284462;
+}
+.map-cluster span svg {
+  display: block;
+  width: 22px;
+  height: 22px;
+}
+@media (max-width: 550px) {
+  .sim-map-key {
+    gap: 5px;
+    padding: 4px 6px;
+    left: 7px;
+    bottom: 7px;
+    max-width: calc(100% - 14px);
+  }
+}
