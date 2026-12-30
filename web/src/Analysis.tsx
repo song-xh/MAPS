@@ -74,21 +74,57 @@ const legend = {
 const tip = { trigger: 'axis', confine: true, valueFormatter: (value: number) => num(value, 2) }
 const titleId = (s: string) => s.replaceAll(' ', '-').toLowerCase()
 
-function saveChart(chart: ECharts, name: string, format: string) {
-  const svg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(chart.renderToSVGString())
+function saveChart(chart: ECharts, title: string, source: string, format: string) {
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')!
+  const width = Math.max(chart.getWidth(), 420) + 32
+  const ns = 'http://www.w3.org/2000/svg'
+  const figure = document.createElementNS(ns, 'svg')
+  figure.setAttribute('xmlns', ns)
+  figure.setAttribute('width', String(width))
+  figure.setAttribute('font-family', 'Arial, sans-serif')
+  let y = 10
+  function line(value: string, heading: boolean) {
+    y += heading ? 22 : 18
+    const text = document.createElementNS(ns, 'text')
+    text.setAttribute('x', '16')
+    text.setAttribute('y', String(y))
+    text.setAttribute('fill', heading ? '#142337' : '#526277')
+    text.setAttribute('font-size', heading ? '16' : '12')
+    if (heading) text.setAttribute('font-weight', 'bold')
+    text.textContent = value
+    figure.append(text)
+  }
+  line(title, true)
+  ctx.font = '12px Arial, sans-serif'
+  let part = ''
+  for (const word of source.split(' ')) {
+    if (part && ctx.measureText(part + ' ' + word).width > width - 36) {
+      line(part, false)
+      part = ''
+    }
+    part = part ? part + ' ' + word : word
+  }
+  line(part, false)
+  const plot = new DOMParser().parseFromString(chart.renderToSVGString(), 'image/svg+xml').documentElement
+  plot.setAttribute('x', String((width - chart.getWidth()) / 2))
+  plot.setAttribute('y', String(y + 12))
+  figure.append(plot)
+  const height = y + 24 + chart.getHeight()
+  figure.setAttribute('height', String(height))
+  figure.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
+  const svg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(figure.outerHTML)
   function download(href: string) {
     const a = document.createElement('a')
     a.href = href
-    a.download = titleId(name).replaceAll(':', '') + '.' + format
+    a.download = titleId(title + ' ' + source).replaceAll(':', '') + '.' + format
     a.click()
   }
   if (format === 'svg') return download(svg)
   const img = new Image()
   img.onload = () => {
-    const canvas = document.createElement('canvas')
-    canvas.width = chart.getWidth() * 2
-    canvas.height = chart.getHeight() * 2
-    const ctx = canvas.getContext('2d')!
+    canvas.width = width * 2
+    canvas.height = height * 2
     ctx.fillStyle = 'white'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
@@ -148,7 +184,7 @@ function Chart({
             <button
               key={format}
               title={'Download ' + title + ' as ' + format.toUpperCase()}
-              onClick={() => saveChart(graph.current!, title + ' ' + source, format)}
+              onClick={() => saveChart(graph.current!, title, source, format)}
             >
               {format.toUpperCase()}
             </button>
@@ -313,7 +349,7 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         >
           <Chart
             option={profit}
-            title={minute ? 'Profit per minute' : 'Cumulative operating profit'}
+            title={minute ? 'Profit per minute (currency)' : 'Cumulative operating profit (currency)'}
             onClick={jump}
             source={source}
             caption={
@@ -326,7 +362,7 @@ function Overview({ data, filter }: { data: Dict; filter: (value: Filters) => vo
         <Panel title="Pickup assignments" subtitle="Committed pickups by origin">
           <Chart
             option={bars}
-            title="Pickup assignments"
+            title="Pickup assignments by origin (parcels)"
             onClick={(e) => filter({ platform: e.name })}
             height={Math.max(225, rows.length * 21 + 62)}
             source={source}
@@ -487,7 +523,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
       <Panel title="Platform flows" subtitle="Pickup origin → serving platform">
         {flow.length ? (
           <Chart
-            title="Platform flows"
+            title="Assigned pickups by origin and serving platform"
             option={sankey}
             height={Math.max(252, data.platform_ids.length * 24)}
             source={source}
@@ -534,7 +570,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
         </div>
         {heat ? (
           <Chart
-            title="Parcel arrivals"
+            title="Parcel arrivals per cell · Longitude × latitude"
             option={heat}
             height={185}
             onClick={(e) => setLocation(detail(e))}
@@ -622,6 +658,7 @@ function ComparisonGroup({
     })),
   }
   const metricName = data.registry[metric].name
+  const unit = metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? 'ms' : 'currency'
   return (
     <Panel
       title={name}
@@ -745,14 +782,11 @@ function ComparisonGroup({
       </p>
       {showSpread && (
         <Chart
-          title={name + ' ' + metrics[metric]}
-          source={data.experiment + ' · ' + name + ' · n = ' + seeds.length}
-          caption={
-            metricName +
-            ' · ' +
-            (metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? 'ms' : 'currency') +
-            ' · Select a point to open its run.'
-          }
+          title={metricName + ' by seed · ' + unit}
+          source={[data.experiment, name, modes[group.mode], group.owner, 'n = ' + seeds.length]
+            .filter(Boolean)
+            .join(' · ')}
+          caption={metricName + ' · ' + unit + ' · Select a point to open its run.'}
           height={194}
           option={chart}
           onClick={(e) => onSelect(e.data.id)}
