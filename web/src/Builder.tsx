@@ -16,7 +16,7 @@ import { ALL, MIXED, TARGET, api, label, modes, post, type Dict, type Experiment
 import { NetworkPreview, type Open } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
 
-import { ScenarioFields, Workload, parseSeeds, useScenarioPreview } from './ScenarioFields'
+import { CityPresets, ScenarioFields, Workload, parseSeeds, useScenarioPreview, type CityPreset } from './ScenarioFields'
 import './builder.css'
 
 import { paymentName } from './api'
@@ -175,19 +175,18 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   const platforms = Array.from({ length: Math.min(16, Math.max(0, s.platforms)) }, (_, i) => 'P' + (i + 1))
   const d = ds.data?.find((d) => d.id === s.dataset),
     n = nets.data?.find((n) => n.id === s.network)
-  const info = useScenarioPreview(s, d, spec.seeds)
   const city = ['chengdu', 'shanghai', 'shanghai16'].includes(s.dataset)
   const cityKey = s.dataset === 'shanghai16' ? 'shanghai' : s.dataset
   const presets = useQuery({
-    queryKey: ['presets'],
-    queryFn: () => api<Experiment[]>('/api/presets'),
-    enabled: city,
+    queryKey: ['scenario-presets'],
+    queryFn: () => api<CityPreset[]>('/api/scenario-presets'),
   })
-  const hasPreview = city && presets.data?.some((e) => e.id === 'preset:' + cityKey)
+  const cityPreset = presets.data?.find((entry) => entry.spec.scenario.dataset === cityKey)
+  const info = useScenarioPreview(s, d, spec.seeds, cityPreset)
   const preview = useQuery({
     queryKey: ['preview', cityKey],
     queryFn: () => api('/api/presets/' + cityKey + '/preview'),
-    enabled: !!hasPreview,
+    enabled: step === 0 && !!cityPreset?.replay_id,
     retry: false,
   })
   const methods = (alg.data ?? []).filter((m) => m.modes.includes(p.mode))
@@ -269,14 +268,29 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   }
   function chooseDataset(dataset: Dict) {
     if (dataset.id === s.dataset) return
-    const { scenario } = fromDataset(dataset)
+    replaceScenario(fromDataset(dataset).scenario)
+  }
+  function replaceScenario(scenario: Dict, name = spec.name) {
     const policies = mixed ? lineup(scenario.platforms) : {}
     const primary = Number(p.primary_platform.slice(1)) <= scenario.platforms ? p.primary_platform : 'P1'
     update({
+      name,
       scenario,
       profile: { ...p, primary_platform: primary, platform_policies: policies },
       models: mixed || s.platforms === scenario.platforms ? spec.models : {},
     })
+  }
+  function applyPreset(preset: Dict, full: boolean) {
+    const generatedName =
+      !spec.name.trim() || spec.name === base.name || presets.data?.some((entry) => entry.spec.name === spec.name)
+    const name = generatedName ? preset.name : spec.name
+    if (full) {
+      setSeedText(preset.seeds.join(', '))
+      update({ ...preset, name })
+    } else {
+      replaceScenario(preset.scenario, name)
+    }
+    setStep(1)
   }
   function profile(mode: string) {
     const compatible = selected.filter((k) => methods.find((m) => m.id === k)?.modes.includes(mode))
@@ -375,6 +389,17 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     )
   }
   const steps = ['Data & network', 'Scenario', 'Algorithms', 'Review']
+  const presetPicker = (
+    <CityPresets
+      city={cityKey}
+      choices={presets.data}
+      error={presets.error}
+      datasets={ds.data ?? []}
+      networks={nets.data ?? []}
+      openReplay={onOpen}
+      apply={applyPreset}
+    />
+  )
   return (
     <>
       <div className="page-head between">
@@ -420,7 +445,10 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           />
           {step === 0 && (
             <>
-              <h2>Data & network</h2>
+              <div className="between">
+                <h2>Data & network</h2>
+                {presetPicker}
+              </div>
               <label>
                 Experiment name
                 <input value={spec.name} onChange={(e) => update({ name: e.target.value })} />
@@ -450,7 +478,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         ? 'Missing local data'
                         : a.id === 'synthetic'
                           ? '2–16 platforms · Generated'
-                          : a.platforms + ' platforms · ' + (a.builtin ? 'Local preset' : 'v' + a.version)}
+                          : a.platforms + ' platforms · ' + (a.builtin ? 'Local data' : 'v' + a.version)}
                     </small>
                   </button>
                 ))}
@@ -516,6 +544,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           )}
           {step === 1 && d && (
             <ScenarioFields
+              key={s.dataset}
+              presets={presetPicker}
               s={s}
               p={p}
               d={d}
@@ -737,8 +767,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               />
               {groups.size > 1 && !mixed && (
                 <div className="notice">
-                  {groups.size} separate comparison groups. Choose a common cooperation mechanism for paired
-                  statistics.
+                  {groups.size} comparison groups. Paired statistics only compare methods with the same cooperation
+                  mechanism.
                 </div>
               )}
               {check.data

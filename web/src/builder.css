@@ -30,6 +30,73 @@
   gap: 16px;
   padding: 20px 22px 0;
 }
+.builder .city-presets-button {
+  color: #184fc2;
+  background: #eef4ff;
+  border-color: #b3ccfa;
+}
+.city-presets {
+  width: min(658px, 94vw);
+  max-height: 94vh;
+  color: var(--ink);
+  padding: 16px 22px 20px;
+  overscroll-behavior: contain;
+}
+.city-presets::backdrop {
+  background: #14264166;
+}
+.city-presets .tabs {
+  display: flex;
+  margin: 12px 0 14px;
+}
+.city-presets .tabs button {
+  flex: 1;
+  justify-content: center;
+}
+.city-preset-info {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: #4e617a;
+  margin-bottom: 14px;
+}
+.city-preset-info b {
+  color: var(--ink);
+}
+.city-presets .grid-table :is(th, td) {
+  padding: 6px 12px;
+}
+.city-presets .grid-table :is(th, td):nth-child(n + 3) {
+  text-align: right;
+}
+.city-presets > small {
+  margin-top: 6px;
+}
+.city-preset-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.city-preset-action .row {
+  flex: none;
+}
+.city-preset-action small {
+  margin-top: 3px;
+}
+@media (max-width: 660px) {
+  .city-preset-action {
+    flex-direction: column;
+    align-items: start;
+    gap: 9px;
+  }
+  .city-presets {
+    padding: 12px;
+  }
+}
 .builder .study-fields {
   display: flex;
   flex-direction: column;

@@ -190,6 +190,11 @@ def presets() -> list[dict]:
     return replay.presets()
 
 
+@app.get("/api/scenario-presets")
+def scenario_presets() -> list[dict]:
+    return replay.scenario_presets()
+
+
 @app.get("/api/presets/{city}/preview")
 def city_preview(city: str) -> dict:
     return replay.city_preview(city)

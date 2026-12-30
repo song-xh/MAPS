@@ -6,9 +6,10 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from maps_demo.presets import CHUNK_FRAMES, PRESET_ROOT, PRESETS
+from maps_demo.presets import CHUNK_FRAMES, PRESET_ROOT, PRESETS, preset_settings
 
 from . import runs
+from .spec import TARGET, EvaluationProfile, ExperimentSpec, ScenarioConfig
 
 LATEST = PRESET_ROOT.parent / "maps-demo" / "latest.json"
 
@@ -37,6 +38,39 @@ def _source(key: str) -> tuple[str, dict]:
     if not run:
         raise ValueError("Unknown replay method")
     return name, run
+
+
+def scenario_presets() -> list[dict]:
+    """Offer the fixed city designs even when the recorded comparison is absent."""
+    result = []
+    for name, preset in PRESETS.items():
+        try:
+            manifest = _entry(name)
+        except FileNotFoundError:
+            manifest = {}
+        settings = manifest.get("settings") or preset_settings(name)
+        scenario = {k: settings[k] for k in ScenarioConfig.model_fields if k in settings}
+        scenario["network"] = name
+        spec = ExperimentSpec(
+            name=preset["label"],
+            scenario=ScenarioConfig.model_validate(scenario),
+            profile=EvaluationProfile(mode=TARGET, primary_platform=settings["primary_platform"]),
+            algorithms=settings["algorithms"],
+            seeds=[settings["seed"]],
+        )
+        directory = PRESET_ROOT / name
+        saved = manifest.get("runs", {})
+        complete = (
+            set(saved) == set(spec.algorithms)
+            and (directory / "shared.json.gz").is_file()
+            and all((directory / part).is_file() for run in saved.values() for part in run["files"])
+        )
+        result.append({
+            "spec": spec.model_dump(),
+            "counts": manifest.get("counts"),
+            "replay_id": f"preset:{name}:{spec.algorithms[0]}" if complete else None,
+        })
+    return result
 
 
 def presets() -> list[dict]:
