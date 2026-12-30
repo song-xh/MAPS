@@ -25,12 +25,18 @@ The original `python -m maps_demo.app` demo and the research commands under `pyt
 ## First experiment
 
 1. Choose **New experiment** and keep **Synthetic**. The default has four platforms, ten pickups and two couriers each. For a small geographic example use **Load bundled CSV + GraphML example**.
-2. In **Scenario**, set the arrival window, quotas, couriers, service radius, deadline, revenue share and frame interval. Enter comma-separated seeds to repeat every method on matched samples. A numeric quota caps the number of available orders of that type.
-3. In **Algorithms**, select Greedy and MRA. For a paired comparison set Greedy's cooperation mechanism to `pool-random`. The default Greedy paper auction gives a separate comparison group.
-4. Check the effective matcher, mechanism and run count in **Review**. Choose **Run experiment**. Each method and seed has its own ID, status, log and replay.
-5. In **Simulation**, select a parcel or courier, change layers, or search by entity ID. Expand a decision through Workload, Parcel, Local decision, Auction and Settlement. Use the frame, clock or profit chart to jump. Pause, step and speed affect observation. **Go live** follows newly available frames. **Cancel** stops the worker at a progress boundary.
-6. Open **Analysis** for platform ledgers, profit, assignments, physical service outcomes, flows, demand density and matched-seed results. **Export** downloads CSV, JSON or a standalone English HTML report. Individual charts offer PNG and SVG.
+2. In **Scenario**, set the arrival window, order limits, fleet and service rules. Enter distinct seeds such as `11, 42` to repeat every method on matched samples. Spaces and full-width commas also work.
+3. In **Algorithms**, select Greedy and MRA. Choose **Match Greedy to MRA** to use random pooling with fixed payment for both. The default Greedy paper auction gives a separate comparison group. If you visit the hub to register a method, use **Resume experiment** to return to the draft in this tab.
+4. In **Review**, check the effective matcher, payment rule and run count. Choose **Save spec** for a reusable JSON design, then **Run experiment**. Each method and seed has its own ID, status, log and replay.
+5. In **Simulation**, select a parcel or courier, change layers, or search by entity ID. Expand a decision through Workload, Parcel, Local decision, Auction and Settlement. Switch methods on the same seed to inspect the selected parcel at the same frame. Pause, step and playback speed affect observation. **Go live** follows newly available frames. **Cancel** stops the worker at a progress boundary.
+6. Open **Analysis → Run overview** for platform ledgers, service outcomes, flows and demand density. Select a time on the profit chart to inspect its decision frame. Use **Compare runs** for matched results. Open an individual seed value to inspect that run. **Export** downloads CSV, JSON or a standalone English HTML report. Individual charts offer PNG and SVG.
 7. **Reproduce** creates a new run with saved settings. **Retry** preserves the failed attempt and its diagnostics. **Copy configuration** opens a new editable experiment. **Details** includes the run log, inputs and raw events.
+
+### Check the workload before submitting
+
+For imported datasets the preview shows selected and available pickup and drop-off counts per platform. Changing the window refreshes the counts. Each numeric limit samples up to that number without replacement. Toggle **All** to use the available supply of that type, then toggle again to restore the limit. If a platform would receive no tasks, widen the time window or adjust the limits.
+
+Capacity is measured in the same units as each parcel's `capacity_units`. The default per courier is 3 for Synthetic and 30 for geographic data. Travel speed defaults to 72 km/h. The engine converts km/h to km/s. The pickup deadline applies from each arrival. The preview separates the arrival window, the end of physical simulation and the evaluation cutoff.
 
 ### Use the same design in the CLI
 
@@ -93,7 +99,8 @@ Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** w
 - AR divides pickup commitments in the selected decision frames by sampled pickups for the selected origins over the whole run. Matched, collected, unloaded and delivered describe distinct events.
 - BPT averages decision processing time over nonempty batches in the evaluation profile. It varies with execution conditions. Physical travel is measured separately.
 - Time filters include the first decision timestamp and exclude the end. Platform filters select the corresponding origins, fleets and ledgers. Region and parcel type restrict parcel activity and demand density. The comparison table always uses each run's full evaluation window.
-- Comparison groups share the experiment, profile, target and cooperation mechanism. Statistics use the latest successful attempt per seed and the intersection of successful seeds across methods. With at least two pairs, reports show the sample standard deviation and two-sided 95% Student t interval. Missing seeds stay visible in the per-seed table.
+- Comparison groups share the experiment, profile, target and cooperation mechanism. Statistics use the latest successful attempt per method and seed and the intersection of successful seeds across methods. With at least two shared seeds, reports show the sample standard deviation and two-sided 95% Student t interval for each method's mean. Missing seeds stay visible in the per-seed table.
+- The first method in each group is the baseline. Each difference subtracts that method's value on the same seed. The summary averages these paired differences. The UI and HTML overview show AR differences in percentage points and BPT in milliseconds. The CSV, JSON and detailed HTML tables retain fractional rates and seconds.
 
 The default workspace is `output/workbench/`. SQLite stores the catalog and statuses. Asset directories hold normalized inputs and quality reports. Run directories hold the snapshot, progress, log, events, metrics, summary, shared geography and compressed ten-frame blocks. The first frame contains the initial fleet. Experiments using built-in CLI checkpoints preserve a separate copy of the weights. Keep the workspace and corresponding MPCS version together to reproduce results.
 

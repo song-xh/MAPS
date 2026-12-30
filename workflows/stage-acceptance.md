@@ -26,3 +26,11 @@ if ($LASTEXITCODE) { throw "Inspect $check/fixtures" }
 Open [Replay Library](http://127.0.0.1:18060/#replays) when the saved Shanghai preset is available. In RL-CAPA, select P1 #283 at Auction, frame 48. P3 wins and P1 pays 3.30. Jump to the frame 54 pickup receipt and verify P1 utility of 7.70. Without city files, use the two-pickup fixture in `test_engine_adapter.py` to verify the frame 6 assignment and frame 10 receipt. End the local session with Ctrl+C.
 
 Report the revision, scope, outcome and evidence path. Flag unavailable local samples separately. For a failure, include the smallest reproducing input, expected and observed values and the affected stage.
+
+## Haikou researcher workflow
+
+1. Use the [two-day import settings](../docs/workbench.md#haikou-sample). Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
+2. In the builder, narrow arrivals to 09:00–09:01 and request 1,000 pickups per platform. The preview caps the counts at 44 and 43. Restore the full window and set ten pickups, two drop-offs and five couriers per platform. Use 18 capacity units, 36 km/h, 4 km, 720 seconds, 0.3 revenue share and 20-second frames. The joint preview should show 24 orders and 51 frames ending at 09:17.
+3. Enter seeds 11 and 42. Add MRA to Greedy, align their payment rules and save the spec. Run the four combinations. Compare the catalog and first-frame vehicles within each seed.
+4. In **Compare runs**, inspect both seeds. Per-seed differences should use Greedy as the baseline. Open a run, select a parcel and switch methods at the same seed. Check that the frame and parcel stay selected. Follow the auction and settlement events.
+5. Reproduce Greedy at seed 11. Check event order and economic values apart from timing, then export the comparison. The new attempt should replace the prior observation in the statistics, keeping two shared seeds. Check the CSV and JSON deltas against the HTML overview, converting rate fractions to percentage points and seconds to milliseconds.
