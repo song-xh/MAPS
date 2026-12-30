@@ -21,56 +21,149 @@ import { ALL, MIXED, TARGET, api, label, modes, post, type Dict } from './api'
 import { base, fromDataset, ProfileSummary, useAssets } from './Builder'
 import { NetworkPreview, type Create } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
+import './data.css'
 
-function Report({ data: d }: { data: Dict }) {
+function Report({ data: d, network }: { data: Dict; network?: Dict }) {
+  const s = d.stats
+  const rules = d.derivation
+  if (d.builtin) {
+    const pairs: [string, string][] = [
+      ['Source CRS', d.crs],
+      ['Format', d.format],
+      ['Version', d.version],
+    ]
+    if (d.platforms) {
+      pairs.push(
+        ['Platforms', d.platforms],
+        ['Default window', d.window_start + ' – ' + d.window_end],
+        ['Splits', d.splits.join(', ')],
+      )
+    }
+    return <ProfileSummary pairs={pairs} />
+  }
+  const orders = Boolean(d.counts)
+  const metrics = orders
+    ? [
+        ['Valid orders', s.valid_rows, d.platforms + ' platforms'],
+        ['In window', s.raw_rows - s.outside_date - s.outside_window - s.invalid_rows, 'Before deduplication'],
+        ['Duplicates', s.duplicate_rows, 'Earliest arrival kept'],
+        ['Road coverage', (d.coverage * 100).toFixed(1) + '%', 'Within ' + d.max_distance_m.toLocaleString() + ' m'],
+      ]
+    : [
+        ['Retained nodes', s.retained_nodes, s.input_nodes.toLocaleString() + ' input nodes'],
+        ['Retained arcs', s.retained_arcs, s.input_arcs.toLocaleString() + ' input arcs'],
+        ['Excluded nodes', s.excluded_nodes, s.isolated_nodes.toLocaleString() + ' isolated'],
+        ['Excluded arcs', s.excluded_arcs, 'Outside component'],
+      ]
   return (
-    <>
-      {d.spatial_preview && (
+    <div className="quality-report">
+      <dl className="quality-metrics">
+        {metrics.map(([name, value, note]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>{value.toLocaleString()}</dd>
+            <small>{note}</small>
+          </div>
+        ))}
+      </dl>
+      <div className="quality-overview">
         <div className="map-preview">
           <NetworkPreview data={d} />
         </div>
-      )}
-      <ProfileSummary
-        pairs={
-          [
-            ['Source CRS', d.crs],
-            ['Format', d.format],
-            ['Version', d.version],
-            ...(d.platforms
-              ? [
-                  ['Platforms', d.platforms],
-                  ['Arrival window', d.window_start + ' – ' + d.window_end],
-                  ['Splits', d.splits.join(', ')],
-                ]
-              : []),
-            ...(d.node_count
-              ? [
-                  ['Nodes', d.node_count.toLocaleString()],
-                  ['Arcs', d.arc_count.toLocaleString()],
-                  ['Direction', d.directed ? 'Directed' : 'Undirected'],
-                ]
-              : []),
-            ...(d.coverage != null ? [['Coverage', (d.coverage * 100).toFixed(1) + '%']] : []),
-            ...Object.entries(d.stats || {}).map(([k, v]: [string, any]) => [
-              k.replaceAll('_', ' '),
-              v.toLocaleString(),
-            ]),
-          ] as [string, any][]
-        }
-      />
-      {d.warnings?.map((w: string) => (
-        <div className="notice" key={w}>
-          {w}
+        {orders ? (
+          <ProfileSummary
+            pairs={[
+              ['Arrivals', d.window_start + ' – ' + d.window_end + ' · ' + d.timezone],
+              ['Network', network ? network.name + ' · v' + network.version : d.network],
+              ['Coordinates', d.crs === d.normalized_crs ? d.crs : d.crs + ' → ' + d.normalized_crs],
+              ['Format / split', d.format + ' · ' + d.splits.join(', ')],
+            ]}
+          />
+        ) : (
+          <ProfileSummary
+            pairs={[
+              ['Source', d.format + ' · ' + d.crs],
+              ['Direction', d.directed ? 'Directed' : 'Undirected'],
+              ['Components', s.components.toLocaleString()],
+              ['Routing', 'Shortest distance (m)'],
+            ]}
+          />
+        )}
+      </div>
+      {orders && (
+        <div className="scroll">
+          <table className="grid-table quality-platforms">
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>{rules ? 'Source file' : 'Source platform'}</th>
+                <th>Pickups</th>
+                <th>Drop-offs</th>
+                <th>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries<string>(d.platform_map).map(([source, platform]) => {
+                const { pickup, dropoff } = d.counts[platform]
+                return (
+                  <tr key={platform}>
+                    <th scope="row">{platform}</th>
+                    <td>{source}</td>
+                    <td>{pickup.toLocaleString()}</td>
+                    <td>{dropoff.toLocaleString()}</td>
+                    <td>{(pickup + dropoff).toLocaleString()}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
-      ))}
-      {d.errors?.length > 0 && (
-        <details open>
-          <summary>Row diagnostics</summary>
-          <pre>{JSON.stringify(d.errors, null, 2)}</pre>
+      )}
+      {rules && (
+        <p>
+          <b>Generated · Seed {d.seed}</b> · {rules.pickup_probability * 100}% pickup probability · Fares{' '}
+          {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off · Capacity {rules.capacity_units.join('–')} units
+        </p>
+      )}
+      {orders && (
+        <details className={d.errors.length ? 'quality-issues' : ''}>
+          <summary>
+            Row diagnostics · {s.raw_rows.toLocaleString()} source rows · {s.invalid_rows.toLocaleString()} invalid ·{' '}
+            {s.unmatched_rows.toLocaleString()} beyond threshold
+          </summary>
+          <p>
+            The window count excludes invalid rows. Road coverage measures unique orders within the distance
+            threshold before snapping.
+          </p>
+          <ProfileSummary
+            pairs={[
+              ['Outside source date', s.outside_date.toLocaleString()],
+              ['Outside arrival window', s.outside_window.toLocaleString()],
+              ['Snapped beyond threshold', s.snapped_rows.toLocaleString()],
+              ['Filtered including date and time exclusions', s.filtered_rows.toLocaleString()],
+              ['Generated order IDs', (s.anonymous_rows ?? 0).toLocaleString()],
+              ['Reversed timestamps', (s.reversed_timestamps ?? 0).toLocaleString()],
+            ]}
+          />
+          {d.errors.length > 0 && <pre>{d.errors.join('\n')}</pre>}
+        </details>
+      )}
+      {d.warnings.length > 0 && (
+        <details className="quality-issues">
+          <summary>
+            Import notes ({d.warnings.length})
+            {s.reversed_timestamps > 0 && ' · ' + s.reversed_timestamps.toLocaleString() + ' reversed timestamps'}
+            {s.anonymous_rows > 0 && ' · ' + s.anonymous_rows.toLocaleString() + ' generated IDs'}
+          </summary>
+          <ul>
+            {d.warnings.map((warning: string) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
         </details>
       )}
       {d.preview?.length > 0 && (
-        <details open>
+        <details>
           <summary>Sample rows</summary>
           <div className="scroll">
             <table className="grid-table">
@@ -94,19 +187,21 @@ function Report({ data: d }: { data: Dict }) {
           </div>
         </details>
       )}
-      {(d.counts || d.options) && (
-        <details>
-          <summary>Sources & preparation</summary>
-          <pre>
-            {JSON.stringify(
-              { counts: d.counts, platform_map: d.platform_map, derivation: d.derivation, options: d.options },
-              null,
-              2,
-            )}
-          </pre>
-        </details>
-      )}
-    </>
+      <details>
+        <summary>Sources &amp; preparation</summary>
+        <p>
+          <b>{orders ? 'Order fields' : 'Network fields'}</b> · {d.fields.join(', ')}
+        </p>
+        {rules && (
+          <p>
+            Pickups use the {rules.pickup_point}. Drop-offs use the {rules.dropoff_point}. The import seed
+            fixes parcel attributes across runs.
+          </p>
+        )}
+        {s.source_edges != null && <p>{s.source_edges.toLocaleString()} source edges before routing conversion.</p>}
+        <pre>{JSON.stringify(d.options, null, 2)}</pre>
+      </details>
+    </div>
   )
 }
 
@@ -201,21 +296,37 @@ function Importer({
     },
   })
   const pending = preview.isPending || save.isPending || cancel.isPending
+  let inputError = ''
+  if (orders && options.window_start && options.window_end && options.window_start >= options.window_end)
+    inputError = 'Window end must be later than window start on the same day.'
+  else if (orders && options.max_distance_m <= 0) inputError = 'Snap distance must be positive.'
   const input = (key: string, title: string, type = 'text') => (
     <label>
       {title}
       <input
         type={type}
         value={options[key]}
-        onChange={(e) => set({ ...options, [key]: type === 'number' ? +e.target.value : e.target.value })}
+        required={key !== 'name'}
+        step={key === 'max_distance_m' ? 'any' : undefined}
+        onChange={(e) =>
+          set({ ...options, [key]: type === 'number' && e.target.value ? +e.target.value : e.target.value })
+        }
       />
     </label>
   )
   return (
     <div className="scrim">
-      <section className="panel dialog wide" role="dialog" aria-label="Import assets">
-        <div className="between">
-          <h2>{preview.data ? 'Import review' : orders ? 'Import order dataset' : 'Import road network'}</h2>
+      <section className="panel dialog import-dialog" role="dialog" aria-modal="true" aria-label="Import assets">
+        <header className="between">
+          <div>
+            <h2>{preview.data ? 'Import review' : orders ? 'Import order dataset' : 'Import road network'}</h2>
+            {preview.data && (
+              <p>
+                {preview.data.name} · v{preview.data.version}
+                {preview.data.reused ? ' · Parsed data reused' : ''}
+              </p>
+            )}
+          </div>
           <Button
             size="icon"
             variant="ghost"
@@ -225,40 +336,39 @@ function Importer({
           >
             <X />
           </Button>
-        </div>
+        </header>
         {preview.data ? (
-          <>
-            <p>
-              {preview.data.name} · v{preview.data.version}
-              {preview.data.reused ? ' · Parsed data reused' : ''}
-            </p>
-            <Report data={preview.data} />
-            <div className="between">
-              <Button variant="outline" disabled={pending} onClick={() => cancel.mutate(true)}>
-                Edit inputs
-              </Button>
-              <Button disabled={pending} onClick={() => save.mutate(preview.data.id)}>
-                <Check />
-                Confirm import
-              </Button>
-            </div>
-          </>
+          <div className="import-body">
+            <Report data={preview.data} network={networks.find((n) => n.id === preview.data.network)} />
+          </div>
         ) : (
-          <>
+          <form
+            id="asset-import"
+            className="import-body"
+            inert={pending}
+            onChange={() => {
+              if (preview.isError) preview.reset()
+            }}
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!inputError) preview.mutate()
+            }}
+          >
             <div className="form-grid">
               {input('name', 'Asset name')}
               <label>
                 File format
                 <select
                   value={options.format}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    if (!orders) setFiles([])
                     set({
                       ...options,
                       format: e.target.value,
                       mapping: {},
                       crs: e.target.value === 'haikou' ? 'GCJ-02' : 'EPSG:4326',
                     })
-                  }
+                  }}
                 >
                   {orders ? (
                     <>
@@ -275,45 +385,47 @@ function Importer({
                 </select>
               </label>
             </div>
-            {options.format !== 'compiled' && (
-              <label className="file-drop">
-                <Upload size={20} />
-                {files.length ? files.map((f) => f.name).join(', ') : 'Choose local files'}
-                <input
-                  type="file"
-                  multiple={orders}
+            <div className="import-source">
+              {options.format !== 'compiled' && (
+                <label className="file-drop">
+                  <Upload size={20} />
+                  {files.length ? files.map((f) => f.name).join(', ') : 'Choose local files'}
+                  <input
+                    type="file"
+                    multiple={orders}
+                    onChange={(e) => {
+                      setFiles(Array.from(e.target.files ?? []))
+                      setLocal('')
+                    }}
+                  />
+                </label>
+              )}
+              <label>
+                Local {options.format === 'compiled' ? 'directory' : 'paths · one per line'}
+                <textarea
+                  rows={2}
+                  placeholder={
+                    options.format === 'haikou'
+                      ? 'order_YYYYMMDD files, one per platform'
+                      : 'Enter paths on this computer'
+                  }
+                  value={local}
                   onChange={(e) => {
-                    setFiles(Array.from(e.target.files ?? []))
-                    setLocal('')
+                    setLocal(e.target.value)
+                    setFiles([])
                   }}
                 />
               </label>
-            )}
-            <label>
-              Local {options.format === 'compiled' ? 'directory' : 'paths · one per line'}
-              <textarea
-                rows={orders ? 3 : 2}
-                placeholder={
-                  options.format === 'haikou'
-                    ? 'order_YYYYMMDD files, one per platform'
-                    : 'Enter paths on this computer'
-                }
-                value={local}
-                onChange={(e) => {
-                  setLocal(e.target.value)
-                  setFiles([])
-                }}
-              />
-            </label>
+            </div>
             {orders && (
               <>
                 {options.format === 'haikou' && (
-                  <div className="notice">
-                    Each file represents one platform in the selected order. The date comes from order_YYYYMMDD.
-                    Type, fare and capacity are derived from the seed. GCJ-02 is inferred and can be changed.
-                  </div>
+                  <p>
+                    Choose 2–16 order_YYYYMMDD files in platform order. Each day maps to one platform on the
+                    same local clock. The seed fixes parcel type, fare and capacity. GCJ-02 is inferred.
+                  </p>
                 )}
-                <div className="form-grid">
+                <div className="form-grid import-settings">
                   <label>
                     Road network
                     <select
@@ -334,10 +446,10 @@ function Importer({
                       <option>GCJ-02</option>
                     </select>
                   </label>
+                  {input('max_distance_m', 'Snap distance (m)', 'number')}
                   {input('window_start', 'Window start', 'time')}
                   {input('window_end', 'Window end', 'time')}
                   {input('timezone', 'Time zone')}
-                  {input('max_distance_m', 'Snap distance (m)', 'number')}
                   <label>
                     Invalid rows
                     <select
@@ -389,13 +501,31 @@ function Importer({
                 </div>
               </details>
             )}
-            <Button disabled={pending || (!local.trim() && !files.length)} onClick={() => preview.mutate()}>
-              <FileCheck2 />
-              {preview.isPending ? 'Validating files…' : 'Validate & preview'}
-            </Button>
-          </>
+          </form>
         )}
-        <ErrorNotice error={preview.error || save.error || cancel.error} />
+        <footer>
+          <ErrorNotice error={inputError || preview.error || save.error || cancel.error} />
+          <div className="between">
+            <Button variant="outline" disabled={pending} onClick={() => cancel.mutate(Boolean(preview.data))}>
+              {preview.data ? 'Edit inputs' : 'Cancel'}
+            </Button>
+            {preview.data ? (
+              <Button disabled={pending} onClick={() => save.mutate(preview.data.id)}>
+                <Check />
+                Confirm import
+              </Button>
+            ) : (
+              <Button
+                form="asset-import"
+                type="submit"
+                disabled={pending || Boolean(inputError) || (!local.trim() && !files.length)}
+              >
+                <FileCheck2 />
+                {preview.isPending ? 'Validating files…' : 'Validate & preview'}
+              </Button>
+            )}
+          </div>
+        </footer>
       </section>
     </div>
   )
@@ -496,10 +626,12 @@ export function Assets({ create }: { create: Create }) {
               </button>
             ))}
           </section>
-          <section className="panel form-panel">
+          <section className="panel form-panel asset-details">
             <div className="between">
-              <h2>{selected.name}</h2>
-              <div className="row">
+              <h2>
+                {selected.name} {!selected.builtin && <span className="counter">v{selected.version}</span>}
+              </h2>
+              <div className="row wrap">
                 {!selected.builtin && (
                   <Button asChild variant="outline" size="sm">
                     <a href={'/api/assets/' + selected.id + '/quality.json'} download>
@@ -539,7 +671,7 @@ export function Assets({ create }: { create: Create }) {
                 )}
               </div>
             </div>
-            <Report data={selected} />
+            <Report key={selected.id} data={selected} network={networks.find((n) => n.id === selected.network)} />
           </section>
         </div>
       ) : (
