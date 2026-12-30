@@ -27,6 +27,12 @@ Open [Replay Library](http://127.0.0.1:18060/#replays) when the saved Shanghai p
 
 Report the revision, scope, outcome and evidence path. Flag unavailable local samples separately. For a failure, include the smallest reproducing input, expected and observed values and the affected stage.
 
+## City presets and map interaction
+
+Open **City presets** in a draft with custom seeds. Choose **Scenario only** and verify that the seeds survive. **Use full preset** for Shanghai should show 100 couriers per platform, P1, five methods, seed 11 and 216 frames. The original archive contains 7,125 eligible orders. Change the arrival window and confirm the saved counts disappear. Open the saved replay, check P1 #283 as above, then resume the draft.
+
+For dense frames, open a numbered group, select a courier and inspect its platform and route. Toggle the courier layer from the legend and the platform from the selector. Repeat on the Canvas renderer with WebGL disabled. In **Focus view**, Escape should dismiss the layer picker before leaving the expanded view.
+
 ## Haikou researcher workflow
 
 1. Use the [two-day import settings](../docs/workbench.md#haikou-sample). Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.

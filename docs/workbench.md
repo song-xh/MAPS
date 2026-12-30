@@ -32,6 +32,22 @@ The original `python -m maps_demo.app` demo and the research commands under `pyt
 6. Open **Analysis → Run overview** for platform ledgers, service outcomes, flows and demand density. Select a time on the profit chart to inspect its decision frame. Use **Compare runs** for matched results. Open an individual seed value to inspect that run. **Export** downloads CSV, JSON or a standalone English HTML report. Individual charts offer PNG and SVG.
 7. **Reproduce** creates a new run with saved settings. **Retry** preserves the failed attempt and its diagnostics. **Copy configuration** opens a new editable experiment. **Details** includes the run log, inputs and raw events.
 
+### Choose a city preset
+
+Open **City presets** in **Data & network** or **Scenario**. Chengdu covers 08:00–09:00 with 300 couriers per platform. Shanghai covers 09:00–10:00 with 100. Each design uses four platforms with P1 as the target. Check the platform files and order counts before choosing an action.
+
+- **Open saved replay** reads the local archive without starting a worker. **Resume experiment** returns to your draft.
+- **Scenario only** copies the city, sources, arrival window, order counts, fleet and service rules, keeping your evaluation choices and seeds.
+- **Use full preset** also loads the original target, five methods and seed. Review the settings and reduce the window or counts for a short experiment. A new run uses the installed simulator.
+
+The eligible counts describe the archived sources and time window. Changing either removes those counts from the preview.
+
+### Read the map
+
+The courier's uniform identifies the courier's platform. The parcel keeps its origin color even when another platform serves it. Warehouses mark stations. Click a numbered group to pause and pick an individual entity. Zoom in to separate nearby stops. Use the legend to show or hide entities and select a platform to inspect its ledger.
+
+Use **Fit order locations** for the sampled demand or **Fit network** to restore the overview. Select an awarded parcel and use **Locate parcel and courier** to see both ends of the match. The inspector lists awards and pickup receipts first within a frame. **Focus view** expands the map or analysis on desktop. Press Escape to close an open list or leave focus view.
+
 ### Check the workload before submitting
 
 For imported datasets the preview shows selected and available pickup and drop-off counts per platform. Changing the window refreshes the counts. Each numeric limit samples up to that number without replacement. Toggle **All** to use the available supply of that type, then toggle again to restore the limit. If a platform would receive no tasks, widen the time window or adjust the limits.
