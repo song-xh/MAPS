@@ -104,14 +104,23 @@ def comparison(experiment):
             {s for s, item in m["samples"].items() if item["status"] == "succeeded"}
             for m in methods.values()
         ))
+        baseline = next(iter(methods))
+        reference = methods[baseline]["samples"]
         for method in methods.values():
             samples = method["samples"]
+            paired = common if method["algorithm"] != baseline else set()
+            for seed, row in samples.items():
+                row["delta"] = {
+                    k: row[k] - reference[seed][k] if seed in paired else None for k in COMPARE
+                }
             method["statistics"] = {
-                k: _statistics([samples[s][k] for s in sorted(common)]) for k in COMPARE
+                k: {**_statistics([samples[s][k] for s in sorted(common)]),
+                    "delta": fmean(samples[s]["delta"][k] for s in paired) if paired else None}
+                for k in COMPARE
             }
             method["samples"] = list(samples.values())
         result.append({"mode": mode, "owner": owner, "mechanism": mechanism,
-                           "seeds": sorted(common), "methods": list(methods.values())})
+                       "baseline": baseline, "seeds": sorted(common), "methods": list(methods.values())})
     return result
 
 
@@ -131,10 +140,14 @@ def analysis_data(root: Path, key: str, **filters):
         raise ValueError("Analysis requires a completed run")
     settings = run["settings"]
     mode = settings["mode"]
-    fields = ("dataset_version", "network", "network_version", "window_start", "window_end",
-              "step_size_s", "platforms", "vehicles_per_platform", "service_radius_km",
-              "deadline_s", "sharing_rate", "platform_policies", "sources")
-    profile = {k: settings[k] for k in fields if k in settings and settings[k] != {}}
+    fields = ("dataset_name", "dataset_version", "network", "network_name", "network_version",
+              "window_start", "window_end", "timezone", "step_size_s", "platforms",
+              "pickups_per_platform", "dropoffs_per_platform", "sample_counts",
+              "vehicles_per_platform", "vehicle_capacity", "speed_kmh", "service_radius_km",
+              "deadline_s", "sharing_rate", "platform_policies", "sources", "platform_sources",
+              "order_crs", "import_seed", "derivation", "algorithm_version", "local_matcher", "params",
+              "policy_versions", "model", "model_version", "model_schema_version")
+    profile = {k: settings[k] for k in fields if k in settings and settings[k] not in ({}, None)}
     if mode == TARGET:
         profile["primary_platform"] = settings["primary_platform"]
     return dict(
@@ -157,10 +170,13 @@ def _records(data):
         for method in group["methods"]:
             for metric, stats in method["statistics"].items():
                 summary.append(dict(algorithm=method["algorithm"], matcher=method["matcher"],
-                                    future_orders=method["future_orders"], metric=metric, **stats))
+                                    future_orders=method["future_orders"], baseline=group["baseline"],
+                                    metric=metric, **stats))
             for sample in method["samples"]:
-                samples.append({"algorithm": method["algorithm"], "paired": sample["seed"] in group["seeds"],
-                                **sample, **{k: sample.get(k) for k in COMPARE}})
+                samples.append({"algorithm": method["algorithm"], "baseline": group["baseline"],
+                                "paired": sample["seed"] in group["seeds"],
+                                **{k: sample.get(k) for k in ("id", "seed", "status", *COMPARE)},
+                                **{f"delta_{k}": v for k, v in sample["delta"].items()}})
         yield f"{prefix} · full run statistics", summary
         yield f"{prefix} · full runs by seed", samples
     yield "Assignment flows", data["flow"]
@@ -212,7 +228,9 @@ th{{background:#eef4ff;color:#225ce5}}p{{max-width:90ch;color:#475569}}</style>
     report.append("""</p><p>Frame times are seconds since midnight. The analysis window includes its start
 and excludes its end. Region and parcel type apply to parcel activity and arrival density.
 Per-seed comparisons cover complete runs grouped by mechanism. Statistics use shared successful
-seeds, sample standard deviation and two-sided 95% Student t intervals. A dash indicates unavailable data.</p>""")
+seeds, sample standard deviation and two-sided 95% Student t intervals. Deltas subtract the group
+baseline on the same seeds. Assignment rates are fractions and batch times use seconds.
+A dash indicates unavailable data or the baseline itself.</p>""")
     for section, rows in _records(data):
         if not rows:
             continue

@@ -105,10 +105,17 @@ def test_shared_seeds_and_independent_mechanisms():
         sample("greedy", 3, 3, "pool-random"), sample("mra", 3, 9, "pool-random-fixed"),
     ]})
     assert paper["seeds"] == [1, 2]
+    assert paper["baseline"] == "a"
+    second = paper["methods"][1]
+    assert second["statistics"]["profit"]["delta"] == -2
+    assert [s["delta"]["profit"] for s in second["samples"]] == [-3, -1, None]
     stats = paper["methods"][0]["statistics"]["profit"]
+    assert stats["delta"] is None
     assert stats["mean"] == 6 and stats["n"] == 2
     assert stats["sd"] == pytest.approx(2**0.5)
     assert stats["upper"] == pytest.approx(6 + 12.706205)
     assert fixed["seeds"] == [3]
     assert [m["algorithm"] for m in pool["methods"]] == ["greedy", "mra"]
-    assert fixed["methods"][0]["statistics"]["profit"] == {"n": 1, "mean": 0, "sd": None, "lower": None, "upper": None}
+    assert fixed["methods"][0]["statistics"]["profit"] == {
+        "n": 1, "mean": 0, "sd": None, "lower": None, "upper": None, "delta": None
+    }
