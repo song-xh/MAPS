@@ -74,6 +74,9 @@ def test_same_filtered_metrics_in_downloads(tmp_path, client):
     assert metrics["platform"] == "P1" and metrics["run_id"] == run["id"]
     report = client.get(path + ".html", params=params).text
     assert "Ledger &amp; arrivals" in report and run["id"] in report
+    assert "00:00:30–00:01:00 · platform P1" in report
+    assert "Matched seeds (n = 1) 11" in report
+    assert f'{run["summary"]["assignment_rate"] * 100:.2f}%' in report
 
 
 def test_latest_without_explicit_start(tmp_path, client, monkeypatch):
@@ -96,7 +99,8 @@ def test_shared_seeds_and_independent_mechanisms():
         return {"id": f"{method}/{seed}", "algorithm": method, "seed": seed,
                     "settings": {"mode": ALL, "cross_mechanism": mechanism},
                     "status": "succeeded" if value is not None else "failed",
-                    "summary": {"profit": value, "bpt_s": value, "assignment_rate": value}}
+                    "summary": {"profit": value, "bpt_s": (value or 0) / 1000,
+                                "assignment_rate": (value or 0) / 100}}
 
     paper, fixed, pool = analysis.comparison({"runs": [
         sample("a", 1, 3), sample("a", 1, 5), sample("a", 2, 7), sample("a", 3, 90),
@@ -109,6 +113,11 @@ def test_shared_seeds_and_independent_mechanisms():
     second = paper["methods"][1]
     assert second["statistics"]["profit"]["delta"] == -2
     assert [s["delta"]["profit"] for s in second["samples"]] == [-3, -1, None]
+    report = analysis._comparison_html(paper)
+    assert "Matched seeds (n = 2) 1, 2" in report
+    assert "(-2.00 pp)" in report and "(-2.00 ms)" in report
+    assert "(-3.00)" in report and "(-1.00)" in report and "90.00" not in report
+    assert "No successful seeds" in analysis._comparison_html({**paper, "seeds": []})
     stats = paper["methods"][0]["statistics"]["profit"]
     assert stats["delta"] is None
     assert stats["mean"] == 6 and stats["n"] == 2

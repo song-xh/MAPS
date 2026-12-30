@@ -209,6 +209,38 @@ def _csv(data):
     return buf.getvalue()
 
 
+def _comparison_html(group):
+    seeds = group["seeds"]
+    heading = (f'<h3>{escape(group["mechanism"])} · {escape(group["mode"].replace("_", " "))}'
+               + (f' · {escape(group["owner"])}' if group["owner"] else "") + "</h3>")
+    if not seeds:
+        return heading + "<p>No successful seeds shared by every method in this group.</p>"
+
+    def number(value, metric):
+        scale, unit = {"profit": (1, ""), "assignment_rate": (100, "%"), "bpt_s": (1000, " ms")}[metric]
+        result = f'{value["mean"] * scale:.2f}{unit}'
+        if value["delta"] is not None:
+            change = " pp" if metric == "assignment_rate" else unit
+            result += f' <small>({value["delta"] * scale:+.2f}{change})</small>'
+        return result
+
+    html = [heading, f'<p>Baseline <b>{escape(group["baseline"])}</b> · Matched seeds (n = {len(seeds)}) '
+            + ", ".join(map(str, seeds)) + "</p>",
+            ("<div><table><thead><tr><th>Method</th><th>Mean OP</th><th>Mean AR</th>"
+             "<th>Mean BPT</th><th>OP by seed</th></tr></thead><tbody>")]
+    for method in group["methods"]:
+        row = "".join(f'<td>{number(method["statistics"][k], k)}</td>' for k in COMPARE)
+        samples = {s["seed"]: s for s in method["samples"]}
+        profits = []
+        for seed in seeds:
+            sample = samples[seed]
+            delta = sample["delta"]["profit"]
+            change = f" <small>({delta:+.2f})</small>" if delta is not None else ""
+            profits.append(f'<span>{seed} · {sample["profit"]:.2f}{change}</span>')
+        html.append(f'<tr><td>{escape(method["algorithm"])}</td>{row}<td>{" ".join(profits)}</td></tr>')
+    return "".join(html) + "</tbody></table></div>"
+
+
 def _html(data):
     def cell(value):
         if value is None:
@@ -217,19 +249,39 @@ def _html(data):
 
     title = cell(data["experiment"])
     info = {**data["run"], **data["window"], **data["filters"], **data["reconciliation"]}
+    run = data["run"]
+    dataset = data["profile"].get("dataset_name", run["dataset"])
     report = [f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>
-<style>body{{font:14px/1.55 system-ui;color:#142337;margin:4vw}}h1{{font-size:30px}}h2{{margin-top:30px}}
-div{{overflow:auto}}table{{border-collapse:collapse;font-variant-numeric:tabular-nums}}
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{{font:14px/1.55 system-ui;color:#142337;margin:4vw auto;padding:0 4vw;max-width:1160px}}
+h1{{font-size:30px;margin-bottom:0}}h2{{margin-top:30px}}h3{{font-size:15px;margin-bottom:4px}}
+div{{overflow:auto}}table{{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%}}
 th,td{{border-bottom:1px solid #dce3ea;padding:7px 12px;text-align:left}}
-th{{background:#eef4ff;color:#225ce5}}p{{max-width:90ch;color:#475569}}</style>
-<body><h1>{title}</h1><p>"""]
+small{{color:#2251be;font-size:13px}}span{{margin-right:12px;display:inline-block}}
+th{{background:#eef4ff;color:#2251be}}p{{max-width:100ch;color:#475569;overflow-wrap:anywhere}}
+summary{{cursor:pointer;color:#2251be}}@media print{{div{{overflow:visible}}td{{overflow-wrap:anywhere}}
+table{{table-layout:fixed;font-size:10px}}th,td{{padding:3px;overflow-wrap:anywhere}}}}</style>
+<body><h1>{title}</h1><p>{cell(dataset)} · MAPS experiment report</p><h2>Full run comparison</h2>"""]
+    report.extend(_comparison_html(group) for group in data["comparison"])
+    report.append("""<p>Operating profit (OP), assignment rate (AR) and batch processing time (BPT)
+use each method’s latest successful run per shared seed. Parentheses show changes from the baseline.
+AR changes use percentage points (pp). Small samples can give wide confidence intervals.</p>""")
+    window = data["window"]
+    def clock(seconds):
+        return f"{seconds // 3600:02d}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+
+    scope = [f'{clock(window["start_s"])}–{clock(window["end_s"])}']
+    scope.extend(f'{k.replace("_", " ")} {cell(v)}' for k, v in data["filters"].items() if v)
+    report.append(f'<h2>Selected run · {cell(run["algorithm"])} · Seed {cell(run["seed"])}</h2>'
+                  f'<p>{" · ".join(scope)} · Ledger reconciliation · {cell(data["reconciliation"]["status"])}</p>'
+                  '<details><summary>Run ID, filters and reconciliation</summary><p>')
     report.append(" · ".join(f"{cell(k.replace('_', ' '))} = {cell(v)}" for k, v in info.items()
                              if v is not None and v != "" and v != []))
-    report.append("""</p><p>Frame times are seconds since midnight. The analysis window includes its start
+    report.append("""</p></details><p>Frame times are seconds since midnight. The analysis window includes its start
 and excludes its end. Region and parcel type apply to parcel activity and arrival density.
 Per-seed comparisons cover complete runs grouped by mechanism. Statistics use shared successful
 seeds, sample standard deviation and two-sided 95% Student t intervals. Deltas subtract the group
-baseline on the same seeds. Assignment rates are fractions and batch times use seconds.
+baseline on the same seeds. The detailed tables below use fractions for rates and seconds for times.
 A dash indicates unavailable data or the baseline itself.</p>""")
     for section, rows in _records(data):
         if not rows:
