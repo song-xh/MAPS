@@ -2,6 +2,14 @@
 
 [English](README.en.md) | [中文](README.md)
 
+## 从实验工作台开始
+
+按[安装与使用指南](docs/workbench.md#start-locally)安装并构建工作台，运行 `maps-workbench start`，打开 [MAPS 工作台](http://127.0.0.1:8060/#experiments)。在“研究问题”中选择决策分歧、收益差额或替代决策，可以使用已有运行，也可以编辑公开合成样例。命令行使用 `python -m mpcs experiment --spec examples/experiment.json`。
+
+[研究工作流](docs/research-delivery.md)涵盖逐单来源、跨批回执、同状态试算与离线证据包。下文保留原 Dash 演示及研究背景。
+
+## Dash 演示与研究背景
+
 MAPS 是基于 MPCS 多平台包裹分配仿真器构建的交互式系统演示。观众可以配置工作负载、运行仿真，并沿着**工作负载 → 包裹 → 本地决策 → 竞价 → 结算**追踪目标平台的取件包裹。本文说明系统功能、研究基础、架构和观众交互，对应 [VLDB Demonstrations Track](https://vldb.org/2026/call-for-demonstrations.html) 强调的内容。
 
 ## 研究基础

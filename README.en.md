@@ -2,6 +2,14 @@
 
 [English](README.en.md) | [中文](README.md)
 
+## Start with the experiment workbench
+
+Follow the [installation and build guide](docs/workbench.md#start-locally), run `maps-workbench start` and open [Experiments](http://127.0.0.1:8060/#experiments). Choose **Investigate a question** to locate a decision divergence, explain a profit gap or test another decision. Explore existing runs or edit the built-in Synthetic example. For the two-seed CLI example run `python -m mpcs experiment --spec examples/experiment.json`.
+
+The [workbench guide](docs/workbench.md) covers source records, delayed receipts, same-state probes and offline evidence. The following sections describe the original Dash demo and research background.
+
+## Dash demonstration and research background
+
 MAPS is an interactive demonstration built on the MPCS multi-platform parcel-assignment simulator. A visitor configures a workload, runs the simulator, and follows a target platform's pickup parcels through **workload → parcel → local decision → auction → settlement**. This guide covers the system, research basis, architecture, and audience interactions emphasized by the [VLDB Demonstrations Track](https://vldb.org/2026/call-for-demonstrations.html).
 
 ## Research foundation
