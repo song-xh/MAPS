@@ -157,6 +157,14 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{table{{font-size
                              *(f'{outcome["by_platform"][p]:.4f}' for p in platforms),
                              len(outcome["assignments"]), len(outcome["unfinished"])])
         html.append(_table(["Branch", "OP", "vs reference", *platforms, "Assigned", "Unfinished"], rows))
+        html.append("<h2>Assignments and payments</h2><p>A cross-platform payment transfers earnings "
+                    "from the origin to the serving platform. It cancels out in their combined OP.</p>")
+        html.append(_table(["Branch", "Parcel", "Origin", "Serving", "Courier", "Payment"], [
+            [name, labels.get(a["parcel_id"], a["parcel_id"]), a["origin"], a["serving"], a["vehicle_id"],
+             None if a["payment"] is None else f'{a["payment"]:.8f}']
+            for name, item in zip(names, results) if item["outcome"]
+            for a in item["outcome"]["assignments"]
+        ]))
     html.append("<h2>Methods and input permissions</h2>")
     html.append(_table(["Branch", "Version", "Model", "Future orders", "History or unavailable reason"], [
         [name, item["version"], item["model"], item["future_orders"], item["reason"] or item["history"]]

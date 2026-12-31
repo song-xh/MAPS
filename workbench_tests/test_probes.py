@@ -120,6 +120,13 @@ def test_isolated_steps_reproduce_the_original_and_change_one_factor(case):
     assert control["algorithm"] == changed["algorithm"] == "greedy"
     assert changed["mechanism"] != control["mechanism"]
     assert changed["recorded"] is None
+    report = client.get(url + "/" + reply.json()["id"] + ".html").raise_for_status().text
+    table = report.split("<h2>Assignments and payments</h2>")[1].split("<h2>")[0]
+    for row in (control, changed):
+        for assignment in row["outcome"]["assignments"]:
+            assert assignment["vehicle_id"] in table
+            if assignment["payment"] is not None:
+                assert f'{assignment["payment"]:.8f}' in table
     assert log.read_bytes() == original
     assert len(client.get(url).json()["saved"]) == 2
     assert client.get(path + "/profit").json()["groups"][0]["seeds"] == [11]
