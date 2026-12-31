@@ -21,6 +21,8 @@ def plan(dataset, scenario):
         raise ValueError("Choose an available dataset and its matching network.")
     if scenario.split not in dataset["splits"]:
         raise ValueError(f"Unsupported split. Choose {', '.join(dataset['splits'])}")
+    if scenario.dataset == "synthetic":
+        return scenario.model_dump()
     if not dataset["builtin"] and (scenario.window_start < dataset["window_start"]
                                    or scenario.window_end > dataset["window_end"]):
         raise ValueError(f"Choose arrivals within {dataset['window_start']}–{dataset['window_end']}.")
@@ -196,6 +198,11 @@ def _windows(settings):
 
 
 def counts(settings):
+    if settings["dataset"] == "synthetic":
+        from maps_demo.engine import available_orders
+
+        generated = available_orders(settings)
+        return dict(daily=generated, available=generated, sampled=generated, errors=[])
     daily, available, sampled = defaultdict(dict), defaultdict(dict), defaultdict(dict)
     for _, platform, kind, total, rows in _windows(settings):
         daily[platform][kind] = total

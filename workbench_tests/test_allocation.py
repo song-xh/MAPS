@@ -15,6 +15,16 @@ def client(tmp_path, monkeypatch):
         yield api
 
 
+def test_synthetic_availability_uses_requested_quotas(client):
+    response = client.post("/api/scenarios/availability", json={
+        "platforms": 2, "pickups_per_platform": 5, "dropoffs_per_platform": 1,
+    })
+    preview = response.raise_for_status().json()
+    assert preview["available"] == preview["sampled"] == {
+        "P1": {"pickup": 5, "dropoff": 1}, "P2": {"pickup": 5, "dropoff": 1},
+    }
+
+
 @pytest.fixture
 def shared_source(client):
     sample = client.post("/api/sample").raise_for_status().json()

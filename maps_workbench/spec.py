@@ -102,24 +102,19 @@ class ExperimentSpec(BaseModel):
 
 def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
     from .algorithms import resolve_algorithm
+    from .allocation import counts, plan
 
     scenario = spec.scenario
     dataset = assets.get_asset(root, "datasets", scenario.dataset)
-    if scenario.network != dataset["network"]:
-        raise ValueError("Select the network used to prepare this dataset")
-    if scenario.split not in dataset["splits"]:
-        raise ValueError(f"Unsupported split. Choose {', '.join(dataset['splits'])}")
+    allocation = plan(dataset, scenario)
     network = assets.get_asset(root, "networks", scenario.network)
-    if not (dataset["available"] and network["available"]):
+    if not network["available"]:
         raise ValueError("Dataset or network is unavailable. Check local files.")
-    settings = {**scenario.model_dump(), **spec.profile.model_dump(),
+    settings = {**allocation, **spec.profile.model_dump(),
                 "dataset_name": dataset["name"], "network_name": network["name"],
                 "speed_km_per_s": scenario.speed_kmh / 3600,
                 "dataset_version": dataset["version"], "network_version": network["version"]}
     if scenario.dataset != "synthetic":
-        from .allocation import counts, plan
-
-        settings.update(plan(dataset, scenario))
         preview = counts(settings)
         if preview["errors"]:
             raise ValueError(" ".join(preview["errors"]))
