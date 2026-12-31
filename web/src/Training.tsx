@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, CheckCircle2, CirclePlay, Cpu, FileText, Square } from 'lucide-react'
 import { ALL, MIXED, api, modes, paymentName, post, shortDate, type Dict } from './api'
 import { Params, base, fromDataset, useAssets } from './Builder'
 import { rules } from './ScenarioFields'
+import { TrainingCurves } from './TrainingCurves'
 import type { Create } from './Experiments'
 import { Button, ErrorNotice, Loading, Status } from './ui'
 import { t, messageText } from './i18n'
@@ -586,98 +587,7 @@ function TrainingSources({ validation }: { validation: Dict }) {
     </div>
   )
 }
-const fields: Record<string, string> = {
-  operating_profit: 'Operating profit',
-  assignment_rate: 'Assignment rate',
-  reward: 'Reward',
-  actor_loss: 'Actor loss',
-  critic_loss: 'Critic loss',
-  loss: 'Loss',
-}
-function Metric({ rows, field }: { rows: Dict[]; field: string }) {
-  const data = rows.filter((r) => typeof r[field] === 'number')
-  if (!data.length) return null
-  const fmt = (v: number) =>
-    field === 'assignment_rate' ? (v * 100).toFixed(1) + '%' : String(+v.toFixed(5))
-  const values = data.map((r) => r[field])
-  const min = Math.min(...values),
-    max = Math.max(...values)
-  const coords = data.map((r) => [
-    8 + (264 * (r.episode - 1)) / Math.max(1, rows.length - 1),
-    max === min ? 40 : 72 - (64 * (r[field] - min)) / (max - min),
-  ])
-  return (
-    <section className="tr-metric">
-      <small>{t(fields[field])}</small>
-      <b>{fmt(values[values.length - 1])}</b>
-      <svg role="img" aria-label={t(fields[field])} viewBox="0 0 280 80">
-        <path d="M8 8H272 M8 40H272 M8 72H272" stroke="#dae3ee" strokeDasharray="3 3" />
-        <polyline
-          points={coords.map((p) => p.join(',')).join(' ')}
-          fill="none"
-          stroke="#2063dd"
-          strokeWidth="2"
-        />
-        {coords.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={coords.length > 75 ? 1 : 3} fill="#2063dd">
-            <title>
-              {t('Episode')} {data[i].episode} · {data[i].learner} · {fmt(values[i])}
-            </title>
-          </circle>
-        ))}
-      </svg>
-      <div className="between">
-        <small>
-          {t('Episode')} {data[0].episode}
-        </small>
-        <small>{data.at(-1)?.episode}</small>
-      </div>
-    </section>
-  )
-}
 
-function Episodes({ rows }: { rows: Dict[] }) {
-  const keys = Object.keys(fields).filter((k) => rows.some((r) => typeof r[k] === 'number'))
-  return (
-    <details>
-      <summary>
-        {t('Episode details')} · {rows.length}
-      </summary>
-      <div className="tr-table">
-        <table>
-          <thead>
-            <tr>
-              <th>{t('Episode')}</th>
-              <th>{t('Learning platform')}</th>
-              <th>{t('Seed')}</th>
-              {keys.map((k) => (
-                <th key={k}>{t(fields[k])}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.episode}>
-                <td>{row.episode}</td>
-                <td>{row.learner}</td>
-                <td>{row.seed}</td>
-                {keys.map((k) => (
-                  <td key={k}>
-                    {row[k] == null
-                      ? '—'
-                      : k === 'assignment_rate'
-                        ? (100 * row[k]).toFixed(1) + '%'
-                        : +row[k].toFixed(5)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </details>
-  )
-}
 function Monitor({ id, create }: { id: string; create: Create }) {
   const path = endpoint + '/' + id
   const client = useQueryClient()
@@ -695,6 +605,7 @@ function Monitor({ id, create }: { id: string; create: Create }) {
     queryKey: ['training', id, 'metrics', job?.episode],
     queryFn: () => api<Dict[]>(path + '/metrics'),
     enabled: !!job?.episode,
+    placeholderData: keepPreviousData,
   })
   useEffect(() => {
     if (job?.status === 'succeeded') void client.invalidateQueries({ queryKey: ['models'] })
@@ -719,10 +630,7 @@ function Monitor({ id, create }: { id: string; create: Create }) {
       </div>
       <progress max={100} value={job.progress} />
       <div className="between">
-        <small>
-          {messageText(job.message)}{' '}
-          {rows.at(-1)?.learner && ' · ' + t('Learning platform') + ' ' + rows.at(-1)?.learner}
-        </small>
+        <small>{messageText(job.message)}</small>
         {busy(job) && (
           <Button
             disabled={job.cancel_requested || cancel.isPending}
@@ -755,14 +663,7 @@ function Monitor({ id, create }: { id: string; create: Create }) {
           </Button>
         </div>
       )}
-      {rows.length > 0 && (
-        <div className="tr-plots">
-          {Object.keys(fields).map((field) => (
-            <Metric key={field} rows={rows} field={field} />
-          ))}
-        </div>
-      )}
-      {rows.length > 0 && <Episodes rows={rows} />}
+      {rows.length > 0 && <TrainingCurves rows={rows} ppo={job.algorithm === 'ppo'} />}
       <TrainingSources validation={job.validation} />
       <details>
         <summary>{t('Effective training parameters')}</summary>
@@ -792,7 +693,7 @@ export function Training({ route, target, create }: { route: string; target?: st
     staleTime: 0,
     refetchInterval: (q) => (q.state.data?.some(busy) ? 1200 : false),
   })
-  if (target && route === 'jobs') return <Monitor id={target} create={create} />
+  if (target && route === 'jobs') return <Monitor key={target} id={target} create={create} />
   const error = alg.error || ds.error || networks.error || matchers.error || mechanisms.error
   if (error) return <ErrorNotice error={error} />
   if (!alg.data || !ds.data || !networks.data || !matchers.data || !mechanisms.data) return <Loading />

@@ -87,6 +87,52 @@
 .tr-item:hover strong {
   color: var(--blue);
 }
+.tr-curves {
+  display: grid;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.tr-reading {
+  font-size: 13px;
+  color: #415778;
+  column-gap: 18px;
+}
+.tr-reading strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.tr-seek input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+.tr-seek button,
+.tr-table button {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 560;
+}
+.tr-seek button {
+  padding: 4px;
+}
+.tr-seek button:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+.tr-curves label.tr-smooth {
+  flex-direction: row;
+  align-items: center;
+  cursor: pointer;
+}
+.tr-smooth input[type='checkbox'] {
+  accent-color: #087366;
+  margin: 0;
+}
+.tr-mean {
+  color: #087366;
+}
 .tr-plots {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
@@ -96,10 +142,34 @@
   gap: 4px;
   background: white;
 }
+.tr-metric svg {
+  width: 100%;
+  max-width: 406px;
+  justify-self: center;
+  cursor: crosshair;
+}
 .tr-table {
   overflow: auto;
   max-height: 340px;
   font-variant-numeric: tabular-nums;
+}
+.tr-table table {
+  width: 100%;
+  border-spacing: 0;
+}
+.tr-table tbody tr {
+  cursor: pointer;
+}
+.tr-table tbody tr:hover {
+  background: #f5f8fd;
+}
+.tr-table tbody tr.selected {
+  background: #eaf1ff;
+  box-shadow: inset 3px 0 var(--blue);
+}
+.tr-table button {
+  min-width: 28px;
+  text-align: right;
 }
 .tr-table th,
 .tr-table td {
@@ -114,10 +184,6 @@
 }
 .tr-metric b {
   font-size: 19px;
-}
-.tr-metric svg {
-  width: 100%;
-  max-height: 116px;
 }
 .tr-ready {
   padding: 14px 18px;
@@ -136,6 +202,16 @@
   }
 }
 @media (max-width: 680px) {
+  .tr-plots {
+    grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+    gap: 8px;
+  }
+  .tr-metric {
+    padding: 10px;
+  }
+  .tr-metric b {
+    font-size: 16px;
+  }
   .tr-form .tr-identity,
   .tr-sources {
     grid-template-columns: 100%;
