@@ -206,7 +206,7 @@ Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** w
 
 1. Choose **Train** for PPO or register the [Tiny Pool learning plugin](learning-plugins.md). Select the training dataset, sources, reserved evaluation sources, arrival window, platform allocation and fleet. Built-in datasets use their available splits. For daily imports use disjoint sets of dates across all platforms or non-overlapping arrival windows. For a single table use disjoint windows. Review the actual samples on each side.
 2. Choose all platforms or a mixed lineup with one learning platform. Start small with CPU and two episodes for two-platform PPO. One job reuses the prepared training orders and opening fleet. Episode seeds vary. Each joint PPO episode updates one platform in turn. The training and evaluation queues share the worker limit.
-3. Return to **Training** to view the learning platform, seed, operating profit, assignment rate, reward and available losses per episode. Download the snapshot, metrics and log from the job. Failed and cancelled jobs retain diagnostics. A successful job registers its validated final checkpoint.
+3. Return to **Training** to view the learning platform, seed, operating profit, assignment rate, reward and available losses per episode. Hover over a curve to preview an episode across all charts. Click to hold it or use the episode slider. Choose **Latest episode** to resume following updates. The optional three-episode mean uses complete observations from the selected learner. Download the snapshot, metrics and log from the job. Failed and cancelled jobs retain diagnostics. A successful job registers its validated final checkpoint.
 4. Choose **Open evaluation draft** or **Models → Use in experiment** for the registered training result. Both restore the reserved data, lineup and model. Add baseline methods and evaluation seeds. Only submitted evaluation runs enter comparisons. A model's **Dry run** uses a short synthetic scenario.
 
 The API exposes `POST /api/training/validate`, `GET` and `POST /api/training`, and `GET /api/training/{id}`. The job resource includes `GET metrics`, `GET artifacts/{name}` and `POST cancel`. SQLite stores job metadata and references. The workspace's `training/<id>/` holds the effective snapshot, log, metrics and local checkpoint artifacts. See [training verification](../workflows/train-and-evaluate.md).
@@ -214,6 +214,15 @@ The API exposes `POST /api/training/validate`, `GET` and `POST /api/training`, a
 ## Inspect a dataset
 
 In **Data Center**, open a dataset to inspect its version, source, spatial coverage, daily and hourly counts, parcel properties, sample, field mapping and quality report. Built-in and imported assets share this view. Older imports compute unavailable profiles from their saved orders on first access. Synthetic describes its generator. Preview the selected time window and sample limits in the builder to see how many eligible records the experiment will use.
+
+## Follow one decision across methods
+
+1. In **Analysis**, click one batch or drag over several. Switch between **OP per batch** and **Assignments per batch** without changing the selection. The faded bars keep the rest of the run in view. **Full range** resets the time selection.
+2. In **Simulation**, select a parcel and choose **Explain OP gap**. The trace shows each method's action in the selected batch, the assignment, later outcome, order OP and difference from its group baseline. Click an event to replay it. Changing the time window or ledger changes the credits while the trace retains the full sequence of events.
+3. Use **Copy view link** to reopen the same methods, seed, filters, baselines and order in a browser connected to this workspace. The link depends on the original runs remaining available.
+4. Choose **Probe this decision** or **Open saved probe**. When two compatible one-batch probes exist for the same parcel, read down one history to compare methods with the same inputs. Read across a row to see how one method responds to different histories. Expand **Compare courier inputs** to inspect the fleet before either action. Batch OP covers the entire step.
+
+See the [AMRAS comparison and Haikou demonstration](demo-design/research/amras-comparison.md) for an example with two verified histories.
 
 ## Interpret and retain results
 
