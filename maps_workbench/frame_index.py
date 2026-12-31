@@ -2,16 +2,29 @@
 
 import gzip
 import json
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from time import perf_counter
 
 from . import replay, runs
 from .replay import CHUNK_FRAMES
 
 RECEIPTS = ("origin_receipt", "serving_receipt")
+_parts: OrderedDict[tuple[Path, int], bytes] = OrderedDict()
+_parts_lock = Lock()
+
+
+def _remember(path, modified, data):
+    """Keep up to 16 MiB of compressed records. Each query decodes its own rows."""
+    if len(data) > 128 * 1024:
+        return
+    with _parts_lock:
+        _parts[path, modified] = data
+        if len(_parts) > 128:
+            _parts.popitem(last=False)
 
 
 def vehicles(frame):
@@ -70,6 +83,7 @@ def _write(path, data):
     with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         temp.write(compressed)
     runs._publish_file(Path(temp.name), path)
+    _remember(path, path.stat().st_mtime_ns, compressed)
     return len(compressed)
 
 
@@ -89,11 +103,21 @@ def _directory(root, key):
 
 
 def _stored(source, part, stats):
-    if not part.is_file() or part.stat().st_mtime_ns < source.stat().st_mtime_ns:
+    try:
+        modified = part.stat().st_mtime_ns
+    except FileNotFoundError:
         return None
-    data = part.read_bytes()
+    if modified < source.stat().st_mtime_ns:
+        return None
+    with _parts_lock:
+        data = _parts.get((part, modified))
+        if data is not None:
+            _parts.move_to_end((part, modified))
+    if data is None:
+        data = part.read_bytes()
+        stats["index_read_bytes"] += len(data)
+        _remember(part, modified, data)
     stats["index_bytes"] += len(data)
-    stats["index_read_bytes"] += len(data)
     return json.loads(gzip.decompress(data))
 
 

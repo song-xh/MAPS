@@ -1,0 +1,41 @@
+# Locating a decision for a policy probe
+
+On the [four-method Haikou case](../workflows/stage-acceptance.md#compare-pool-decisions-and-profit), the first timeline query after an index build took **7.4 ms** with in-process reuse and **129.2 ms** with file reads. All 96 decision times, method cells, disagreements, account deltas and diagnostics agreed with the original replay scan.
+
+## Query work
+
+The timeline reads a catalog and ten sealed partitions per method. In a separate profile of the first indexed query after building, 44 file opens took 189 of 212 ms. JSON decoding took 4 ms and gzip decompression about 1 ms. The scan read 40 replay blocks and four shared files.
+
+| Query | Replay blocks | File bytes before | File bytes with reuse | Before (ms) | With reuse (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Build and query | 40 | 1,255,872 | 1,255,872 | 325.2 | 323.5 |
+| Query immediately after build | 0 | 46,700 | 0 | 129.2 | 7.4 |
+| Scan replay | 40 | 1,255,872 | 1,255,872 | 94.4 | 100.7 |
+| Open an existing index in a fresh process | 0 | 46,700 | 46,700 | 16.6 | 17.7 |
+| Repeat in that process | 0 | 46,700 | 0 | 50.8 | 44.9 |
+
+Both builds wrote 46,700 bytes. Index construction accounted for 309.9 and 309.1 ms respectively. The other queries wrote nothing. `index_bytes` measures the compressed records used or built. `index_read_bytes` counts index file payloads read by the application. `bytes_read` includes those payloads and the replay input.
+
+To reproduce, use Python 3.12 with `PYTHONHASHSEED=11` and an isolated copy of the workspace database and four seed 11 run directories. Omit the derived `index` directories. Select the runs with `study.select_runs` and use `Trajectory(root, selected, scan, experiment).navigation()` with `scan` set to false, false and true in order. In a fresh process, query the same existing index twice. Compare the entire response except `stats`. The sample uses Greedy, MRA, ImpGTA and RL-CAPA, with 96 frames per method. The [trajectory tests](../workbench_tests/test_trajectory.py) cover replacement, missing blocks, delayed receipts and a running publication.
+
+## Where reuse applies
+
+The [frame index](../maps_workbench/frame_index.py) retains the compressed bytes of recently read or published catalogs and sealed partitions. It checks file modification times against both the source and the remembered version. A missing or stale partition rebuilds from its replay block. The live tail and explicit scans read the publication directly. Each request decodes its own rows. Up to 128 files of at most 128 KiB each fit within 16 MiB of compressed payload per process.
+
+The local `fairness` project gives two useful precedents. In `workflows/aftd-full30.md`, a Chengdu batch had 30,912 distinct bid subsets. Sharing exact rankings on fixed candidates preserved the allocation and fairness trajectory. In `ADCTA/trainer.py`, calibration reuse depends on the same starting window and every preceding market action. The first result motivates timing repeated operations on fixed inputs. The second defines a boundary for probe execution.
+
+## One executable batch
+
+Restoring the Greedy run at batch 9 (09:02:40) took 717.8 ms. Scenario preparation accounted for 653.7 ms, including 21.1 ms to load the road artifact. Verifying the recorded action, execution and ledger in an isolated branch took another 92.5 ms including its prefix. The two paths executed 17 steps in total, eight to reach each decision boundary and one to verify the batch.
+
+The [probe reader](../maps_workbench/probe_replay.py) prepared the scenario once. Two calls to `RoadNetwork.fork_runtime` shared the read-only graph arrays and kept independent routing caches. The two reads of the recorded block took 3.1 ms combined. For longer probes, measure scenario preparation and prefix execution separately before choosing additional state to reuse. A repeated map position alone leaves load, pending orders, policy history and random state unresolved.
+
+## A controlled demand experiment
+
+Demand hotspots change dispatch. In `fairness/ADCTA/adcta3/simulation/hotspot.py`, each platform counts recent arrivals by cell, ranks high-demand cells by arrivals divided by one plus local supply and directs idle workers along the road network. The Chengdu experiment used 600 seconds of history and updated targets every 200 seconds. Its first movements and assignment differences appeared in batch 11 (`ADCTA/runs/adcta3-chengdu-road/README.md`).
+
+In the Haikou Greedy run at 09:03:20, P2 had seen two pickups in R43 and one in R33. Four of its five couriers were idle with no load or route. P1 had seen no pickups. These observations provide a positive case and an empty-history control for a P3 experiment. Count each observed pickup once by origin and existing MAPS region. Reuse the same orders, directed roads, fleet, policies and seed. Vary only whether idle couriers reposition to reachable targets, stop guidance on assignment and compare the first changed match, expirations, empty travel distance, cost and earnings.
+
+## Limits
+
+Each timing is one observation on Windows. The operating system's file cache remained active. Query time excludes run selection, HTTP serialization and policy execution. A worker and a web server in separate processes each start with an empty in-memory index. A first open in the web server still reads the files. The spatial observations establish an opportunity to test repositioning. Its effect on MAPS earnings remains unmeasured.

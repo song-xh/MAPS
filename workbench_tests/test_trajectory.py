@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from dataclasses import replace
 
 import pytest
@@ -155,6 +156,32 @@ def test_delayed_receipts_in_empty_batch_across_blocks(tmp_path, client, monkeyp
     rebuilt = client.get(url).raise_for_status().json()
     assert rebuilt["stats"]["built_blocks"] == rebuilt["stats"]["blocks_read"] == 1
     assert rebuilt["timeline"] == client.get(url + "?scan=true").json()["timeline"]
+
+
+def test_timeline_reuses_only_current_sealed_partitions(tmp_path, client):
+    key, = _enqueue(tmp_path, "greedy")
+    _execute(tmp_path, key)
+    directory = tmp_path / "runs" / key
+    index = directory / "index"
+    size = sum(path.stat().st_size for path in index.glob("*.gz"))
+    url = f"/api/runs/{key}/trajectory"
+    scanned = client.get(url + "?scan=true").raise_for_status().json()
+
+    # A replacement from another process requires one file read.
+    part = index / "part-0001.json.gz"
+    stamp = part.stat().st_mtime_ns + 1_000_000_000
+    os.utime(part, ns=(stamp, stamp))
+    for expected in (part.stat().st_size, 0):
+        data = client.get(url).raise_for_status().json()
+        assert data["stats"]["index_bytes"] == size
+        assert data["stats"]["index_read_bytes"] == data["stats"]["bytes_read"] == expected
+        assert data["timeline"] == scanned["timeline"]
+
+    source = directory / "frames-0000.json.gz"
+    os.utime(source, ns=(stamp, stamp))
+    rebuilt = client.get(url).raise_for_status().json()
+    assert rebuilt["stats"]["blocks_read"] == rebuilt["stats"]["built_blocks"] == 1
+    assert rebuilt["timeline"] == scanned["timeline"]
 
 
 def test_archived_batch_only_reads_initial_and_requested_blocks(tmp_path, client, monkeypatch):
