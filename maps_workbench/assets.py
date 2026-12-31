@@ -135,14 +135,16 @@ def _preset_orders(item: dict) -> dict:
 
     from mpcs.core.Domain import GeoPoint
     from mpcs.core.TaskUtils import _gcj02_to_wgs84
+    from .allocation import unique_order_rows
     from .roads import preview_indices
 
     days, points, samples = [], [], []
     for source in item["sources"]:
-        table = read_parcel_day(Path(item["path"]) / source)
+        raw = read_parcel_day(Path(item["path"]) / source)
+        table = raw.take(unique_order_rows(raw))
         tags = table["parcel_type"].to_numpy()
         pickup, dropoff = int(np.count_nonzero(tags == 0)), int(np.count_nonzero(tags == 1))
-        days.append(dict(date=source, raw_rows=len(table), valid_rows=pickup + dropoff,
+        days.append(dict(date=source, raw_rows=len(raw), valid_rows=len(table),
                          pickup=pickup, dropoff=dropoff))
         samples.extend(table.slice(0, 6 - len(samples)).to_pylist())
         indexes = preview_indices(len(table), max(1, 400 // len(item["sources"])))
@@ -153,6 +155,7 @@ def _preset_orders(item: dict) -> dict:
                 point = _gcj02_to_wgs84(point)
             points.append([point.longitude_deg, point.latitude_deg])
     stats = {field: sum(day[field] for day in days) for field in ("raw_rows", "valid_rows", "pickup", "dropoff")}
+    stats["duplicate_rows"] = stats["raw_rows"] - stats["valid_rows"]
     return {**stats, "stats": stats, "days": days, "fields": PARCEL_COLUMNS, "preview": samples,
             "spatial_preview": points, "normalized_crs": "EPSG:4326", "timezone": "Asia/Shanghai"}
 

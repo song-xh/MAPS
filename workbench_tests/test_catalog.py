@@ -84,13 +84,15 @@ def test_preset_daily_counts_and_native_road_are_distinct_reports(tmp_path, monk
     sources = city / "parcel_v2"
     sources.mkdir()
     day = "a,1781798940,1781798940,103.84,1.292,103.84,1.292,0,10,2\n"
+    later_end = "a,1781798940,1781799000,103.84,1.292,103.84,1.292,0,10,2\n"
+    same_id_dropoff = "a,1781798940,1781798940,103.84,1.292,103.84,1.292,1,0,2\n"
     for date in (19, 21, 25, 26):
-        (sources / f"order_202606{date}").write_text(
-            day + "b,1781798940,1781798940,103.84,1.292,103.84,1.292,1,0,2\n")
+        (sources / f"order_202606{date}").write_text(day + day + later_end + same_id_dropoff)
     with TestClient(app) as c:
         data = c.get("/api/datasets/shanghai").json()
-        assert data["valid_rows"] == 8
-        assert data["days"][0] == dict(date="order_20260619", raw_rows=2, valid_rows=2, pickup=1, dropoff=1)
+        assert data["raw_rows"] == 16 and data["valid_rows"] == 8
+        assert data["stats"]["duplicate_rows"] == 8
+        assert data["days"][0] == dict(date="order_20260619", raw_rows=4, valid_rows=2, pickup=1, dropoff=1)
         assert c.get("/api/datasets/shanghai/days").json() == data["days"]
         assert c.get("/api/assets/shanghai/quality.json?kind=datasets").json() == data
         assert not (tmp_path / "workbench/builtins/networks/shanghai/network").exists()
