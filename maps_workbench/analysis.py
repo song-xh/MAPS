@@ -145,6 +145,8 @@ def analysis_data(root: Path, key: str, **filters):
               "pickups_per_platform", "dropoffs_per_platform", "sample_counts",
               "vehicles_per_platform", "vehicle_capacity", "speed_kmh", "service_radius_km",
               "deadline_s", "sharing_rate", "platform_policies", "sources", "platform_sources",
+              "allocation", "partition_seed", "weights", "source_timezones", "deduplication",
+              "generated", "max_distance_m",
               "order_crs", "import_seed", "derivation", "algorithm_version", "local_matcher", "params",
               "policy_versions", "model", "model_version", "model_schema_version")
     profile = {k: settings[k] for k in fields if k in settings and settings[k] not in ({}, None)}
@@ -183,7 +185,7 @@ def _records(data):
     parcels = data["parcels"]
     yield "Parcel activity", [dict(arrivals=parcels["arrivals"], **parcels.get("activity", {}))]
     yield "Evaluation profile", [
-        {"parameter": key, "value": json.dumps(v) if isinstance(v, dict) else v}
+        {"parameter": key, "value": json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}
         for key, v in data["profile"].items()
     ]
     yield "Metric definitions", [dict(metric=k, **item) for k, item in data["registry"].items()]

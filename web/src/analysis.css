@@ -589,3 +589,20 @@
     display: none;
   }
 }
+
+.an-sources {
+  color: var(--ink);
+  font-size: 13px;
+  background: #f5f8fc;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.an-sources summary {
+  padding: 10px 14px;
+  color: #365278;
+  cursor: pointer;
+  font-weight: 600;
+}
+.an-sources table {
+  background: white;
+}

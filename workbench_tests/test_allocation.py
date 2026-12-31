@@ -132,6 +132,12 @@ def test_original_owners_can_use_distinct_days(client, daily):
         while (state := ws.receive_json())["status"] in {"queued", "running"}:
             pass
     assert state["status"] == "succeeded", client.get(path).json()["error"]
+    profile = client.get(path + "/analysis").raise_for_status().json()["profile"]
+    assert profile["allocation"] == "original"
+    assert profile["sources"] == daily["sources"]
+    assert profile["deduplication"]["g1"]["method"] == "order_id"
+    assert profile["source_timezones"] == ["Asia/Shanghai"]
+    assert "deduplication" in client.get(path + "/analysis.html").text
     catalog = client.get(path + "/shared").raise_for_status().json()["catalog"]
     assert sorted((row["origin"], row["fare"]) for row in catalog.values()) == [
         ("P1", 14), ("P2", 0), ("P2", 15)]

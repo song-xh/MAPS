@@ -125,6 +125,9 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
                         timezone=dataset.get("timezone", "Asia/Shanghai"))
         if dataset.get("derivation"):
             settings.update(import_seed=dataset["seed"], derivation=dataset["derivation"])
+        for key in ("source_timezones", "deduplication", "generated", "max_distance_m"):
+            if key in dataset:
+                settings[key] = dataset[key]
     if spec.profile.mode == TARGET and "rl-capa" in spec.algorithms and scenario.sharing_rate > 0.7:
         raise ValueError("DAPA requires sharing rate ≤ 0.7")
     resolved = []

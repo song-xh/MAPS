@@ -1111,6 +1111,50 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
           )}
         </div>
       </div>
+      {!compare && profile.allocation && profile.sources && (
+        <details className="an-sources">
+          <summary>
+            {profile.allocation === 'weighted' ? 'Daily split' : 'Source platforms'} · {profile.platforms}{' '}
+            platforms
+            {' · '}
+            {profile.source_timezones?.join(', ') || profile.timezone}
+            {profile.allocation === 'weighted' && ' · Partition seed ' + profile.partition_seed}
+          </summary>
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Source day</th>
+                  <th>Daily share</th>
+                  <th>Sampled pickups</th>
+                  <th>Sampled drop-offs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries<string>(profile.sources).map(([id, day]) => {
+                  const n = Object.values(profile.sources).filter((d) => d === day).length
+                  return (
+                    <tr key={id}>
+                      <th scope="row">{id}</th>
+                      <td>{day}</td>
+                      <td>
+                        {profile.allocation === 'weighted'
+                          ? (profile.weights?.[id] ?? 100 / n).toLocaleString(undefined, {
+                              maximumFractionDigits: 2,
+                            }) + '%'
+                          : 'Original'}
+                      </td>
+                      <td>{profile.sample_counts?.[id]?.pickup ?? '—'}</td>
+                      <td>{profile.sample_counts?.[id]?.dropoff ?? '—'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      )}
       {compare ? (
         <Comparison data={data} onSelect={openSample} />
       ) : (
