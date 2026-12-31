@@ -127,7 +127,8 @@ def export_html(data, base):
 </aside>"""]
     if data["question"]:
         html.append(f'<p>{_cell(data["question"]["text"])}</p>')
-    html.append(f'<p>Verified after {data["verification"]["prefix_frames"]} earlier batches · '
+    count = data["verification"]["prefix_frames"]
+    html.append(f'<p>Verified after {count} earlier {"batch" if count == 1 else "batches"} · '
                 f'{_cell(" · ".join(data["verification"]["checks"]))}</p>')
     labels = {item["parcel_id"]: item["label"] for item in obs["waiting"]}
     names = [m["mechanism"] if mode == "mechanism" else m.get("variant_name") or m["algorithm"] for m in results]
@@ -226,7 +227,7 @@ def export_pair_html(pair, view=None):
         html.append(f'<p><b>Question</b> · {_cell(question["text"])}</p>')
     html.append(f"""<aside>{_cell(name(a))} and {_cell(name(b))} {action} on their own runs.
 Their pool actions {result} for this parcel.<br>
-Both histories reproduced {a["verification"]["prefix_frames"]} prior batches and the original batch.</aside>""")
+Both histories reproduced {a["verification"]["prefix_frames"]} prior {"batch" if a["verification"]["prefix_frames"] == 1 else "batches"} and the original batch.</aside>""")
     if view and view.get("notes"):
         html.append(f'<p><b>Interpretation</b> · {_cell(view["notes"])}</p>')
     html.append("<h2>Actions by reference history</h2>")

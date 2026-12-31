@@ -413,7 +413,7 @@ export default function ParcelEvidence({
               <p className="pool-opening">
                 {data.state_diff && t('Opening parcel states differ. ')}
                 {data.vehicle_diff === true
-                  ? t('Opening fleets differ.')
+                  ? t('Courier states differ at the start of this batch.')
                   : data.vehicle_diff === false
                     ? t('Recorded opening fleets agree.')
                     : t('Fleet comparison unavailable.')}

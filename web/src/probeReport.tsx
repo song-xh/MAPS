@@ -228,7 +228,8 @@ export function ProbeReport({
             <CheckCircle2 size={16} />{' '}
             {mode === 'pool' ? t('Original pool actions matched') : t('Original batch matched')}
             {' · '}
-            {verification.prefix_frames} {t('prior batches replayed')}
+            {verification.prefix_frames}{' '}
+            {t(verification.prefix_frames === 1 ? 'prior batch replayed' : 'prior batches replayed')}
             {' · '}
             {t('Future access')} {t(data.allow_future ? 'allowed' : 'off')}
           </summary>

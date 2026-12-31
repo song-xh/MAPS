@@ -1,6 +1,8 @@
 export default {
   '{{a}} and {{b}} agree within each history': '在每种参照历史下，{{a}} 与 {{b}} 的动作一致',
   'Actions by reference history': '两种参照历史下的分池动作',
+  'Both histories verified through 1 prior batch': '两次试算均已核对前 1 个批次',
+  'prior batch replayed': '个先前批次已回放',
   'Both histories verified through {{count}} prior batches': '两次试算均已核对前 {{count}} 个批次',
   'Second reference': '另一份参照试算',
   'Reference order': '参照顺序',

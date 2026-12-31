@@ -218,7 +218,7 @@ export default {
   '· Fare': '· 票价',
   'Reading parcel evidence…': '正在读取包裹证据…',
   'Opening parcel states differ. ': '包裹的批初状态不同。',
-  'Opening fleets differ.': '批初车队不同。',
+  'Courier states differ at the start of this batch.': '批初车队不同。',
   'Recorded opening fleets agree.': '已记录的批初车队一致。',
   'Fleet comparison unavailable.': '无法比较车队。',
   'Show on map': '在地图上显示',

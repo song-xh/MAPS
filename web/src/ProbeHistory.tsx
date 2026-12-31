@@ -147,9 +147,11 @@ export function ProbeHistory({ data, records, parcel, select, onPosition, amount
           </h3>
           <p>
             <CheckCircle2 size={14} />{' '}
-            {t('Both histories verified through {{count}} prior batches', {
-              count: data.verification.prefix_frames,
-            })}
+            {data.verification.prefix_frames === 1
+              ? t('Both histories verified through 1 prior batch')
+              : t('Both histories verified through {{count}} prior batches', {
+                  count: data.verification.prefix_frames,
+                })}
             {' · '}
             {paymentName(data.mechanism)}
             {' · '}
