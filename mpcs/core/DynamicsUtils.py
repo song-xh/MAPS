@@ -340,6 +340,14 @@ class VehicleDynamics:
         travel_budget_km = snapshot.speed_km_per_s * elapsed_time_s
         remaining_km = snapshot.active_leg_remaining_distance_km
         if travel_budget_km + _DISTANCE_TOLERANCE_KM < remaining_km:
+            if snapshot.edge_remaining_km:
+                junction = self._road_network.location(snapshot.current_road_node_id)
+                fraction = min(1.0, travel_budget_km / snapshot.edge_remaining_km)
+                snapshot = replace(
+                    snapshot,
+                    current_location=snapshot.current_location.interpolate(junction, fraction),
+                    edge_remaining_km=max(0.0, snapshot.edge_remaining_km - travel_budget_km),
+                )
             next_snapshot = replace(
                 snapshot,
                 active_leg_remaining_distance_km=(
@@ -358,6 +366,7 @@ class VehicleDynamics:
             snapshot,
             current_road_node_id=target.road_node_id,
             current_location=self._road_network.location(target.road_node_id),
+            edge_remaining_km=0.0,
             active_leg_target_stop_id=None,
             active_leg_remaining_distance_km=0.0,
         )

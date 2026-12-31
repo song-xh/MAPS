@@ -103,6 +103,7 @@ class RouteProjector:
             )
             if distance_km is None:
                 return None, None
+            distance_km += vehicle.edge_remaining_km
             return (
                 distance_km,
                 float(current_time_s) + distance_km / vehicle.speed_km_per_s,
@@ -180,6 +181,8 @@ class RouteProjector:
                 )
                 if segment_distance_km is None:
                     return None
+                if stop_index == 0:
+                    segment_distance_km += vehicle.edge_remaining_km
             total_distance_km += segment_distance_km
             cursor_time_s += segment_distance_km / vehicle.speed_km_per_s
             cursor_load += stop.load_delta

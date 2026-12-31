@@ -29,7 +29,7 @@ from mpcs.data.Adapters import (
 )
 from mpcs.experiments.Presets import dataset_preset
 from mpcs.experiments.Runner import builtin_algorithms, builtin_cross_mechanisms, run_episode
-from mpcs.utils.Economics import platform_profit_breakdown, platform_profit_total
+from mpcs.utils.Economics import platform_profit_breakdown, platform_profit_total, travel_cost
 
 STAGES = ("workload", "parcel", "local", "auction", "settlement")
 POLICIES = ("rl-capa", "impgta", "mra", "greedy", "ramcom")
@@ -254,7 +254,10 @@ def _vehicle_display(vehicle: Any, road: Any, path_cache: dict) -> tuple[list[fl
     if not stops:
         return _point(vehicle.current_location), []
     segment, edge_lengths = path(vehicle.current_road_node_id, stops[0])
-    if vehicle.active_leg_target_stop_id is None:
+    if vehicle.edge_remaining_km:
+        point = _point(vehicle.current_location)
+        remaining = [point, *segment]
+    elif vehicle.active_leg_target_stop_id is None:
         point = _point(vehicle.current_location)
         remaining = segment
     else:
@@ -634,7 +637,7 @@ class _TargetSession:
         return action
 
 
-def _frame_events(frame, initial, facts, actions, result, assignments, dropoff_utility):
+def _frame_events(frame, initial, facts, actions, result, assignments, reward):
     """Keep engine times and ledger deltas separate from the display stages."""
     events = []
     batch = frame["batch"]
@@ -654,7 +657,7 @@ def _frame_events(frame, initial, facts, actions, result, assignments, dropoff_u
             value = asdict(event)
             value["platform_id"] = frame["after"]["vehicles"][event.vehicle_id]["platform"]
             if event.event_type.value == "dropoff_delivered":
-                value["dropoff_operational_utility_amount"] = dropoff_utility
+                value["dropoff_operational_utility_amount"] = reward.dropoff_operational_utility_amount
             if event.parcel_id in assignments:
                 value["assignment_id"] = assignments[event.parcel_id][0]
             emit("dynamics", stage, event.event_time_s, **value)
@@ -678,6 +681,9 @@ def _frame_events(frame, initial, facts, actions, result, assignments, dropoff_u
     for item in facts.assignments:
         assignments[item.parcel_id] = (item.assignment_id, batch)
         emit("assignment", "settlement", item.committed_time_s, **asdict(item))
+    for move in facts.reposition:
+        emit("reposition", "settlement", decision_time, **asdict(move),
+             cost_amount=travel_cost(move.distance_km, reward.travel_cost_per_km))
     transitions(facts, "settlement")
     for vehicle_id, distance in facts.distance_km_by_vehicle.items():
         emit("distance", "settlement", end_time, vehicle_id=vehicle_id,
@@ -731,6 +737,9 @@ class _ReplayObserver:
         self.progress = progress
         self.steps = []
         self.batches = []
+        self.reposition = meta["settings"].get("reposition", False)
+        self.reposition_km = 0.0
+        self.first_reposition = None
         self.trace = _empty_trace()
         self.trace["primary"] = primary
         self.pickups = {
@@ -740,6 +749,7 @@ class _ReplayObserver:
 
     def instrument(self, services):
         kwargs = dict(services)
+        kwargs["reposition"] = self.reposition
         if "local_matcher" in kwargs:
             self.matchers = build_local_matchers(self.config.platform_ids, kwargs.pop("local_matcher"))
         else:
@@ -857,8 +867,17 @@ class _ReplayObserver:
             "prior_metrics": self.batches[-1] if self.batches else _initial_record(current, self.before),
         }
         frame["events"] = _frame_events(frame, self.initial, environment.last_events,
-                                        actions, result, self.assignments,
-                                        self.config.reward.dropoff_operational_utility_amount)
+                                        actions, result, self.assignments, self.config.reward)
+        if self.reposition and decision_time < self.meta["analysis_end_s"]:
+            for move in environment.last_events.reposition:
+                if move.platform_id in self.platforms:
+                    self.reposition_km += move.distance_km
+                    if self.first_reposition is None:
+                        self.first_reposition = {
+                            "frame": batch, "sim_time_s": decision_time,
+                            "vehicle_id": move.vehicle_id, "platform_id": move.platform_id,
+                            "target_region": move.target_region, "target_node": move.target_node,
+                        }
         self.initial = None
         self.batches.append(current)
         if self.batch_sink:
@@ -878,11 +897,19 @@ class _ReplayObserver:
         included = [item for item in self.batches if item["decision_time_s"] < self.meta["analysis_end_s"]]
         final = included[-1]
         timings = [item["bpt_s"] for item in included if item["has_target_batch"]]
+        travel = {}
+        if self.reposition:
+            travel = {
+                "reposition_km": self.reposition_km,
+                "reposition_cost": travel_cost(self.reposition_km, self.config.reward.travel_cost_per_km),
+                "first_reposition": self.first_reposition,
+            }
         return {
             "meta": self.meta, "catalog": self.catalog, "geography": self.geography,
             "steps": self.steps, "batches": self.batches,
             "summary": {
                 **final,
+                **travel,
                 "assignment_rate": final["assigned"] / final["total"] if final["total"] else 0.0,
                 "bpt_s": fsum(timings) / len(timings) if timings else 0.0,
                 "ledger_breakdown": final["ledger_breakdown_by_platform"],

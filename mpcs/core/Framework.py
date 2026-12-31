@@ -93,6 +93,7 @@ from mpcs.core.GraphUtils import (
     StationIndex,
 )
 from mpcs.core.MetricUtils import EventMetricAggregator, MetricSnapshot
+from mpcs.core.Reposition import UPDATE_S, Reposition, RepositionMove
 from mpcs.core.RouteUtils import InsertionPlanner
 from mpcs.core.LocalMatching import build_local_matchers
 from mpcs.core.SettlementUtils import (
@@ -162,6 +163,7 @@ class FrameEvents:
     distance_km_by_vehicle: Mapping[str, float]
     local_rejections: tuple[SettlementRejection, ...] = ()
     cross_checks: tuple[CrossCheck, ...] = ()
+    reposition: tuple[RepositionMove, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,7 +434,8 @@ class PreparedEnvironment:
             ),
             "vehicles_by_platform": {
                 platform_id: [
-                    asdict(vehicle)
+                    # A fleet starting at road nodes has no unfinished edge in its identity.
+                    {k: v for k, v in asdict(vehicle).items() if k != "edge_remaining_km" or v}
                     for vehicle in self.initial_vehicles[platform_id]
                 ]
                 for platform_id in self.task_partition.manifest.platform_ids
@@ -960,6 +963,7 @@ class Environment:
         "_platform_environments",
         "_platform_ids",
         "_release_sanitizers",
+        "_reposition",
         "_road_network",
         "_runtime_by_vehicle_id",
         "_serving_quality",
@@ -1077,6 +1081,7 @@ class Environment:
         self._config = config
         self._road_network = road_network
         self._station_index = station_index
+        self._reposition: Reposition | None = None
         self._station_by_node_id = MappingProxyType(station_by_node_id)
         self._platform_ids = platform_ids
         self._platform_environments = MappingProxyType(
@@ -1305,6 +1310,7 @@ class Environment:
         serving_quality_provider: ServingQualityProvider,
         local_matchers: Mapping[str, LocalMatcher] | None = None,
         local_matcher: str | None = None,
+        reposition: bool = False,
     ) -> Environment:
         """Create mutable episode state from one prepared input set."""
         if (
@@ -1321,7 +1327,7 @@ class Environment:
             if local_matcher is not None
             else local_matchers
         )
-        return cls.from_components(
+        environment = cls.from_components(
             config=config,
             road_network=prepared.road_network,
             station_index=prepared.station_index,
@@ -1345,6 +1351,9 @@ class Environment:
             generated_environment_identity=True,
             strict_generated_environment_identity=True,
         )
+        if reposition:
+            environment._reposition = Reposition(prepared.region_index, config.simulation.start_time_s + UPDATE_S)
+        return environment
 
     @classmethod
     def from_config(
@@ -1564,6 +1573,8 @@ class Environment:
         )
         self._frame_sequence = 0
         self._clock.reset()
+        if self._reposition:
+            self._reposition = Reposition(self._reposition.regions, self._clock.current_time_s + UPDATE_S)
         self._done = False
         self._pickup_terminal_stop = False
         self._cross_failed_attempts = 0
@@ -1976,6 +1987,13 @@ class Environment:
             )
             for vehicle_id, runtime in working_runtime.items()
         }
+        reposition = self._reposition
+        moves = ()
+        if reposition:
+            reposition, moves = reposition.advance(
+                self._road_network, self.current_observations, working_runtime,
+                settled_frame.current_time_s, target_time_s,
+            )
         (
             working_world,
             working_runtime,
@@ -1989,6 +2007,8 @@ class Environment:
             start_time_s=settled_frame.current_time_s,
             target_time_s=target_time_s,
         )
+        for move in moves:
+            distance_km_by_vehicle[move.vehicle_id] = move.distance_km
         all_dynamics_events.extend(movement_events)
         all_lifecycle_events.extend(movement_lifecycle_events)
         completion_result = self._settlement.resolve_assignment_completions(
@@ -2152,6 +2172,7 @@ class Environment:
         )
         self._clock = working_clock
         self._world = working_world
+        self._reposition = reposition
         self._runtime_by_vehicle_id = working_runtime
         self._inventory = working_inventory
         self._arrival_stream = working_stream
@@ -2165,7 +2186,7 @@ class Environment:
         self._last_events = FrameEvents(
             tuple(all_assignments), tuple(all_lifecycle_events),
             tuple(all_dynamics_events), MappingProxyType(distance_km_by_vehicle),
-            local_result.rejections, tuple(cross_checks),
+            local_result.rejections, tuple(cross_checks), moves,
         )
         self._metric_aggregator.consume(
             dynamics_events=self._last_events.dynamics,
@@ -2782,7 +2803,7 @@ class Environment:
                 raise ValueError(
                     f"vehicle {vehicle_id} cannot reach its next route stop"
                 )
-            distance_km = distance_m / 1_000.0
+            distance_km = snapshot.edge_remaining_km + distance_m / 1_000.0
             if distance_km > 0:
                 next_status = (
                     VehicleStatus.RETURNING

@@ -192,6 +192,12 @@ class GeoPoint:
     longitude_deg: float
     latitude_deg: float
 
+    def interpolate(self, other: GeoPoint, fraction: float) -> GeoPoint:
+        return GeoPoint(
+            longitude_deg=self.longitude_deg + (other.longitude_deg - self.longitude_deg) * fraction,
+            latitude_deg=self.latitude_deg + (other.latitude_deg - self.latitude_deg) * fraction,
+        )
+
     def __post_init__(self) -> None:
         _require_finite("longitude_deg", self.longitude_deg)
         _require_finite("latitude_deg", self.latitude_deg)
@@ -375,6 +381,8 @@ class VehicleSnapshot:
     onboard_parcel_ids: tuple[str, ...]
     active_leg_target_stop_id: str | None
     active_leg_remaining_distance_km: float
+    # Between junctions, current_road_node_id is the next reachable end of the directed edge.
+    edge_remaining_km: float = 0.0
 
     def __post_init__(self) -> None:
         _require_ids(
@@ -393,6 +401,7 @@ class VehicleSnapshot:
             "active_leg_remaining_distance_km",
             self.active_leg_remaining_distance_km,
         )
+        _require_nonnegative_finite("edge_remaining_km", self.edge_remaining_km)
         if self.load_count > self.max_capacity:
             raise ValueError("vehicle load exceeds capacity")
         _require_unique("route stop", (stop.stop_id for stop in self.route_stops))
