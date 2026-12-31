@@ -22,29 +22,55 @@ def probe(action: str, **payload):
     return json.loads(result.stdout)
 
 
-def _checkpoint(path):
+def _platforms(keys):
+    valid = [f"P{i}" for i in range(1, 17)]
+    ids = [p for p in valid if p in keys]
+    if not ids or len(ids) != len(keys) or (len(ids) > 1 and ids != valid[:len(ids)]):
+        raise ValueError("Expected one mixed learner or a complete set of platforms starting at P1")
+    return ids
+
+
+def _checkpoint(path, algorithm, plugin_path, plugin_source):
+    from .spec import ALL, MIXED
+
+    if plugin_path:
+        from .plugins import PluginRunner
+
+        runner = PluginRunner({})
+        runner.load_file(plugin_path, plugin_source)
+        metadata = runner.learners[algorithm].inspect_checkpoint(Path(path))
+        ids = _platforms(metadata["platform_ids"])
+    else:
+        metadata = _ppo_checkpoint(path)
+        ids = metadata["platform_ids"]
+    mode = MIXED if len(ids) == 1 else ALL
+    if metadata.get("mode", mode) != mode:
+        raise ValueError("Checkpoint mode differs from its platform IDs")
+    return {"platform_ids": ids, "mode": mode, "schema_version": metadata["schema_version"],
+            "parameters": metadata.get("parameters", {})}
+
+
+def _ppo_checkpoint(path):
     import torch
 
     from mpcs.algorithms.PPO import PrivatePPOAgent
     from mpcs.artifact_schema import PPO_CHECKPOINT_SCHEMA_VERSION
     from mpcs.experiments.Presets import dataset_preset
 
-    from .spec import ALL, MIXED
+    from .algorithms import ppo_config
 
     states = torch.load(path, map_location="cpu", weights_only=False)
     if not isinstance(states, dict) or not states:
         raise ValueError("Expected MPCS PPO agent states keyed by platform")
-    valid = [f"P{i}" for i in range(1, 17)]
-    ids = [p for p in valid if p in states]
-    if len(ids) != len(states) or (len(ids) > 1 and ids != valid[:len(ids)]):
-        raise ValueError("Expected one mixed learner or a complete set of PPO platforms")
+    ids = _platforms(states)
     config = dataset_preset("synthetic", output_root=Path("output"),
-                            platform_count=max(2, valid.index(ids[-1]) + 1))
+                            platform_count=max(2, int(ids[-1][1:])))
+    config = ppo_config(config, states[ids[0]]["config"])
     for platform in ids:
         agent = PrivatePPOAgent.from_experiment_config(platform_id=platform, experiment_config=config)
         agent.load_checkpoint_state(states[platform])
-    return {"platform_ids": ids, "mode": MIXED if len(ids) == 1 else ALL,
-            "schema_version": PPO_CHECKPOINT_SCHEMA_VERSION, "parameters": states[ids[0]]["config"]}
+    return {"platform_ids": ids, "schema_version": PPO_CHECKPOINT_SCHEMA_VERSION,
+            "parameters": states[ids[0]]["config"]}
 
 
 def _dry_run(runs):

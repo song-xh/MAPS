@@ -120,25 +120,21 @@ class ExperimentSpec(BaseModel):
         if p.mode == MIXED:
             if self.algorithms != ["mixed"] or set(p.platform_policies) != ids:
                 raise ValueError("Select a mixed lineup with one policy per platform")
-            learners = [k for k, v in p.platform_policies.items() if v == "ppo"]
-            if learners and learners != [p.learner_platform]:
-                raise ValueError("Use one PPO learner and select its platform")
         elif "mixed" in self.algorithms:
             raise ValueError("Mixed lineups require the mixed evaluation profile")
         return self
 
 
-def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
-    from .algorithms import resolve_algorithm
+def resolve_scenario(root: Path, scenario: ScenarioConfig, *, training=False) -> dict:
+    """Freeze source selection, ownership and sampling for training or evaluation."""
     from .allocation import counts, plan
 
-    scenario = spec.scenario
     dataset = assets.get_asset(root, "datasets", scenario.dataset)
-    allocation = plan(dataset, scenario)
+    allocation = plan(dataset, scenario, training=training)
     network = assets.get_asset(root, "networks", scenario.network)
     if not network["available"]:
         raise ValueError("Dataset or network is unavailable. Check local files.")
-    settings = {**allocation, **spec.profile.model_dump(),
+    settings = {**allocation,
                 "dataset_name": dataset["name"], "network_name": network["name"],
                 "speed_km_per_s": scenario.speed_kmh / 3600,
                 "dataset_version": dataset["version"], "network_version": network["version"]}
@@ -156,6 +152,14 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
         for key in ("source_timezones", "deduplication", "generated", "max_distance_m"):
             if key in dataset:
                 settings[key] = dataset[key]
+    return settings
+
+
+def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
+    from .algorithms import resolve_algorithm
+
+    scenario = spec.scenario
+    settings = {**resolve_scenario(root, scenario), **spec.profile.model_dump()}
     if spec.profile.mode == TARGET and "rl-capa" in spec.algorithms and scenario.sharing_rate > 0.7:
         raise ValueError("DAPA requires sharing rate ≤ 0.7")
     resolved = []

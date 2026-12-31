@@ -47,8 +47,8 @@ def _change(inputs, baseline, variant, spec):
     if mixed and factor.startswith("platform_policies.") and isinstance(value, str):
         platform = factor.split(".", 1)[1]
         policies = inputs["platform_policies"]
-        if platform not in policies or "ppo" in (policies[platform], value):
-            raise ValueError("Change one non-learner platform and keep the PPO learner fixed.")
+        if platform not in policies or baseline.get("learner_algorithm") in (policies[platform], value):
+            raise ValueError("Change one non-learner platform and keep the learner fixed.")
         lineup = {**policies, platform: value}
         params = {k: v for k, v in inputs["params"].items() if k in lineup.values()}
         return {"platform_policies": lineup, "params": params}, policies[platform], value
