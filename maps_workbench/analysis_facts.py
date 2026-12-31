@@ -152,6 +152,18 @@ def read_facts(root, run):
     return _read(root, key, tuple(p.stat().st_mtime_ns if p.exists() else None for p in (path, shared)))
 
 
+def _timeline(batches, platforms):
+    timeline = []
+    running = 0.0
+    for batch in batches:
+        rows = [batch["rows"][p] for p in platforms]
+        delta = fsum(row.get(k, 0.0) for row in rows for k in COMPONENTS)
+        assigned = sum(row.get("local_count", 0) + row.get("cross_count", 0) for row in rows)
+        running += delta
+        timeline.append({"time_s": batch["time_s"], "profit": running, "delta": delta, "assigned": assigned})
+    return timeline
+
+
 def _aggregate(batches, catalog, platforms, legacy):
     pickups = Counter(
         item["origin"] for item in catalog.values() if item.get("parcel_type", "pickup") == "pickup"
@@ -178,14 +190,10 @@ def _aggregate(batches, catalog, platforms, legacy):
         mean_wait_s=(fsum(row["wait_s"] for row in rows) / metrics["assigned"]
                      if metrics["assigned"] and not legacy else None),
     )
-    timeline, minutes = [], defaultdict(float)
-    running = 0.0
-    for batch in batches:
-        second = batch["time_s"]
-        delta = fsum(batch["rows"][p].get(k, 0.0) for p in platforms for k in COMPONENTS)
-        running += delta
-        timeline.append({"time_s": second, "profit": running, "delta": delta})
-        minutes[second // 60 * 60] += delta
+    timeline = _timeline(batches, platforms)
+    minutes = defaultdict(float)
+    for frame in timeline:
+        minutes[frame["time_s"] // 60 * 60] += frame["delta"]
     return metrics, rows, timeline, [{"time_s": k, "profit": v} for k, v in minutes.items()]
 
 
@@ -245,7 +253,7 @@ def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, l
     return view
 
 
-def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type=""):
+def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type="", include_overview=False):
     legacy = run.get("preset", False)
     catalog, frames, platforms, platform_order, first, limit, step, _ = read_facts(root, run)
     if not catalog and run["summary"]["total"]:
@@ -262,6 +270,9 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
                       _reconcile(frames, run["summary"], all_metrics, all_rows, minutes))
     selected = [platform] if platform else platforms
     batches = [b for b in frames if start <= b["time_s"] < end]
+    context = {}
+    if include_overview and len(batches) < len(frames):
+        context["batch_overview"] = _timeline(frames, selected) if platform else timeline
     if len(batches) == len(frames) and not platform:
         metrics, rows = all_metrics, all_rows
     else:
@@ -275,6 +286,7 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
         flow = [{"origin": origin, "serving": serving, "count": n}
                 for (origin, serving), n in sorted(counts.items()) if origin in selected]
     return {
+        **context,
         "window": {"first_s": first, "limit_s": limit, "step_s": step, "start_s": start, "end_s": end},
         "filters": {"platform": platform, "region": region, "parcel_type": parcel_type},
         "platform_ids": platforms, "platform_order": platform_order,

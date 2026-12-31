@@ -49,6 +49,12 @@ def test_engine_events_and_profile_window(tmp_path, client, mode):
     assert data["window"]["end_s"] == (60 if mode == TARGET else 120)
     assert data["metrics"]["bpt_s"] == pytest.approx(summary["bpt_s"])
     assert sum(row["profit"] for row in data["platforms"]) == pytest.approx(data["metrics"]["profit"])
+    assert sum(frame["assigned"] for frame in data["timeline"]) == summary["assigned"]
+    assert "batch_overview" not in data
+    last = client.get(path, params={"start_s": data["timeline"][-1]["time_s"]}).raise_for_status().json()
+    assert last["batch_overview"] == data["timeline"]
+    assert len(last["timeline"]) == 1
+    assert last["metrics"]["profit"] == pytest.approx(data["timeline"][-1]["delta"])
     if mode == ALL:
         assert data["metrics"]["distance_km"] > 0
         assert data["metrics"]["delivered"] > 0
@@ -68,12 +74,17 @@ def test_same_filtered_metrics_in_downloads(tmp_path, client):
     assert len(data["timeline"]) == len(data["platforms"]) == 1
     assert data["metrics"]["total"] == 10
     assert all(link["origin"] == "P1" for link in data["flow"])
+    platform = client.get(path, params={"platform": "P1"}).raise_for_status().json()
+    assert data.pop("batch_overview") == platform["timeline"]
+    assert data["metrics"]["profit"] == pytest.approx(platform["timeline"][1]["delta"])
+    assert data["metrics"]["assigned"] == platform["timeline"][1]["assigned"]
     assert data == client.get(path + ".json", params=params).json()
     rows = csv.DictReader(StringIO(client.get(path + ".csv", params=params).text))
     metrics = next(rows)
     for k in ("profit", "assignment_rate", "bpt_s", "distance_km"):
         assert float(metrics[k]) == pytest.approx(data["metrics"][k])
     assert metrics["platform"] == "P1" and metrics["run_id"] == run["id"]
+    assert [r["time_s"] for r in rows if r["section"] == "Decision frames"] == ["30"]
     report = client.get(path + ".html", params=params).text
     assert "Ledger &amp; arrivals" in report and run["id"] in report
     assert "00:00:30–00:01:00 · platform P1" in report
@@ -94,6 +105,7 @@ def test_latest_without_explicit_start(tmp_path, client, monkeypatch):
     assert data["window"]["first_s"] == run["batches"][0]["decision_time_s"]
     assert data["metrics"]["profit"] == pytest.approx(run["summary"]["profit"])
     assert data["metrics"]["distance_km"] is None
+    assert sum(frame["assigned"] for frame in data["timeline"]) == data["metrics"]["assigned"]
 
 
 def test_shared_seeds_and_independent_mechanisms():

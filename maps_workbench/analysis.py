@@ -334,7 +334,7 @@ def analysis(key: str, format: Literal["csv", "html", "json", "view"] = "view",
              platform: str = "", region: str = "", parcel_type: str = ""):
     data = analysis_data(home(), key, view=view, pins=json.loads(pins), baselines=json.loads(baselines),
                          start_s=start_s, end_s=end_s, platform=platform,
-                         region=region, parcel_type=parcel_type)
+                         region=region, parcel_type=parcel_type, include_overview=format == "view")
     if format == "view":
         return data
     mime, render = {

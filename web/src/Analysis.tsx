@@ -35,6 +35,7 @@ import {
   type Run,
 } from './api'
 import { platformColor } from './platforms'
+import { BatchOverview } from './BatchOverview'
 import { openBatch, openProfit, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
@@ -1190,7 +1191,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
   const arrivalsOnly = w.start_s === w.first_s && w.end_s === arrivalEnd
   const steps = Math.ceil((w.limit_s - w.first_s) / w.step_s)
   const bounds = Array.from({ length: steps }, (_, i) => w.first_s + i * w.step_s).filter(
-    (v, i) => steps <= 500 || v % 60 === 0 || i === 0,
+    (v, i) => steps <= 500 || v % 60 === 0 || i === 0 || v === w.start_s || v === w.end_s,
   )
   bounds.push(w.limit_s)
   const filter = (values: Filters) => setFilters({ ...filters, ...values })
@@ -1421,6 +1422,15 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
               </span>
             )}
           </div>
+          <BatchOverview
+            key={meta.id}
+            frames={data.batch_overview ?? data.timeline}
+            window={w}
+            arrivalEnd={arrivalEnd}
+            clock={clock}
+            disabled={query.isPlaceholderData}
+            onSelect={(start, end) => filter({ start_s: String(start), end_s: String(end) })}
+          />
           <Overview data={data} filter={filter} arrivalEnd={arrivalEnd} />
           <Geography key={params} data={data} filter={filter} />
         </>
