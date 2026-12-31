@@ -82,6 +82,26 @@ For an archived target demo, follow Shanghai P1 #283 from the batch 48 commitmen
 
 For local checkpoint coverage, use Synthetic with two platforms, five pickups each, seed 11, a one-minute arrival window, 10-second frames and a 120-second deadline. Register `examples/threshold_policy.py`. Run Greedy, PPO with `ppo-cli` and Fare threshold together. Run a separate mixed lineup with P1 using `mixed-cli` and P2 using MRA. Both episode 2 checkpoints complete 18 batches in this configuration. Verify the recorded actions, absent rule explanations for action-only methods and the agreement of ledger and summary amounts.
 
+## Probe one Haikou batch
+
+Run `workbench_tests/test_probe_replay.py` and `workbench_tests/test_probes.py` in a fresh fixture directory. These cover changed capacity at an unchanged vehicle location, altered earlier decisions, missing evidence, a changed ledger, shared matchers, target mode, export and reference deletion.
+
+Create a fresh experiment with the [Haikou configuration above](#compare-pool-decisions-and-profit) and seed 11 only. Use the registered full dataset and directed GraphML. Ask whether Greedy and MRA still disagree about P1 #07 given the same earlier observations. From the 1,034 eligible orders the experiment samples 20 pickups and four drop-offs. All four runs should complete 96 batches. Preserve the run files, experiment metadata and OP gap response for comparison.
+
+1. In **Simulation**, open the first divergence at 09:02:40, batch 9, P2 #03. Use the Greedy reference in **Probe**. Select **Pool actions**, add LocalSum and Fed-LTD, and allow future orders for ImpGTA. Greedy, MRA, ImpGTA and Fed-LTD release. RL-CAPA and LocalSum wait. No branch has an end-of-step outcome. Recent demand shows two pickups in R43 and one in R33.
+2. Select P1 #07 at 09:13:20, batch 41. Choose **One batch · platform policy** and allow future orders. Run once per reference in the table. Verify the first 40 batches and the original step before interpreting the alternatives.
+
+| History | Greedy | MRA | ImpGTA | RL-CAPA | Immediate OP |
+| --- | --- | --- | --- | --- | ---: |
+| Each method's recorded run | LOCAL | RELEASE | LOCAL | LOCAL | Varies by run |
+| Greedy reference | LOCAL | LOCAL | LOCAL | LOCAL | 8.63586219 |
+| MRA reference | RELEASE | RELEASE | RELEASE | WAIT | 0 |
+
+3. Return to **Recorded batch**. The Greedy run collects this order in batch 57. The MRA run expires it in batch 76. These later observations belong to the original trajectories.
+4. With Greedy at batch 31 on P2 #06, select **One batch · global mechanism** and replace random pooling with the paper auction. The actions and P1 courier 03 agree. Payment changes from 3.453 to 3.4512735. P1 earns 0.0017265 less and P2 earns the same amount more. Combined immediate OP remains 10.94686905.
+5. Export the four probes as HTML, CSV and JSON. Independently read `events.jsonl` for each reference. Match the selected platform's decisions to its control actions. For complete steps compare all control events except `batch_timing`. Sum the `ledger_delta` entries per branch and compare them with immediate OP. Confirm the four original runs and the OP gap response are unchanged.
+6. Restart the server. Open a saved HTML file offline, inspect the payments and use **Reopen this probe** with the server running. The four saved records should still agree with their JSON exports. In this short experiment, all 68 original run files remained byte-identical. The four whole-run ledger totals in method order were 209.391850, 185.985592, 209.391850 and 209.391850.
+
 ## Archived Haikou sample
 
 1. Open the previously saved 514-order sample. Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.

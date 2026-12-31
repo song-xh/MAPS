@@ -34,7 +34,9 @@ The [probe reader](../maps_workbench/probe_replay.py) prepared the scenario once
 
 Demand hotspots change dispatch. In `fairness/ADCTA/adcta3/simulation/hotspot.py`, each platform counts recent arrivals by cell, ranks high-demand cells by arrivals divided by one plus local supply and directs idle workers along the road network. The Chengdu experiment used 600 seconds of history and updated targets every 200 seconds. Its first movements and assignment differences appeared in batch 11 (`ADCTA/runs/adcta3-chengdu-road/README.md`).
 
-In the Haikou Greedy run at 09:03:20, P2 had seen two pickups in R43 and one in R33. Four of its five couriers were idle with no load or route. P1 had seen no pickups. These observations provide a positive case and an empty-history control for a P3 experiment. Count each observed pickup once by origin and existing MAPS region. Reuse the same orders, directed roads, fleet, policies and seed. Vary only whether idle couriers reposition to reachable targets, stop guidance on assignment and compare the first changed match, expirations, empty travel distance, cost and earnings.
+The [probe inputs](../maps_workbench/probe_trial.py) count each distinct pickup observed by the selected platform in the preceding 600 seconds, including the current observation. Regions use the existing MAPS partition. Supply counts only idle couriers with no load or route. The workbench shows the five highest ratios and the report includes every region with observed demand. Reading this table leaves the fleet in place.
+
+In the Haikou Greedy run at 09:03:20, P2 had seen two pickups in R43 and one in R33. Four of its five couriers were idle with no load or route. P1 had seen no pickups. These observations provide a positive case and an empty-history control for a P3 experiment. Reuse the same orders, directed roads, fleet, policies and seed. Vary only whether idle couriers reposition to reachable targets, stop guidance on assignment and compare the first changed match, expirations, empty travel distance, cost and earnings.
 
 ## Limits
 

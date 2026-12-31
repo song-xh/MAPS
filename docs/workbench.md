@@ -54,6 +54,23 @@ In **Experiments**, search by name, dataset, method, seed or ID and filter by st
 
 For a worked example, see [the four-method Haikou experiment](../workflows/stage-acceptance.md#compare-pool-decisions-and-profit).
 
+### Probe a decision
+
+In **Simulation**, select a parcel at a decision batch. Open **Probe** and check the reference run and platform. Each trial starts from the reference fleet, pending orders and prior observations. The **Recorded** column shows what each method did on its own trajectory. **Probe action** shows its choice on the reference history. **Changed** marks a difference between these two choices for that method.
+
+| Mode | What changes | What to inspect |
+| --- | --- | --- |
+| Pool actions | Apply each policy to the same observation with the clock held fixed | LOCAL, RELEASE or WAIT and the available rationale |
+| One batch · platform policy | Replace the selected platform's policy and its paired matcher. Mixed lineups keep the common matcher. | Assignments, payments, unfinished services and immediate OP by platform |
+| One batch · global mechanism | Keep all platform decisions and replace the cooperation mechanism | Changes in the chosen courier, transfers and earnings |
+
+1. Start with **Pool actions**. **Additional policies** includes compatible built-ins without an experiment run. Future order access starts off. ImpGTA samples future demand and RamCOM uses the maximum fare across the target workload. Enable **Allow access to future orders** to include them.
+2. Choose **Run & save probe**. Review the verified prefix and open **Pre-decision inputs** for the fleet, load, routes and waiting pickups. **Recent demand** ranks regions by observed arrivals over the last ten minutes divided by one plus the number of idle, empty couriers without routes. This context leaves dispatch unchanged.
+3. Use **New probe** to execute one batch. The original batch must reproduce before any substitution. Compare immediate earnings and inspect outstanding services. Switch **Reference run** at the same seed and repeat to see whether the result depends on the history. Use **Recorded batch** to follow the actual order through later frames.
+4. Reopen a **Saved probe** or export **HTML**, **CSV** or **JSON**. HTML opens offline. Probe files live in `probes/<reference-run>/<probe-id>.json` in your workspace. The database stores a short listing. Removing the reference run also hides its probes until restored. Only actual runs contribute to OP comparisons and paired statistics.
+
+See [the Haikou example](../workflows/stage-acceptance.md#probe-one-haikou-batch) for a disagreement that disappears under either reference history.
+
 ### Choose a city preset
 
 Open **City presets** in **Data & network** or **Scenario**. Chengdu covers 08:00–09:00 with 300 couriers per platform. Shanghai covers 09:00–10:00 with 100. Each design uses four platforms with P1 as the target. Check the platform files and order counts before choosing an action.
@@ -160,6 +177,8 @@ Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** w
 The default workspace is `output/workbench/`. SQLite stores the catalog, statuses, questions and finding references. Asset directories hold normalized inputs and quality reports. Run directories hold the snapshot, progress, log, events, metrics, summary, shared geography, compressed ten-frame blocks and a rebuildable decision index. The first frame contains the initial fleet. Experiments using built-in CLI checkpoints preserve a separate copy of the weights. Keep the workspace and corresponding MPCS version together to reproduce results.
 
 ## Limitations
+
+Probe requires a completed reference run with its snapshot, decision evidence, available inputs and reproducible prefix. The isolated process has a 90-second time limit. Use short prefixes for interactive work. Plugins with private history cannot be replayed. A Fed-LTD reference couples its residual bidder to its local plan, which prevents substituting another policy for a complete step. Replacing a policy with RamCOM after the first batch supports pool actions only because earlier matcher draws belong to its own trajectory. One step gives no estimate of the full-run earnings effect.
 
 Built-in city experiments depend on the original local data and road files. Reproduction uses the installed code, with the original revision recorded in the snapshot. Legacy replays use their recorded batch statistics and expose only measures present in the archive. Their final physical frame can come after the target accounting cutoff. Short demonstrations verify functionality and provide too few seeds for general performance conclusions.
 
