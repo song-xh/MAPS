@@ -132,6 +132,7 @@ def test_vehicle_display_advances_on_road_path():
     try:
         vehicle = SimpleNamespace(
             current_road_node_id="n0", current_location=road.location("n0"),
+            edge_remaining_km=0.0,
             active_leg_target_stop_id="s1", active_leg_remaining_distance_km=0.15,
             route_stops=[SimpleNamespace(road_node_id="n2")],
         )

@@ -66,6 +66,7 @@ def test_greedy_matches_once_in_descending_fare_order(monkeypatch):
     monkeypatch.setattr(GreedyParcelPolicy, "_local_options", local_options)
     greedy = object.__new__(GreedyParcelPolicy)
     greedy.platform_id = "P1"
+    greedy.max_detour_km = 0.0
     batch = greedy.decide(SimpleNamespace(raw_environment_observation=observation))
     assert visited == ["high", "mid", "low"]
     assert [(item.parcel_id, item.action.name) for item in batch.decisions] == [
