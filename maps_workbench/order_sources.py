@@ -11,9 +11,9 @@ import pyarrow.parquet as pq
 from .imports import _arrival
 
 FIELDS = {
-    "order_id": ("id", "order"),
+    "order_id": ("id", "order", "index"),
     "platform_id": ("platform", "company"),
-    "arrival_time": ("time", "timestamp", "start_epoch_s", "start_time", "datetime"),
+    "arrival_time": ("time", "timestamp", "start_epoch_s", "start_time", "datetime", "appear_time"),
     "end_time": ("end_epoch_s",),
     "longitude": ("lon", "lng", "x", "origin_lon"),
     "latitude": ("lat", "y", "origin_lat"),
@@ -101,7 +101,8 @@ class OrderSource:
         self.example = next(sample, []) if self.header else first
         sample.close()
         names = {v.strip().lower(): v for v in self.columns}
-        if fmt == "haikou" and not self.header:
+        paired_trip = len(first) == 7 and all(v.isdigit() and len(v) in (10, 13) for v in first[1:3])
+        if not self.header and (fmt == "haikou" or paired_trip):
             if len(first) != 7:
                 raise ValueError("Haikou records must contain seven columns.")
             mapping = dict(
