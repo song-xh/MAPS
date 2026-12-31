@@ -12,6 +12,7 @@ import {
   FileText,
   FileUp,
   FlaskConical,
+  GitFork,
   MapPinned,
   NotebookTabs,
   Pencil,
@@ -26,10 +27,11 @@ import { api, active, post, label, shortDate, modes, type Dict, type Experiment,
 import { Button, Loading, Status, ErrorNotice } from './ui'
 import { HistoryDialog, type Change } from './History'
 import { ResearchBar } from './Research'
-import { runLink, stored, viewQuery } from './study'
+import { openProbe, runLink, stored, viewQuery, type ProbePosition } from './study'
 import { clearDraft } from './Builder'
 const Profit = lazy(() => import('./Profit'))
 const Simulation = lazy(() => import('./Simulation'))
+const Probe = lazy(() => import('./Probe'))
 const Analysis = lazy(() => import('./Analysis'))
 
 export function NetworkPreview({ data, dark = false }: { data: Dict; dark?: boolean }) {
@@ -604,24 +606,33 @@ export function RunPage({
   create: Create
 }) {
   const [details, setDetails] = useState(false)
+  const [probePosition, setProbePosition] = useState<ProbePosition>()
   const inProfit = tab === 'profit'
+  const inProbe = tab === 'probe'
   const inAnalysis = tab === 'analysis' || tab === 'compare'
   function displayRun(id: string) {
     const next = exp.runs.find((r) => r.id === id)
     if (!next || id === run.id) return
-    if (next.seed !== run.seed) {
+    if (next.seed !== run.seed && !inProbe) {
       select(id, tab)
       return
     }
-    if (!inAnalysis && !inProfit) {
+    if (!inAnalysis && !inProfit && !inProbe) {
       const current = stored('replay/' + run.id)
       if (current.position != null)
         sessionStorage.setItem('replay/' + id, JSON.stringify({ ...current, follow: false }))
     }
     const query = viewQuery()
+    if (inProbe && probePosition) {
+      query.set('batch', probePosition.batch)
+      query.set('platform', probePosition.platform)
+      if (probePosition.parcel && next.seed === run.seed) query.set('parcel', probePosition.parcel)
+    }
+    if (next.seed !== run.seed) query.delete('pins')
     if (!view) {
       const pins = JSON.parse(query.get('pins') || '{}')
       for (const attempt of [run, next]) {
+        if (attempt.seed !== next.seed) continue
         const others = exp.runs.filter((r) => r.seed === attempt.seed && r.algorithm === attempt.algorithm)
         if (others.length > 1) pins[attempt.algorithm] = attempt.id
       }
@@ -652,9 +663,13 @@ export function RunPage({
       <div className="run-head between">
         <div className="row">
           <div className="tabs">
-            <button aria-pressed={!inAnalysis && !inProfit} onClick={() => select(run.id)}>
+            <button aria-pressed={!inAnalysis && !inProfit && !inProbe} onClick={() => select(run.id)}>
               <CirclePlay />
               Simulation
+            </button>
+            <button aria-pressed={inProbe} onClick={() => !inProbe && openProbe(run, exp.id)}>
+              <GitFork />
+              Probe
             </button>
             <button aria-pressed={inAnalysis} onClick={() => select(run.id, 'analysis')}>
               <ChartNoAxesCombined />
@@ -664,6 +679,7 @@ export function RunPage({
               OP gap
             </button>
           </div>
+          {inProbe && <small>Reference run</small>}
           <select aria-label="Displayed run" value={run.id} onChange={(e) => displayRun(e.target.value)}>
             {exp.runs.map((r, i) => (
               <option key={r.id} value={r.id}>
@@ -783,7 +799,9 @@ export function RunPage({
         <div className="panel empty">Results are available after a successful run.</div>
       ) : (
         <Suspense fallback={<Loading />}>
-          {inProfit ? (
+          {inProbe ? (
+            <Probe key={location.hash} experiment={exp} run={run} onPosition={setProbePosition} />
+          ) : inProfit ? (
             <Profit key={run.id} experiment={exp} run={run} />
           ) : inAnalysis ? (
             <Analysis

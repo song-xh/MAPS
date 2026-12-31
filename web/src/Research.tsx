@@ -172,7 +172,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
           </>
         )}
       </div>
-      {!editing && (
+      {!editing && tab !== 'probe' && (
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -300,7 +300,8 @@ export function SavedEvidence({ id, children }: { id: string; children: (v: Dict
       if (value) sessionStorage.setItem(key, JSON.stringify(value))
       else sessionStorage.removeItem(key)
     }
-    positionReplay(v.run_id, new URLSearchParams(location.hash.split('?')[1]))
+    const [route, search] = location.hash.split('?')
+    if (route.endsWith('/simulation')) positionReplay(route.split('/')[1], new URLSearchParams(search))
     setReady(true)
   }, [query.data, ready])
   if (query.error) return <ErrorNotice error={query.error} />

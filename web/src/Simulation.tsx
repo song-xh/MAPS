@@ -122,6 +122,14 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
     (f) => f.batch === frameNo && (!point || f.decision_time_s === point.decision_time_s),
   )
   const decisionTime = point?.decision_time_s ?? frame?.decision_time_s
+  const platform =
+    selection?.kind === 'platform'
+      ? selection.id
+      : selection?.kind === 'parcel'
+        ? shared.data?.catalog[selection.id]?.origin
+        : selection?.kind === 'courier'
+          ? frame?.before.vehicles[selection.id]?.platform
+          : undefined
   const watching = follow && running
   const reconnecting = trajectory.isPaused || trajectory.isRefetchError
   useEffect(() => {
@@ -130,6 +138,8 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
         saveKey,
         JSON.stringify({
           position: cursor,
+          physical_batch: frameNo,
+          platform,
           decision_time_s: decisionTime,
           follow: watching,
           selection,
@@ -140,6 +150,8 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   }, [
     saveKey,
     cursor,
+    frameNo,
+    platform,
     decisionTime,
     count,
     watching,
