@@ -68,12 +68,12 @@
 .case-finder > svg {
   color: var(--blue);
 }
-.case-finder select {
+.op-page .case-finder select {
   max-width: 100%;
   min-width: 0;
   font-size: 12px;
 }
-.case-finder select:nth-of-type(2) {
+.op-page .case-finder select:nth-of-type(2) {
   flex: 1 1 270px;
   max-width: min(100%, 470px);
 }
