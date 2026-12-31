@@ -1,0 +1,62 @@
+# From a profit gap to two verified histories
+
+In a new four-method Haikou experiment, two pickups account for **79.61%** of the signed MRA minus Greedy profit gap. On one of them, the two methods choose different actions in the recorded runs and agree under each of two fixed histories. A reproducible synthetic case gives the opposite result.
+
+## Open a study
+
+In **Experiments → Investigate a question**, enter “Can the same pickup lead to a different decision when we hold the history fixed?” Keep full-platform evaluation. For a public trial use **Test an alternative decision**. For Haikou use the [daily source workflow](../docs/order-lineage.md) and the directed city graph. The local run used the full registered 31-file dataset with a short sample.
+
+| Control | Haikou setting |
+| --- | --- |
+| Allocation | Both platforms use May 8, 2017, split by weight 60 to 40. Partition seed 42, sample and run seed 11. |
+| Input | Asia/Shanghai, arrival in column 2, GCJ-02 to EPSG:4326, 1,000 m limit. Import seed 42, pickup probability 0.7, generated fare and capacity. |
+| Workload | 09:00–09:20 arrivals, 10 pickups and 2 drop-offs per platform. Deadline 720 s, step 20 s. Evaluation ends at 09:32 after 96 batches. |
+| Supply | 5 couriers per platform, 30 units each, 36 km/h, 4 km service radius, sharing rate 0.3. |
+| Methods | Greedy with `pool-random`, MRA, ImpGTA and rule-based RL-CAPA. Keep the last method in its own payment group. ImpGTA can inspect future orders. |
+
+Review the parameters, run all four methods and open **Analysis**. Drag from batch 11 through 41 to select [09:03:20, 09:13:40). Return to the full window before opening **OP gap**. Use Greedy as the baseline for random pool with fixed payment.
+
+## Follow the money and the clock
+
+The new runs recorded 209.3918 OP for Greedy, 185.9856 for MRA and 209.3918 each for ImpGTA and rule-based RL-CAPA. Subtract unrounded amounts. MRA minus Greedy totals **−23.4063**. Grouping by earning platform gives −19.9071 for P1 and −3.4992 for P2. Grouping by order gives the decomposition below. These are two views of one ledger.
+
+| Order | Greedy | MRA | Signed contribution |
+| --- | --- | --- | ---: |
+| P1 #10 | Local B59, collected B78 | Released B59, expired B94 | −9.9978 |
+| P1 #07 | Local B41, collected B57 | Released B41, expired B76 | −8.6359 |
+| Other orders | | | −4.7726 |
+
+Use **Largest absolute contribution → Show first** for #10, then **Next order** for #07. Open **Order source and preparation**. The selected order came from row 6477 of `order_20170508`, 47.528 m from the matched road node. Its fare was generated as 10.31, with a five-unit load.
+
+Choose **Different actions · same selected OP** for P2 #03, also the first pool divergence. Greedy releases and commits at B9, with pickup at B15. RL-CAPA waits at B9, commits at B14 and collects at B20. Both credit 7.5460 to the origin and 2.5560 to the serving platform, including the 3.2340 transfer exactly once on each side. The order yields 10.1020 in both runs. The payment mechanisms differ.
+
+## Challenge the interpretation
+
+In **Simulation**, locate P1 #07 at B41. Select a map method and inspect the four decision columns. In **Compare reads**, run all four questions. Open **Explain OP gap → Probe this decision**. Use **One batch · platform policy**, target P1, allow future access for the method that requires it, and save a trial with Greedy as the reference. Repeat with MRA as the reference. Each trial verifies the preceding 40 batches and reproduces the original batch before applying the alternative.
+
+| Compared input | Greedy action | MRA action | Whole-batch OP for each |
+| --- | --- | --- | ---: |
+| Greedy history | LOCAL | LOCAL | 8.6359 |
+| MRA history | RELEASE | RELEASE | 0.0000 |
+
+**Compare courier inputs** shows courier 1 with 30 free units and no stops on the Greedy history. On the MRA history the same courier has 24 free units, one stop and 2.163 km remaining on the current leg. The trial substitutes P1's policy and local matcher. Other platforms and the cooperation rule stay fixed.
+
+Return to **OP gap → Disagreement disappears in both probes → Open verified pair**. Save the pair in **Question & findings**. Reopen its link in another browser and switch languages. The acceptance run added a third trial for the same pickup and batch. A new browser reopened the original Greedy and MRA histories in their saved order. The two outcome links led back to Greedy B57 and MRA B76 respectively.
+
+## Audit the package
+
+Extract **Evidence ZIP** into another directory. Disconnect the browser and open `index.html`, then `histories.html` and `ledger.html`. Follow the run and assignment references into `events.jsonl` and `ledger.csv`. The package contains selected evidence. Use each original run's full event stream for an independent system total.
+
+For the Haikou acceptance run, four indexed queries agreed with scans. The first divergence, order history, assignment and receipts, and OP window are checked separately in `queries.json`. See [query measurements](../docs/probe-performance.md) for build and reuse costs. Independent reconstruction matched the API and export across 768 platform ledger entries, 96 order totals and 57 events for the three highlighted orders. Sum the four utility components in each `ledger_delta`. Order credits explain this total. Receipts document later execution without adding profit.
+
+For a self-contained rerun, extract the public synthetic package and run from the project root with a new output directory.
+
+```sh
+python -m mpcs experiment --spec public-offline/experiment.json --output output/public-repeat
+```
+
+The public study used four platforms with ten pickups and two couriers each, seed 11. The clean rerun recovered Greedy 584.75 and MRA 598.50. At B2 on P1 #04, Greedy releases and MRA chooses local dispatch under **both** histories. This contrast can be inspected without access to city assets.
+
+## Interpretation
+
+These are short functional examples with a single seed. Haikou trips are adapted into logistics tasks. Full Haikou reruns need the compatible local dataset and graph. The one-batch results establish how an action changes under two observed histories. They cannot establish the effect of a single courier attribute or predict profit over the rest of the run. For an input sensitivity experiment, compare [reviewed versions](../docs/order-lineage.md) and check the sampled rows and initial fleets.
