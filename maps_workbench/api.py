@@ -28,6 +28,8 @@ from . import (
     replay,
     runs,
     study,
+    training,
+    training_api,
     trajectory,
 )
 from .spec import ExperimentSpec, resolve
@@ -54,6 +56,8 @@ app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
 app.include_router(contrasts.router)
 app.include_router(study.router)
+app.include_router(training_api.router)
+app.add_exception_handler(training.TrainingError, training_api.invalid)
 app.include_router(probes.router)
 app.include_router(trajectory.router)
 app.include_router(profit.router)
@@ -115,13 +119,7 @@ def dataset_days(key: str) -> list[dict]:
 
 @app.get("/api/datasets/{key}/profile")
 def dataset_profile(key: str) -> dict:
-    import json
-
-    dataset = dataset_detail(key)
-    path = home() / "assets" / key / "profile.json"
-    if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {k: dataset.get(k) for k in ("stats", "days", "fields", "mapping", "generated", "bounds")}
+    return assets.dataset_profile(home(), key)
 
 
 @app.post("/api/scenarios/availability")
@@ -240,6 +238,9 @@ def remove(key: str):
         for r in exp["runs"]
         for s in (r["settings"],)
     )
+    if training.referenced(home(), key):
+        raise ValueError("This version is referenced by a training job.")
+    used = used or any(m.get('plugin_id') == key for m in assets.list_assets(home(), 'models'))
     assets.remove(home(), key, used)
     return {"removed": key}
 
