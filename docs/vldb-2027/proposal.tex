@@ -1,0 +1,483 @@
+\documentclass[sigconf, nonacm]{acmart}
+\usepackage{pvldb}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\definecolor{inkblue}{HTML}{1A4878}
+\definecolor{seagreen}{HTML}{006656}
+\definecolor{ochre}{HTML}{89410B}
+\newcommand{\action}[1]{\textsf{\textbf{#1}}}
+\newcommand{\sample}[2]{\mbox{P#1\,\##2}}
+\newcommand{\op}{\mathrm{OP}}
+\renewcommand\vldbdoi{XX.XX/XXX.XX}
+\renewcommand\vldbpages{XXX-XXX}
+\renewcommand\vldbavailabilityurl{}
+
+\begin{document}
+\title{MAPS: Tracing Profit Gaps and Replaying Dispatch Decisions Across Platforms}
+\author{Author names pending}
+\affiliation{\institution{Affiliations pending}\city{}\country{}}
+
+\begin{abstract}
+Two dispatch methods disagree about a pickup. One sends a courier
+and earns 8.6359, while the other releases the order and it expires.
+Would the methods still disagree if they saw the same fleet?
+In a short simulation derived from Haikou trips, both choose local
+service on one recorded history and both release on the other.
+MAPS lets visitors discover and test such explanations. They select
+a signed contribution to an operating profit (OP) gap, trace it through the two
+platforms' accounts and a later receipt, and execute one batch on
+each verified history. A comparison of scans with indexed reads
+exposes the work behind each answer. A saved finding identifies
+the exact runs and trials, so a second visitor can inspect the same
+evidence after new attempts arrive.
+\end{abstract}
+\maketitle
+\vldbtopmatter
+
+\section{From a profit gap to a question}
+
+A platform can serve its own pickup, offer it to a shared pool, or
+defer its decision. An earlier choice can occupy a courier that
+another pickup will need. A policy comparison therefore mixes two
+effects. Each method decides how to respond to its inputs and, over
+time, helps determine which inputs it will see. Identical initial
+workloads leave this distinction unresolved.
+
+Consider the two runs in Figure~\ref{fig:histories}. Greedy and MRA
+use the same cooperation mechanism. Their recorded actions at
+batch~41 suggest that MRA prefers to offer this pickup to another
+platform. We invite a visitor to predict the two missing cells before
+revealing them. Replaying the Greedy history gives MRA a feasible
+local choice. Replaying the MRA history induces Greedy to release
+the same pickup. Within each history the two methods agree on
+both the action and the batch profit. A policy preference alone is
+an inadequate explanation of this particular pair of decisions.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm, font=\small\sffamily]
+\node[anchor=west,font=\footnotesize\sffamily\bfseries] at (0,0) {OPENING STATE};
+\node[font=\small\sffamily\bfseries] at (3.72,0) {Greedy};
+\node[font=\small\sffamily\bfseries] at (6.55,0) {MRA};
+\foreach \x/\y/\a/\b/\c in {3.72/-0.81/LOCAL/8.6359/inkblue,6.55/-0.81/LOCAL/8.6359/inkblue,
+3.72/-2.17/RELEASE/0.0000/seagreen,6.55/-2.17/RELEASE/0.0000/seagreen}{
+\fill[fill=\c!8,rounded corners=2pt] (\x-1.32,\y-.6) rectangle (\x+1.32,\y+.6);
+\node[font=\small\sffamily\bfseries,text=\c] at (\x,\y+.19) {\a};
+\node[text=\c] at (\x,\y-.21) {OP \b};
+}
+\foreach \x/\y in {3.72/-0.81,6.55/-2.17}{
+\draw[black!80,rounded corners=2pt,line width=.8pt] (\x-1.32,\y-.6) rectangle (\x+1.32,\y+.6);}
+\node[anchor=west,align=left] at (0,-.81) {\textbf{Greedy}\\30/30 free\\0 stops};
+\node[anchor=west,align=left] at (0,-2.17) {\textbf{MRA}\\24/30 free\\1 stop};
+\end{tikzpicture}
+\caption{Batch 41, \sample{1}{07}. Rows fix the history, columns
+select the local algorithm. Outlined cells reproduce the original
+trials. Capacity and stops refer to the same P1 courier. OP covers
+the entire batch.}
+\Description{Greedy and MRA both choose local on the Greedy history
+and both release on the MRA history.}
+\label{fig:histories}
+\end{figure}
+
+\paragraph{Related demonstrations.}
+Jargo~\cite{jargo} represents ridesharing routes and schedules
+as relations. Its users can investigate the effects of traffic and
+algorithm throughput on service quality. AMRAS~\cite{amras}
+connects time windows, tasks, workers and the learning process of
+a spatial crowdsourcing model. MAPS focuses on a different unit
+of investigation. A visitor follows a particular order across
+independent method executions, joins its origin and serving accounts
+to a later physical outcome, and then selects the history on which
+to execute each candidate. The important interaction is the ability
+to challenge an explanation while keeping its original evidence
+available.
+
+\paragraph{Setting.}
+Our main example uses a local adaptation of trips from Haikou
+on May~8, 2017 into logistics tasks. The workload contains 24 orders
+on two platforms, sampled with experiment seed~11. Orders arrive
+from 09:00 to 09:20. Evaluation continues to 09:32, for 96 batches
+of 20 seconds each. Each method receives the same sampled orders
+and initial fleet. Monetary values below use the simulator's ledger
+units. A separate synthetic example lets visitors edit a workload
+and run the investigation without city data.
+
+\section{How MAPS connects the evidence}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm, font=\small\sffamily,
+  unit/.style={align=left,rounded corners=3pt,inner sep=6pt,minimum height=1.65cm,text width=3.2cm},
+  path/.style={-{Stealth[length=2mm]},line width=.7pt,draw=black!65}]
+\node[unit,fill=inkblue!8] (a) at (0,0)
+  {\textbf{Experiment}\\Versioned inputs\\Methods and seeds};
+\node[unit,fill=inkblue!8] (b) at (4.35,0)
+  {\textbf{Independent runs}\\Replay blocks\\Events and ledger};
+\node[unit,fill=seagreen!9] (c) at (8.70,0)
+  {\textbf{Evidence queries}\\Time and order joins\\Assignment and OP};
+\node[unit,fill=seagreen!9] (d) at (13.05,0)
+  {\textbf{Workbench}\\Map and action matrix\\Order contributions};
+\draw[path] (a) -- (b);
+\draw[path] (b) -- (c);
+\draw[path] (c) -- (d);
+\node[unit,fill=ochre!9] (e) at (4.35,-2.5)
+  {\textbf{Isolated replay}\\Verify prior frames\\Reproduce the batch};
+\node[unit,fill=ochre!9] (f) at (8.70,-2.5)
+  {\textbf{Trial records}\\Local interventions\\Separate outcomes};
+\node[unit,fill=seagreen!9] (g) at (13.05,-2.5)
+  {\textbf{Saved finding}\\Ordered trial IDs\\Offline evidence};
+\node[unit,fill=black!5] (h) at (0,-2.5)
+  {\textbf{Run snapshot}\\Scenario, versions\\Random seeds};
+\draw[path] (a) -- (h);
+\draw[path] (h) -- (e);
+\draw[path] (b) -- (e);
+\draw[path] (e) -- (f);
+\draw[path] (f) -- (g);
+\draw[path] (d) -- (g);
+\draw[path] (f.north) -- (c.south);
+\end{tikzpicture}
+\caption{A run publishes the physical record once. The upper path retrieves recorded evidence. The lower path reconstructs a selected
+decision and stores isolated trials. The workbench compares their actions while retaining the original ledger for run statistics.}
+\Description{Separate paths for recording and isolated replay lead to a query interface and a saved finding.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Align the right objects}
+
+An experiment specifies a scenario, evaluation profile, candidate
+methods and seeds. Each execution has a distinct run identifier,
+including retries. The browser displays one trajectory on a map
+and aligns the selected attempts in a decision matrix. Within an
+experiment and seed, the join key is physical decision time and
+scenario parcel identity. Recorded source attributes expose
+conflicting identities. Short labels such as \sample{1}{07} help
+the reader navigate the table. Links carry the full identifier.
+
+Each method can return \action{LOCAL}, \action{RELEASE} or
+\action{WAIT} for a pending pickup. The matrix also represents
+orders that have already been assigned, remain in the shared pool,
+or have no published decision. A divergence requires two distinct
+observed actions. In particular, an empty cell cannot turn an
+earlier assignment into a new decision to wait. The visitor can
+change the map's method without losing the other columns.
+
+For aggregate comparisons MAPS groups runs by evaluation profile,
+target platform where applicable, and effective cooperation
+mechanism. It checks the common seeds, sampled orders and initial
+fleets. For each retained seed, it subtracts the selected group
+baseline before averaging differences. Visitors can still compare
+recorded actions across groups. The interface identifies this as
+a descriptive comparison.
+
+\subsection{Account for a pickup once}
+
+The origin platform owns a parcel throughout its lifetime. A
+different platform can supply the courier and receive a payment.
+A commitment produces an assignment identifier within its run.
+MAPS joins the commitment and later receipts on this identifier
+and keeps physical event time separate from posting time. For a
+cross-platform service, the amount transferred reduces the origin's
+return and increases the serving platform's return. It cancels in
+the sum across both accounts. The pickup receipt can confirm the
+terms several batches later.
+
+Let $c_r(o,p,t)$ be the recorded profit attributed to order $o$
+and earning platform $p$ in decision batch $t$ of run $r$. Let
+$u_r(p,t)$ collect amounts that lack an order link. Given a
+half-open interval $W$ of decision times and a platform set $P$,
+the reconciliation target is
+\begin{equation}
+ \op_r(P,W)=
+ \sum_{p\in P,\, t\in W}\left(\sum_o c_r(o,p,t)+u_r(p,t)\right).
+ \label{eq:ledger}
+\end{equation}
+MAPS compares this total with the corresponding ledger increments.
+The visitor can group the difference between runs by order or
+by platform. Each grouping recovers the same total. A separate
+diagnostic identifies missing evidence or an unexplained residual.
+The receipt view shows what happened to the order even when the
+receipt falls beyond the accounting window.
+
+\subsection{Read the history at two levels}
+
+The architecture in Figure~\ref{fig:arch} separates persistent
+observations from derived query data. SQLite holds the experiment
+designs, run metadata and saved references. Each run directory
+contains the scenario snapshot, shared catalog, compressed replay
+blocks and event lines. Sealed blocks cover ten physical frames at
+a time. Readers consult the published tail directly during execution.
+
+To find the first disagreement, a reader projects method states,
+pool actions and parcel identities across the selected runs. It
+can omit geometry and route details. For a selected order, a
+directory maps parcel and assignment identifiers to blocks that
+may contain its events. The reader opens those original blocks
+for the timeline or the two sides of a settlement. To check a
+time interval, separate partitions retain the postings by decision
+batch and platform. The reader selects overlapping partitions and
+applies the exact time bounds inside them. A missing derived
+partition can be rebuilt from the recording. A missing source
+block leaves a visible gap.
+
+The source panel extends the lookup to the imported row. The
+distinction between a source location and a derivation follows
+a basic concern of data provenance~\cite{provenance}. An imported
+identifier may repeat. MAPS uses dataset version, file or table
+and source row to locate the record, then reports field mappings,
+generated attributes and road-node placement. This lets a visitor
+trace a fare back to the input or the rule that supplied it.
+
+\subsection{Execute a verified alternative}
+
+A visitor selects a completed run, platform, batch and pickup.
+An isolated process reconstructs the episode from its snapshot.
+It replays earlier frames and checks the catalog, clock, orders,
+fleet and routes, decisions, movements, receipts and ledger against
+the published execution. Before running an alternative, it also
+reproduces the original batch. A mismatch stops the trial at the
+affected boundary. Methods that require unavailable private history
+or disallowed future orders carry an explicit reason.
+
+Every branch starts from the verified decision boundary. The
+implementation shares prepared road data across episodes and
+keeps route caches, policy state, random streams and ledgers local
+to each episode. An independent algorithm brings its pool policy
+and local matcher to the selected platform. The other platforms
+keep their policies, and cooperation follows the same mechanism.
+A mixed lineup can keep its shared local matcher. An action-only
+trial freezes the clock. The batch mode used here advances exactly
+one physical frame and stores its own events and ledger.
+
+The two-history table aligns supported methods by their actual
+attempts. It requires matching decision time, platform, parcel
+attributes, effective mechanism and access permissions. It also
+checks that each column refers to the same recorded action for
+that method on its own run. The original trajectories supply the
+diagonal observations in Figure~\ref{fig:histories}. The off-diagonal
+entries come from executing the other method at each boundary.
+Neither trial enters the experiment's population of runs.
+
+\section{What visitors do}
+
+\subsection{Choose an order and predict its outcome}
+
+Visitors begin with \emph{Investigate a question}. They can open
+a completed experiment or edit the synthetic design with four
+platforms, 40 pickups and two methods under a shared fixed-payment
+mechanism. They can also choose their own seed, dataset, road
+network and compatible methods. The Haikou session starts with
+a choice between the largest contribution and the earliest
+divergence. Each selection opens an actual order that remains
+selected while the visitor changes views.
+
+\paragraph{Start from the money.}
+In \emph{OP gap}, visitors select Greedy as the group baseline
+and inspect the MRA difference. Table~\ref{tab:amount} shows
+two ways to recover the signed total. Two P1 orders account for
+79.61\% of the net gap. A visitor who selects the largest one sees
+Greedy collect \sample{1}{10} in batch~78 and the order expire
+under MRA in batch~94. Selecting \sample{1}{07} instead reveals a
+local commitment at batch~41 followed by collection at batch~57
+under Greedy. MRA releases it and the order expires in batch~76.
+Each outcome is a link into the corresponding trajectory.
+
+\begin{table}[t]
+\caption{Two decompositions of MRA minus Greedy, Haikou seed 11.
+Differences use unrounded ledger values.}
+\label{tab:amount}
+\centering
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrlr@{}}
+\toprule
+Order & $\Delta\op$ & Earning platform & $\Delta\op$\\
+\midrule
+\sample{1}{10}&$-9.9978$ & P1 & $-19.9071$\\
+\sample{1}{07}&$-8.6359$ & P2 & $-3.4992$\\
+Other orders&$-4.7726$ & & \\
+\midrule
+Total & $-23.4063$ & Total & $-23.4063$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Visitors can test when the system recognizes these earnings. They
+drag the right boundary of the accounting window to 09:13:20,
+the start of batch~41. This removes the commitment from the
+amount in Equation~\ref{eq:ledger}. The later collection is still
+a fact about the selected order. Extending the interval by one
+batch includes the posting again.
+
+\paragraph{Start from the clock.}
+Which order led the methods to disagree first? At 09:02:40 the
+matrix highlights \sample{2}{03}. Greedy releases the order, as
+do MRA and ImpGTA. The rule-based RL-CAPA implementation waits.
+Visitors inspect the two assignments and the later receipts in
+Figure~\ref{fig:clock}. Despite the delay, each trajectory earns
+10.1020 on this order. The transfer is 3.234 in each case. The
+two cooperation mechanisms differ, so the comparison illustrates
+how action and accounting can diverge across trajectories.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=.47cm,y=1cm,font=\footnotesize\sffamily]
+\foreach \b in {9,14,15,20}{
+  \draw[black!17] (\b,0.02)--(\b,1.85);
+  \node at (\b,-.24) {\b};}
+\node[anchor=east] at (8.4,1.38) {\textbf{Greedy}};
+\node[anchor=east] at (8.4,.43) {\textbf{RL-CAPA}};
+\draw[inkblue,line width=1.4pt] (9,1.38)--(15,1.38);
+\draw[ochre,densely dashed,line width=1pt] (9,.43)--(14,.43);
+\draw[seagreen,line width=1.4pt] (14,.43)--(20,.43);
+\fill[inkblue] (9,1.38) circle (2.2pt);
+\fill[seagreen] (14,.43) circle (2.2pt);
+\draw[inkblue,fill=white,line width=1pt] (15,1.38) circle (2.2pt);
+\draw[seagreen,fill=white,line width=1pt] (20,.43) circle (2.2pt);
+\node[above,inkblue] at (10.1,1.46) {Commit};
+\node[above,inkblue] at (15,1.46) {Pickup};
+\node[above,ochre] at (10,.51) {Wait};
+\node[above,seagreen] at (14,.51) {Commit};
+\node[above,seagreen] at (20,.51) {Pickup};
+\node[anchor=east] at (8.4,-.24) {Batch};
+\end{tikzpicture}
+\caption{Two ways to earn 10.1020 on \sample{2}{03}. Each solid
+segment links one commitment with its later pickup. The dashed
+segment marks deferred service.}
+\Description{Greedy commits in batch 9 and collects in batch 15.
+RL-CAPA commits in batch 14 and collects in batch 20.}
+\label{fig:clock}
+\end{figure}
+
+\subsection{Switch histories before judging a policy}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth,trim=222bp 165bp 14bp 158bp,clip]{public-trial.png}
+\caption{The synthetic session. A visitor selects a reference run, batch, platform and trial scope.
+The policy table identifies the candidate attempts and the history and future orders each method can use.}
+\Description{The workbench shows Greedy as the reference for platform P1 at batch 2, pickup 04, and MRA as the alternative.}
+\label{fig:trial}
+\end{figure*}
+
+Visitors return to the comparison within one mechanism and
+choose \sample{1}{07}. They predict whether MRA will release on
+the Greedy history, then open \emph{Probe} and select a one-batch
+platform policy trial. They can inspect an existing result or
+execute a new branch. They repeat the operation with MRA as the
+reference. Each report identifies the 40 verified prior batches
+and the checks on the original batch.
+
+Visitors can swap the order of the histories, inspect the same
+courier and challenge their initial explanation. P1's first courier
+has all 30 capacity units free and no stops on the Greedy history.
+On the MRA history, the courier carries one order, has 24 units
+free and one stop, and has 2.163~km left on the current leg.
+The result suggests a follow-up experiment. A visitor can vary
+fleet supply under a fixed design, repeat complete runs on common
+seeds and inspect paired changes. The one-batch results remain
+separate.
+
+\paragraph{Can a disagreement survive the same test?}
+In the synthetic session (Figure~\ref{fig:trial}), the visitor
+selects seed~11 and \sample{1}{04} in batch~2. With the Greedy
+history fixed, Greedy releases the pickup and MRA chooses local
+service. The respective batch totals are 269.95 and 284.85.
+The difference of 14.90 covers all postings in that step.
+Visitors can open the branch assignments to see which orders
+contributed. This case gives the audience a concrete alternative
+to the agreement in Figure~\ref{fig:histories}.
+
+\subsection{Hand the evidence to another visitor}
+
+A visitor saves the question, interpretation, run set, seed, group
+baselines, selected batch and order, trial scope and two ordered
+trial identifiers. A second visitor creates another trial for the
+same batch and opens the shared link in a fresh browser. The table
+still cites the original pair. If one record becomes unavailable,
+the finding identifies the missing reference.
+
+The visitor can also extract an evidence archive and open its
+English HTML report without a running service. Relative links
+connect the ledger, ordered history table, selected original
+events with line numbers, source references and query statistics.
+The archive carries a design for re-execution and lists required
+external assets. The synthetic example uses the built-in workload
+and road generator. With a city import, the reader can inspect
+the exported evidence independently of access to the original
+source files.
+
+\section{Query results and costs}
+
+The comparison panel lets visitors ask what the server actually
+read. They can inspect answers, bytes, replay blocks, decoded
+partitions and elapsed query time for a scan and an indexed
+request. The first query compares the decision timeline across
+all four methods. Two point queries reconstruct the history and
+settlement of \sample{2}{03}. The fourth recomputes OP across all
+platforms from 09:02:40 inclusive to 09:06:00 exclusive. Its scan
+reads the original event and accounting records independently
+of the projected postings.
+
+\begin{table}[t]
+\caption{Server query time in milliseconds. Medians over three
+isolated copies of four 96-batch runs. Build includes the query.
+Open reads an existing index in a fresh process.}
+\label{tab:cost}
+\centering
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Query & Scan & Build & Open & Reuse\\
+\midrule
+First divergence & 345.5 & 221.8 & 205.5 & 9.3\\
+Order history & 242.5 & 189.1 & 39.9 & 15.5\\
+Assignment and receipts & 237.9 & 211.2 & 36.6 & 18.8\\
+Window OP & 141.2 & 129.6 & 41.7 & 2.2\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+On Windows, we scanned an isolated copy, built the index, opened
+it in a separate worker and repeated the query (Table~\ref{tab:cost}).
+The timer excludes process startup, HTTP transfer and rendering.
+The operating system file cache remained active. The four paths
+agreed on all answers in three repetitions.
+
+\paragraph{Where the work goes.}
+The first divergence scan read 40 replay blocks and shared input,
+1,255,872 bytes in all. Opening the index read 46,700 bytes and
+decoded 40 partitions. Reuse avoided file payload reads while
+still decoding those partitions. The order query narrowed the
+40 blocks to eight. The receipt query opened seven and still
+read 84,784 bytes on reuse because it retrieved detailed facts
+from the recording. Building that directory required reading
+40 blocks and reopening seven.
+
+Build time depends on the workload and cache state. An earlier
+single timeline measurement on the same size of Haikou case
+took 323.5~ms for construction plus the query, 100.7~ms for a
+scan and 7.4~ms for immediate reuse after construction. The
+cheaper choice depends on how often visitors return to the data.
+
+\paragraph{A cross-block check.}
+A separate Shanghai archive illustrates why checking only the
+commitment frame is insufficient. Platform P3 wins \sample{1}{283}
+at batch~48. The transfer is 3.30 and P1 earns 7.70. The confirmation
+is in batch~54, after the parcel has left the pending set and the
+reader has crossed a block boundary. Visitors can follow the
+receipt and verify that the attributed earnings appear only once.
+When an older commitment lacks an assignment identifier, the
+reader marks the parcel-based association.
+
+\section{Limitations}
+
+The examples test the system on a short adapted workload. They
+support neither an estimate of commercial returns nor a ranking
+of dispatch methods across cities. A history swap changes several
+inputs together. It cannot isolate the effect of one courier's
+load. A single batch measures immediate outcomes and cannot
+establish a full-run profit effect. Restoring an executable branch
+requires the original inputs, implementation and sufficient
+history. The archived reports remain useful when those resources
+are unavailable.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{proposal}
+\end{document}
