@@ -17,7 +17,9 @@ def _tables(data):
                              missing_methods=data["missing_methods"], missing_runs=data["missing_runs"])]
     for group in data["groups"]:
         stats, samples, summaries, platforms, parcels, credits, timeline, entries, events = ([] for _ in range(9))
-        name = f'{group["mechanism"]} · {group["mode"]}'
+        name = f'{group["mechanism"]} · {group["mode"].replace("_", " ")}'
+        if group["owner"]:
+            name += f' · {group["owner"]}'
         for method in group["methods"]:
             meta = {"method": method["algorithm"], "baseline": group["baseline"]}
             for metric, values in method["differences"].items():
@@ -77,6 +79,28 @@ def _cell(value):
     return "—" if value is None else escape(str(_text(value)))
 
 
+def _clock(second):
+    return f"{second // 3600:02d}:{second // 60 % 60:02d}:{second % 60:02d}"
+
+
+def _sample_table(group):
+    values = []
+    for method in group["methods"]:
+        if method["algorithm"] == group["baseline"]:
+            continue
+        samples = [s for s in method["samples"] if s["delta"]["profit"] is not None]
+        if not samples:
+            continue
+        changes = [s["delta"]["profit"] for s in samples]
+        note = " · Sign reversal" if min(changes) < 0 < max(changes) else ""
+        cells = " · ".join(f'Seed {s["seed"]} <b>{s["delta"]["profit"]:+.4f}</b>' for s in samples)
+        values.append(f'<p>{_cell(method["algorithm"])} · {cells} · Mean '
+                      f'<b>{method["differences"]["profit"]["mean"]:+.4f}</b> (n = {len(samples)}){note}</p>')
+    if not values:
+        return ""
+    return f'<h3>Full runs vs {_cell(group["baseline"])}</h3>' + "".join(values)
+
+
 def export_html(data, base_url):
     params = {"view": data["view"]} if data["view"] else {}
     params["pins"] = _text({r["algorithm"]: r["id"] for r in data["sources"] if r["seed"] == data["seed"]})
@@ -92,6 +116,8 @@ def export_html(data, base_url):
 <style>
 body{{font:14px/1.6 system-ui;color:#172b45;max-width:1240px;margin:3vw auto;padding:0 3vw}}
 h1{{font-size:30px;letter-spacing:-.04em;line-height:1.2}}h2{{font-size:17px;margin:24px 0 6px}}
+h3{{margin:0;font-size:14px}}aside{{background:#eef4ff;padding:14px 20px;margin:14px 0}}
+aside p{{margin:4px 0}}aside h2{{margin:0 0 8px;font-size:22px}}b{{color:#173f85}}
 p{{color:#495b73;max-width:105ch}}a{{color:#184fb8}}header{{border-top:4px solid #2057cb}}
 section{{overflow:auto;max-height:55vh}}table{{border-collapse:collapse;width:100%;font-size:13px}}
 td,th{{border-bottom:1px solid #dce3ea;padding:7px 12px;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}}
@@ -105,6 +131,11 @@ table{{table-layout:fixed;font-size:9px}}}}</style><body>
         html.append(f'<h2>{_cell(data["question"].get("text"))}</h2>')
     if data["notes"]:
         html.append(f'<p>Research notes · {_cell(data["notes"])}</p>')
+    scope = [f'{_clock(filters["start_s"])}–{_clock(filters["end_s"])} (end excluded)',
+             filters["platform"] or "All evaluated ledgers", filters["region"], filters["parcel_type"],
+             filters["status"], "Pool disagreements" if filters["divergent"] else "",
+             f'{len(data["parcels"])} of {data["sample_size"]} orders']
+    html.append("<p>" + " · ".join(_cell(v) for v in scope if v) + "</p>")
     for group in data["groups"]:
         results = []
         for m in group["methods"]:
@@ -112,9 +143,10 @@ table{{table-layout:fixed;font-size:9px}}}}</style><body>
             if gap is not None:
                 results.append(f'{_cell(m["algorithm"])} {gap:+.4f}')
         if results:
-            html.append(f'<h2>{", ".join(results)} OP vs {_cell(group["baseline"])}</h2>')
-    html.append(f"""<p>Decision window [{filters["start_s"]}, {filters["end_s"]}) in seconds since midnight.
-{len(data["parcels"])} of {data["sample_size"]} orders match the cohort. A platform filter selects its
+            html.append(f'<aside><h2>{", ".join(results)} OP vs {_cell(group["baseline"])}</h2>'
+                        f'{_sample_table(group)}</aside>')
+    html.append("""<details><summary>How to read these results</summary>
+<p>Times in tables are seconds since midnight. A platform filter selects its
 ledger. Region and type select origin orders. Status matches the final recorded outcome in any method.
 The divergence filter selects orders with a pool disagreement at any batch.</p>
 <p>Selected OP uses ledger increments, or linked credits when filtering orders. Ledger, attributed and
@@ -125,22 +157,28 @@ Accounting differences alone do not establish the effect of an earlier decision.
 <p>Full-run differences subtract the baseline on each common successful seed. SD and two-sided
 95% Student t intervals use those differences and require at least two seeds. Rates use fractions,
 times use seconds. A dash denotes unavailable data or a reference method. Event lines count from 1
-in the run’s events.jsonl. Select a batch to inspect its recorded facts in MAPS.</p>""")
+in the run’s events.jsonl. Select a batch to inspect its recorded facts in MAPS.</p></details>""")
     for section, rows in _tables(data):
         if not rows:
             continue
-        long = section.startswith(("Ledger entries", "Order events", "Run versions", "Decision batches"))
+        long = section.startswith(("Ledger entries", "Order events", "Run versions", "Decision batches",
+                                   "Selection", "Research question"))
         if long:
             html.append(f"<details><summary>{_cell(section)} · {len(rows)}</summary>")
         else:
             html.append(f"<h2>{_cell(section)}</h2>")
         html.append("<section><table><tr>")
-        html.extend(f"<th>{_cell(k.replace('_', ' ').capitalize())}</th>" for k in rows[0])
+        fields = sorted(rows[0], key=lambda k: k in ("run_id", "parcel_id", "assignment_id", "id"))
+        html.extend(f"<th>{_cell(k.replace('_', ' ').capitalize())}</th>" for k in fields)
         html.append("</tr>")
         for row in rows:
             html.append("<tr>")
-            for k in rows[0]:
+            for k in fields:
                 value = _cell(row[k])
+                if isinstance(row[k], float):
+                    value = f'<span title="{value}">{row[k]:.4f}</span>'
+                if k in ("run_id", "id"):
+                    value = f'<span title="{value}">{value[:8]}</span>'
                 if k == "batch" and row[k] is not None:
                     query = dict(**params, batch=row[k], stage=1 if row.get("event") == "decision" else 4)
                     if row.get("parcel_id"):

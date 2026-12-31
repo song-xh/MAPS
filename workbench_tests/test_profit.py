@@ -90,3 +90,11 @@ def test_paired_ledger_and_report(pair):
     assert incomplete["orders"][missing["parcel_id"]]["profit"] is None
     assert incomplete["diagnostics"] and any(e["differences"] for e in incomplete["entries"])
     assert incomplete["unattributed"] == 0
+
+    paths[1].with_name("shared.json.gz").unlink()
+    missing = client.get(url).raise_for_status().json()["groups"][0]
+    assert missing["seeds"] == [42]
+    assert "Order catalog unavailable" in missing["excluded"][0]["reasons"]
+    scope = missing["methods"][1]["scope"]
+    assert scope["orders"] == {} and scope["gap"] is None
+    assert scope["unattributed"] == pytest.approx(values[1])

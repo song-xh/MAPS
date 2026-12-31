@@ -6,7 +6,8 @@ from functools import lru_cache
 from math import fsum, isclose
 from pathlib import Path
 
-from . import replay
+from . import frame_index, replay, runs
+from .spec import TARGET
 
 COMPONENTS = {
     "local_profit": "local_utility_amount",
@@ -107,12 +108,24 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
 
 
 @lru_cache(maxsize=6)
-def _read(root: Path, key: str, modified: int):
-    shared = replay.shared(root, key)
-    meta, catalog = shared["meta"], shared["catalog"]
+def _read(root: Path, key: str, modified: tuple):
+    meta, catalog = frame_index.read_catalog(root, key)
+    if not meta and key.startswith("preset:"):
+        _, raw = replay._source(key)
+        meta = raw["meta"]
+    elif not meta:
+        run = runs.get_run(root, key)
+        settings, summary = run["settings"], run["summary"]
+        meta = {
+            "settings": settings, "analysis_end_s": summary["analysis_end_s"],
+            "platforms": list(summary["profit_by_platform"]),
+            "primary_platform": settings["primary_platform"] if settings["mode"] == TARGET else None,
+        }
     settings, owner = meta["settings"], meta["primary_platform"]
     end = meta["analysis_end_s"]
     platforms = [owner] if owner else meta["platforms"]
+    if owner:
+        catalog = {pid: p for pid, p in catalog.items() if p["origin"] == owner}
     orders = defaultdict(list)
     if key.startswith("preset:"):
         _, raw = replay._source(key)
@@ -131,10 +144,12 @@ def _read(root: Path, key: str, modified: int):
 def read_facts(root, run):
     key = run["id"]
     path = root / "runs" / key / "events.jsonl"
+    shared = path.with_name("shared.json.gz")
     if run.get("preset"):
         name = key.split(":")[1]
         path = replay.LATEST if name == "latest" else replay.PRESET_ROOT / name / "manifest.json.gz"
-    return _read(root, key, path.stat().st_mtime_ns if path.exists() else None)
+        shared = path if name == "latest" else path.with_name("shared.json.gz")
+    return _read(root, key, tuple(p.stat().st_mtime_ns if p.exists() else None for p in (path, shared)))
 
 
 def _aggregate(batches, catalog, platforms, legacy):
@@ -233,6 +248,8 @@ def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, l
 def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type=""):
     legacy = run.get("preset", False)
     catalog, frames, platforms, platform_order, first, limit, step, _ = read_facts(root, run)
+    if not catalog and run["summary"]["total"]:
+        raise ValueError("The order catalog is unavailable. Open OP gap to inspect the recorded ledger.")
     start = first if start_s is None else start_s
     end = limit if end_s is None else end_s
     if not first <= start < end <= limit or (start-first) % step or (end != limit and (end-first) % step):

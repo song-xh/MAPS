@@ -97,7 +97,10 @@ def _stored(source, part, stats):
     return json.loads(gzip.decompress(data))
 
 
-def _catalog(root, key, stats, scan):
+def read_catalog(root, key, stats=None, scan=False):
+    """Return the saved run metadata and parcel catalog without loading map geometry."""
+    if stats is None:
+        stats = Counter()
     directory = _directory(root, key)
     if key.startswith("preset:"):
         name, _ = replay._source(key)
@@ -185,7 +188,7 @@ def read_run(root: Path, run: dict, stats=None, scan=False, *, initial_only=Fals
         return result
     if stats is None:
         stats = Counter()
-    result.meta, result.catalog = _catalog(root, run["id"], stats, scan)
+    result.meta, result.catalog = read_catalog(root, run["id"], stats, scan)
     blocks = range((run["frames"] + CHUNK_FRAMES - 1) // CHUNK_FRAMES)
     if initial_only:
         blocks = [0]

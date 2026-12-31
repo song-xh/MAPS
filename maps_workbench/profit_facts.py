@@ -47,7 +47,10 @@ def ledger(root, run):
     catalog, frames, platforms, _, first, limit, step, events = read_facts(root, run)
     legacy = run.get("preset", False)
     diagnostics = []
-    complete = not legacy
+    missing_catalog = not catalog and run["summary"]["total"] > 0
+    complete = not legacy and not missing_catalog
+    if missing_catalog:
+        diagnostics.append("The order catalog is unavailable. Ledger amounts cannot be linked to orders.")
     if legacy:
         diagnostics.append("Saved batch ledger only. Order-level amounts are unavailable.")
     else:
@@ -56,11 +59,11 @@ def ledger(root, run):
                 diagnostics.append(f"Batch {index} has incomplete or duplicate ledger or timing events.")
                 complete = False
         assigned = sum(metric in ("local_count", "cross_count") for f in frames for _, metric in f["activity"])
-        if assigned != run["summary"]["assigned"]:
+        if not missing_catalog and assigned != run["summary"]["assigned"]:
             diagnostics.append("Assignments differ from the recorded pickup count.")
             complete = False
     orders, attributed = {}, defaultdict(Counter)
-    for pid, parcel in catalog.items():
+    for pid, parcel in catalog.items() if not legacy else ():
         item = _item(parcel, events.get(pid, []), platforms, complete)
         orders[pid] = item
         batch = item["batch"]
@@ -82,9 +85,11 @@ def ledger(root, run):
             if entry and not isclose(profit, entry["delta_profit"], abs_tol=1e-9):
                 diagnostics.append(f"Batch {batch} · {platform} ledger components differ from its OP increment.")
             # A target catalog omits drop-offs. Older records also lack individual delivery credits.
-            unattributed = profit if legacy else amounts["dropoff_profit"] if "dropoff_profit" not in linked else 0
+            unattributed = amounts["dropoff_profit"] if "dropoff_profit" not in linked else 0
             mismatches = {}
-            if not legacy:
+            if legacy or missing_catalog:
+                unattributed = profit
+            else:
                 for key, amount in amounts.items():
                     if key == "dropoff_profit" and key not in linked:
                         continue
@@ -110,7 +115,7 @@ def scope(facts, parcels, filters, restricted):
     entries = [e for e in facts["entries"] if e["platform"] in platforms
                and filters["start_s"] <= e["time_s"] < filters["end_s"]]
     by_key = {(e["batch"], e["platform"]): e for e in entries}
-    amounts = defaultdict(Counter)
+    amounts, missing = defaultdict(Counter), set()
     items = {}
     for pid in parcels:
         order = facts["orders"].get(pid)
@@ -125,9 +130,11 @@ def scope(facts, parcels, filters, restricted):
                 continue
             if platform in order["missing"] or not entry["covered"]:
                 unknown = True
+                missing.add((batch, platform))
             if (order["status"] == "delivered" and not order["credits"] and
                     entry["unattributed"] and facts["catalog"][pid]["origin"] == platform):
                 unknown = True
+                missing.add((batch, platform))
         for platform, component, value, line in order["credits"]:
             entry = by_key.get((batch, platform))
             if not entry:
@@ -150,6 +157,8 @@ def scope(facts, parcels, filters, restricted):
         point = series.setdefault(b, {"time_s": e["time_s"], "batch": b, "delta": 0.0})
         point["delta"] += value
     incomplete = {e["batch"] for e in entries if not e["covered"]}
+    if restricted:
+        incomplete.update(batch for batch, _ in missing)
     unavailable = restricted and not facts["complete"]
     cumulative = 0.0
     for point in series.values():
@@ -162,8 +171,10 @@ def scope(facts, parcels, filters, restricted):
     rows = [dict(platform=p, **{k: totals[p][k] for k in columns}) for p in platforms]
     total = {k: fsum(row[k] for row in rows) for k in columns}
     for row in [*rows, total]:
-        if unavailable or any(not e["covered"] and row.get("platform", e["platform"]) == e["platform"]
-                              for e in entries):
+        if unavailable or any(
+            (not e["covered"] or restricted and (e["batch"], e["platform"]) in missing)
+            and row.get("platform", e["platform"]) == e["platform"] for e in entries
+        ):
             for k in (*COMPONENTS, "profit"):
                 row[k] = None
     return dict(**total, platforms=rows, orders=items, timeline=list(series.values()), entries=entries,
