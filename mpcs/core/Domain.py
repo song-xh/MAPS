@@ -1419,7 +1419,7 @@ class Assignment:
             assert self.frozen_fare_amount is not None
             assert self.frozen_travel_cost_amount is not None
             assert self.economics_contract_version is not None
-            _require_positive_finite(
+            _require_nonnegative_finite(
                 "frozen_fare_amount",
                 self.frozen_fare_amount,
             )
@@ -1610,8 +1610,7 @@ class OriginRLLossEvent:
         if self.event_type is RLLossEventType.LOCAL_EXECUTION_COST:
             if self.fare_amount is None or not isfinite(self.fare_amount):
                 raise ValueError("LOCAL RL event must carry its frozen fare")
-            if self.fare_amount <= 0:
-                raise ValueError("LOCAL RL event fare must be positive")
+            _require_nonnegative_finite("LOCAL RL event fare", self.fare_amount)
         elif self.fare_amount is not None:
             raise ValueError("non-LOCAL RL event cannot carry a fare")
         if self.event_type in {
