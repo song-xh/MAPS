@@ -724,6 +724,25 @@ class LegacyGridReferenceBounds:
             raise ValueError("source_bounds must span longitude and latitude")
         object.__setattr__(self, "source_bounds", bounds)
 
+    @classmethod
+    def from_points(cls, points: Sequence[GeoPoint], *, trim: float = 0.0) -> LegacyGridReferenceBounds:
+        if not points:
+            raise ValueError("reference_points must be non-empty")
+        coordinates = np.array([(point.longitude_deg, point.latitude_deg) for point in points])
+        if trim:
+            lower, upper = np.quantile(coordinates, [trim, 1 - trim], axis=0)
+        else:
+            lower, upper = coordinates.min(axis=0), coordinates.max(axis=0)
+        return cls(reference_point_count=len(points), source_bounds=(*lower, *upper))
+
+    def service_bounds(self, inset_ratio: float) -> tuple[float, float, float, float]:
+        west, south, east, north = self.source_bounds
+        dx, dy = (east - west) * inset_ratio, (north - south) * inset_ratio
+        bounds = west + dx, south + dy, east - dx, north - dy
+        if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+            raise ValueError("inset_ratio leaves an empty Station service grid")
+        return bounds
+
 
 @dataclass(frozen=True, slots=True)
 class LegacyStationGridAudit:
@@ -798,36 +817,13 @@ def build_legacy_station_grid(
         raise ValueError(
             "provide exactly one of reference_points or reference_bounds"
         )
-    if reference_bounds is not None:
-        if not isinstance(reference_bounds, LegacyGridReferenceBounds):
-            raise TypeError("reference_bounds must be LegacyGridReferenceBounds")
-        reference_point_count = reference_bounds.reference_point_count
-        source_bounds = reference_bounds.source_bounds
-    else:
-        points = tuple(reference_points or ())
-        if not points:
-            raise ValueError("reference_points must be non-empty")
-        longitudes = [point.longitude_deg for point in points]
-        latitudes = [point.latitude_deg for point in points]
-        reference_point_count = len(points)
-        source_bounds = (
-            float(min(longitudes)),
-            float(min(latitudes)),
-            float(max(longitudes)),
-            float(max(latitudes)),
-        )
-    longitude_span = source_bounds[2] - source_bounds[0]
-    latitude_span = source_bounds[3] - source_bounds[1]
-    if longitude_span <= 0 or latitude_span <= 0:
-        raise ValueError("reference points must span longitude and latitude")
-    service_bounds = (
-        source_bounds[0] + longitude_span * inset_ratio,
-        source_bounds[1] + latitude_span * inset_ratio,
-        source_bounds[2] - longitude_span * inset_ratio,
-        source_bounds[3] - latitude_span * inset_ratio,
-    )
-    if service_bounds[0] >= service_bounds[2] or service_bounds[1] >= service_bounds[3]:
-        raise ValueError("inset_ratio leaves an empty Station service grid")
+    if reference_bounds is None:
+        reference_bounds = LegacyGridReferenceBounds.from_points(reference_points or ())
+    if not isinstance(reference_bounds, LegacyGridReferenceBounds):
+        raise TypeError("reference_bounds must be LegacyGridReferenceBounds")
+    reference_point_count = reference_bounds.reference_point_count
+    source_bounds = reference_bounds.source_bounds
+    service_bounds = reference_bounds.service_bounds(inset_ratio)
 
     longitude_edges = np.linspace(
         service_bounds[0],

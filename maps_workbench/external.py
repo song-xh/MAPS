@@ -128,16 +128,37 @@ def _parcel(row, regions, stations, deadline_s):
     )
 
 
-def prepare_external(settings: dict):
-    """Load the validated pair, sample per platform and initialize the shared fleet."""
-    path = Path(settings["dataset_path"]).resolve()
-    network = Path(settings["network_path"]).resolve()
+def _metadata(settings, path, network):
+    if settings.get("dataset_schema") == "parcel-v2":
+        return dict(schema="parcel-v2", timezone=settings["timezone"], seed=settings["seed"],
+                    window_start="00:00", window_end="24:00",
+                    max_distance_m=ExperimentConfig().dataset.max_map_match_distance_m)
     source = path / f"{settings['sources']['P1']}.parquet" if path.is_dir() else path
     metadata = json.loads(pq.read_schema(source).metadata[b"maps"])
     if network != Path(metadata["network_path"]):
         raise ValueError("Orders were matched to a different network. Reimport them for this network.")
     if settings.get("split", "test") != "test":
         raise ValueError("Imported orders are available for the test split only")
+    return metadata
+
+
+def _match_city_parcels(rows, crs, road):
+    from mpcs.core.TaskUtils import _gcj02_to_wgs84
+
+    points = []
+    for row in rows:
+        place = "origin" if row["parcel_type"] == "pickup" else "destination"
+        point = GeoPoint(longitude_deg=row[f"{place}_lon"], latitude_deg=row[f"{place}_lat"])
+        points.append(_gcj02_to_wgs84(point) if crs == "GCJ-02" else point)
+    for row, point, node in zip(rows, points, road.nearest_node_ids(points), strict=True):
+        row.update(longitude=point.longitude_deg, latitude=point.latitude_deg, road_node_id=node)
+
+
+def prepare_external(settings: dict):
+    """Load the validated pair, sample per platform and initialize the shared fleet."""
+    path = Path(settings["dataset_path"]).resolve()
+    network = Path(settings["network_path"]).resolve()
+    metadata = _metadata(settings, path, network)
     platforms = int(settings.get("platforms") or metadata["platforms"])
     if not settings.get("allocation") and platforms != metadata["platforms"]:
         raise ValueError(f"These orders require {platforms} platforms")
@@ -172,6 +193,8 @@ def prepare_external(settings: dict):
     capacity = int(settings.get("vehicle_capacity", config.ev.vehicle_capacity))
     road = load_road_network_artifact(network, source_cache_size=config.graph.shortest_path_source_cache_size)
     try:
+        if metadata["schema"] == "parcel-v2":
+            _match_city_parcels(rows, settings["order_crs"], road)
         regions, stations = _station_grid(road, config.stations.station_grid_parts - 1)
         count = len(regions.regions)
         config = replace(
@@ -211,7 +234,7 @@ def prepare_external(settings: dict):
             platform: [_parcel(row, regions, stations, deadline) for row in orders]
             for platform, orders in selected.items()
         }
-        split = DatasetSplit.TEST
+        split = DatasetSplit(settings.get("split", "test"))
         vehicles = _generate_initial_vehicles(
             config=config, station_index=stations,
             region_task_counts_by_platform={

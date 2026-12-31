@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Protocol
 
 import networkx as nx
-import numpy as np
 
 from mpcs.config import DatasetSplit, ExperimentConfig
 from mpcs.core.Domain import GeoPoint, Parcel, ParcelType, Station, VehicleSnapshot
@@ -320,35 +319,28 @@ class ParcelV2PreparationAdapter:
             raise
 
 
+def order_station_bounds(
+    config: ExperimentConfig,
+    reference_points: tuple[GeoPoint, ...],
+) -> LegacyGridReferenceBounds:
+    return LegacyGridReferenceBounds.from_points(
+        reference_points,
+        trim=0.01 if config.dataset.road_parser == "osm-shanghai-v1" else 0.0,
+    )
+
+
 def _build_order_station_grid(
     config: ExperimentConfig,
     road_network: RoadNetwork,
     reference_points: tuple[GeoPoint, ...],
 ) -> tuple[RegionIndex, StationIndex, LegacyStationGridAudit]:
-    if config.dataset.road_parser == "osm-shanghai-v1":
-        longitudes = np.asarray([point.longitude_deg for point in reference_points])
-        latitudes = np.asarray([point.latitude_deg for point in reference_points])
-        source_bounds = (
-            float(np.quantile(longitudes, 0.01)),
-            float(np.quantile(latitudes, 0.01)),
-            float(np.quantile(longitudes, 0.99)),
-            float(np.quantile(latitudes, 0.99)),
-        )
-        return build_legacy_station_grid(
-            road_network=road_network,
-            reference_bounds=LegacyGridReferenceBounds(
-                reference_point_count=len(reference_points), source_bounds=source_bounds
-            ),
-            parts=config.stations.station_grid_parts,
-            inset_ratio=config.stations.station_bounds_inset_ratio,
-            max_station_map_distance_m=None,
-        )
+    shanghai = config.dataset.road_parser == "osm-shanghai-v1"
     return build_legacy_station_grid(
         road_network=road_network,
-        reference_points=reference_points,
+        reference_bounds=order_station_bounds(config, reference_points),
         parts=config.stations.station_grid_parts,
         inset_ratio=config.stations.station_bounds_inset_ratio,
-        max_station_map_distance_m=config.dataset.max_map_match_distance_m,
+        max_station_map_distance_m=None if shanghai else config.dataset.max_map_match_distance_m,
     )
 
 

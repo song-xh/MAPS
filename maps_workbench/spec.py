@@ -44,8 +44,8 @@ class ScenarioConfig(BaseModel):
             self.vehicle_capacity = 3 if self.dataset == "synthetic" else arguments.VEHICLE_CAPACITY
         if self.window_start >= self.window_end:
             raise ValueError("Arrival window end must follow its start")
-        if self.window_end == "24:00" and self.dataset in {"synthetic", "chengdu", "shanghai", "shanghai16"}:
-            raise ValueError("Built-in scenarios must finish by 23:59")
+        if self.window_end == "24:00" and self.dataset == "synthetic":
+            raise ValueError("Synthetic scenarios must finish by 23:59")
         if self.dataset == "synthetic" and "all" in (self.pickups_per_platform, self.dropoffs_per_platform):
             raise ValueError("Choose numeric sample sizes for Synthetic")
         if self.pickups_per_platform == self.dropoffs_per_platform == 0:
@@ -112,30 +112,24 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
     network = assets.get_asset(root, "networks", scenario.network)
     if not (dataset["available"] and network["available"]):
         raise ValueError("Dataset or network is unavailable. Check local files.")
-    if scenario.dataset != "synthetic" and not scenario.allocation and scenario.platforms != dataset["platforms"]:
-        raise ValueError(f"This dataset requires {dataset['platforms']} platforms")
     settings = {**scenario.model_dump(), **spec.profile.model_dump(),
                 "dataset_name": dataset["name"], "network_name": network["name"],
                 "speed_km_per_s": scenario.speed_kmh / 3600,
                 "dataset_version": dataset["version"], "network_version": network["version"]}
-    if not dataset["builtin"]:
+    if scenario.dataset != "synthetic":
         from .allocation import counts, plan
 
-        settings.update(plan(dataset, scenario), network_path=network["path"],
-                        timezone=dataset["timezone"], order_crs=dataset["crs"])
+        settings.update(plan(dataset, scenario))
         preview = counts(settings)
         if preview["errors"]:
             raise ValueError(" ".join(preview["errors"]))
         settings.update(sample_counts=preview["sampled"])
+    if settings.get("dataset_path"):
+        settings.update(order_crs=dataset["crs"],
+                        network_path=assets.network_detail(root, scenario.network)["path"],
+                        timezone=dataset.get("timezone", "Asia/Shanghai"))
         if dataset.get("derivation"):
             settings.update(import_seed=dataset["seed"], derivation=dataset["derivation"])
-    elif scenario.dataset != "synthetic":
-        sources = scenario.sources or dataset["default_sources"][scenario.split]
-        if (set(sources) != {f"P{i+1}" for i in range(scenario.platforms)}
-                or len(set(sources.values())) != scenario.platforms
-                or not set(sources.values()) <= set(dataset["sources"])):
-            raise ValueError("Select a distinct available order date per platform")
-        settings.update(sources=sources)
     if spec.profile.mode == TARGET and "rl-capa" in spec.algorithms and scenario.sharing_rate > 0.7:
         raise ValueError("DAPA requires sharing rate ≤ 0.7")
     resolved = []

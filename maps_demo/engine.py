@@ -104,7 +104,9 @@ def build_config(settings: dict[str, Any]):
     step_size = int(settings["step_size_s"])
     split = DatasetSplit(settings.get("split", "test"))
     start = parse_clock(settings["window_start"]) if "window_start" in settings else config.dataset.arrival_window_start_s
-    end = parse_clock(settings["window_end"]) if "window_end" in settings else config.dataset.arrival_window_end_s
+    end = config.dataset.arrival_window_end_s
+    if "window_end" in settings:
+        end = 86400 if settings["window_end"] == "24:00" else parse_clock(settings["window_end"])
     if start >= end:
         raise ValueError("Arrival window end must follow its start")
     deadline = int(settings.get("deadline_s", config.parcel.pickup_deadline_min_s))
@@ -113,7 +115,12 @@ def build_config(settings: dict[str, Any]):
         dataset_config = _selected_sources(config, split, settings["sources"])
     pickups = settings.get("pickups_per_platform", 3)
     dropoffs = settings.get("dropoffs_per_platform", 1)
-    if pickups == "all" or dropoffs == "all":
+    if settings.get("sample_counts"):
+        counts = settings["sample_counts"]
+        pickup_counts = tuple(counts[p]["pickup"] for p in config.platform_ids)
+        dropoff_counts = tuple(counts[p]["dropoff"] for p in config.platform_ids)
+        pickups = dropoffs = 0
+    elif pickups == "all" or dropoffs == "all":
         counts = available_orders(settings)
         if pickups == "all":
             pickup_counts = tuple(counts[p]["pickup"] for p in config.platform_ids)

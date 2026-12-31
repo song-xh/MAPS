@@ -1,7 +1,11 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from maps_workbench.api import app
+from mpcs import arguments
+from mpcs.experiments import Presets
 
 
 @pytest.fixture
@@ -134,3 +138,59 @@ def test_shared_days_support_custom_platform_counts_and_default_preview(client, 
     url = f"/api/datasets/{daily['dataset']}/availability"
     counts = client.get(url, params={"start": "09:00", "end": "09:01"}).raise_for_status().json()
     assert counts == {"P1": {"pickup": 1, "dropoff": 0}, "P2": {"pickup": 1, "dropoff": 0}}
+
+
+@pytest.fixture
+def city(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPS_HOME", str(tmp_path / "workspace"))
+    monkeypatch.setattr(arguments, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(Presets, "_DATA_ROOT", tmp_path / "dataset")
+    folder = tmp_path / "dataset/LaDe/Shanghai"
+    graph = folder / "roadnetwork/osm_shanghai_drive.graphml"
+    graph.parent.mkdir(parents=True)
+    graph.write_bytes((Path(__file__).parents[1] / "maps_workbench/sample/network.graphml").read_bytes())
+    sources = folder / "parcel_v2"
+    sources.mkdir()
+    for day in (19, 21, 25, 26):
+        (sources / f"order_202606{day}").write_text(
+            f"{day}a,1781823600,1781823600,103.840,1.292,103.844,1.288,0,10,2\n"
+            f"{day}b,1781823601,1781823601,103.842,1.290,103.842,1.290,0,11,2\n"
+            f"{day}c,1781823602,1781823602,103.842,1.290,103.842,1.290,1,0,3\n"
+            f"{day}d,1781823660,1781823660,103.842,1.290,103.842,1.290,0,12,2\n")
+    with TestClient(app) as api:
+        yield api
+
+
+def test_repartition_builtin_order_files_through_worker(city):
+    scenario = dict(dataset="shanghai", network="shanghai", platforms=2,
+                    sources={"P1": "order_20260619", "P2": "order_20260619"}, allocation="weighted",
+                    window_start="07:00", window_end="07:02", pickups_per_platform=1, dropoffs_per_platform="all")
+    result = city.post("/api/scenarios/availability", json=scenario)
+    assert result.status_code == 200, result.text
+    assert result.json()["available"] == {
+        "P1": {"pickup": 2, "dropoff": 1}, "P2": {"pickup": 1, "dropoff": 0},
+    }
+    experiment = city.post("/api/experiments", json={"scenario": scenario}).raise_for_status().json()
+    run, = experiment["runs"]
+    path = f"/api/runs/{run['id']}"
+    with city.websocket_connect(path + "/live") as ws:
+        while (state := ws.receive_json())["status"] in {"queued", "running"}:
+            pass
+    assert state["status"] == "succeeded", city.get(path).json()["error"]
+    catalog = city.get(path + "/shared").raise_for_status().json()["catalog"]
+    assert sorted((r["origin"], r["parcel_type"]) for r in catalog.values()) == [
+        ("P1", "dropoff"), ("P1", "pickup"), ("P2", "pickup")]
+
+
+def test_native_city_preview_uses_the_station_grid_and_clips_requested_counts(city):
+    scenario = dict(dataset="shanghai", network="shanghai", platforms=4, window_start="07:00",
+                    window_end="07:01", pickups_per_platform=10, dropoffs_per_platform="all")
+    preview = city.post("/api/scenarios/availability", json=scenario).raise_for_status().json()
+    assert preview["daily"]["P1"] == {"pickup": 2, "dropoff": 1}
+    assert preview["available"]["P1"] == preview["sampled"]["P1"] == {"pickup": 1, "dropoff": 1}
+    settings, = city.post("/api/experiments/validate", json={"scenario": scenario}).raise_for_status().json()
+    assert not settings.get("dataset_path") and not settings["allocation"]
+    assert settings["sample_counts"] == preview["sampled"]
+    scenario.update(window_start="07:02", window_end="24:00")
+    result = city.post("/api/experiments", json={"scenario": scenario})
+    assert result.status_code == 422 and "P1" in result.json()["detail"]

@@ -2,6 +2,7 @@
 
 import random
 from collections import defaultdict
+from dataclasses import replace
 from functools import lru_cache
 from math import isclose
 from pathlib import Path
@@ -19,25 +20,32 @@ def plan(dataset, scenario):
         raise ValueError("Choose an available dataset and its matching network.")
     if scenario.split not in dataset["splits"]:
         raise ValueError(f"Unsupported split. Choose {', '.join(dataset['splits'])}")
-    if (scenario.window_start < dataset["window_start"] or scenario.window_end > dataset["window_end"]):
+    if not dataset["builtin"] and (scenario.window_start < dataset["window_start"]
+                                   or scenario.window_end > dataset["window_end"]):
         raise ValueError(f"Choose arrivals within {dataset['window_start']}–{dataset['window_end']}.")
-    owners = {platform: name for name, platform in dataset["platform_map"].items()}
-    daily = dataset["schema"] == "mapped-parcel-v2"
+    owners = {platform: name for name, platform in dataset.get("platform_map", {}).items()}
+    legacy = dataset.get("schema") == "mapped-parcel-v1"
     platforms = {f"P{i + 1}" for i in range(scenario.platforms)}
-    defaults = dataset["default_sources"][scenario.split] if daily else owners
+    defaults = owners if legacy else dataset["default_sources"][scenario.split]
     sources = scenario.sources or defaults
-    available = dataset["sources"] if daily else owners.values()
+    available = owners.values() if legacy else dataset["sources"]
     if set(sources) != platforms or not set(sources.values()) <= set(available):
         raise ValueError("Select one available source for each platform.")
     if not scenario.weights.keys() <= platforms:
         raise ValueError("Supply shares only for the selected platforms.")
     allocation = scenario.allocation
-    if daily and not allocation:
+    if dataset["builtin"]:
+        if (not allocation and not scenario.weights and scenario.platforms == dataset["platforms"]
+                and len(set(sources.values())) == scenario.platforms):
+            return dict(scenario.model_dump(), sources=sources)
+        allocation = allocation or "weighted"
+    elif not legacy and not allocation:
         allocation = "original" if 2 <= len(owners) <= 16 else "weighted"
-    if allocation != "weighted" and (set(owners) != platforms or scenario.weights or not daily and sources != owners):
+    if allocation != "weighted" and (set(owners) != platforms or scenario.weights or legacy and sources != owners):
         raise ValueError("Choose weighted allocation to change original order ownership.")
     return dict(scenario.model_dump(), sources=sources, dataset_path=dataset["path"],
-                allocation=allocation, dataset_schema=dataset["schema"], platform_sources=dataset["platform_map"])
+                allocation=allocation, dataset_schema=dataset.get("schema", "parcel-v2"),
+                platform_sources=dataset.get("platform_map", {}))
 
 
 def _groups(settings):
@@ -64,15 +72,75 @@ def _sizes(total, shares):
     return sizes
 
 
+def _local_time(epoch):
+    # Chengdu and Shanghai parcel-v2 timestamps are Unix seconds in Beijing time.
+    return (epoch + 8 * 3600) % 86400
+
+
 @lru_cache(maxsize=32)
-def _day(path, owners, platforms, shares, seed):
-    table = pq.read_table(path, columns=["source_platform", "parcel_type", "arrival_time_s"])
-    arrivals = table["arrival_time_s"].to_numpy()
+def _city_arrivals(path, modified, bounds, transform):
+    """Match the preset's service grid and semantic order identity before counting."""
+    from mpcs.core.TaskUtils import gcj02_columns_to_wgs84
+
+    table = assets.read_parcel_day(path).drop_columns(["end_epoch_s"])
+    table = table.group_by(table.column_names).aggregate([])
+    arrivals = _local_time(table["start_epoch_s"].to_numpy())
     kinds = table["parcel_type"].to_numpy()
+    west, south, east, north = bounds
+    result = {}
+    for tag, kind, place in [(0, "pickup", "origin"), (1, "dropoff", "destination")]:
+        use = kinds == tag
+        x = table[place + "_lon"].to_numpy()[use]
+        y = table[place + "_lat"].to_numpy()[use]
+        if transform:
+            x, y = gcj02_columns_to_wgs84(x, y)
+        inside = (west <= x) & (x <= east) & (south <= y) & (y <= north)
+        result[kind] = np.sort(arrivals[use][inside])
+    return result
+
+
+@lru_cache(maxsize=3)
+def _service_bounds(dataset, reference, modified):
+    from mpcs.core.TaskUtils import read_canonical_orders
+    from mpcs.data.Adapters import order_station_bounds
+    from mpcs.experiments.Presets import dataset_preset
+
+    config = dataset_preset(dataset, output_root=Path("output"))
+    orders = read_canonical_orders(
+        (reference,), replace(config.dataset, arrival_window_start_s=0, arrival_window_end_s=86400))
+    points = tuple(point for order in orders for point in (order.pickup_location, order.dropoff_location))
+    return order_station_bounds(config, points).service_bounds(config.stations.station_bounds_inset_ratio)
+
+
+def _city_windows(settings, start, end):
+    from mpcs.experiments.Presets import dataset_preset
+
+    config = dataset_preset(settings["dataset"], output_root=Path("output"))
+    folder = config.paths.dataset_root
+    reference = folder / config.stations.reference_source_file
+    bounds = _service_bounds(settings["dataset"], reference, reference.stat().st_mtime_ns)
+    for platform, source in settings["sources"].items():
+        path = folder / source
+        day = _city_arrivals(path, path.stat().st_mtime_ns, bounds, config.dataset.source_crs == "GCJ-02")
+        for kind, times in day.items():
+            lower, upper = np.searchsorted(times, [start, end])
+            yield path, platform, kind, len(times), times[lower:upper]
+
+
+@lru_cache(maxsize=32)
+def _day(path, owners, platforms, shares, seed, native_mtime):
+    if native_mtime is not None:
+        table = assets.read_parcel_day(path)
+        arrivals = _local_time(table["start_epoch_s"].to_numpy())
+        kinds = table["parcel_type"].to_numpy()
+    else:
+        table = pq.read_table(path, columns=["source_platform", "parcel_type", "arrival_time_s"])
+        arrivals = table["arrival_time_s"].to_numpy()
+        kinds = table["parcel_type"].to_numpy()
     origins = table["source_platform"].to_numpy() if owners else None
     groups = {}
     for number, kind in enumerate(("pickup", "dropoff")):
-        eligible = kinds == kind
+        eligible = kinds == (number if native_mtime is not None else kind)
         if shares is None:
             partitions = [np.flatnonzero(eligible & (origins == name)) for name in owners]
         else:
@@ -91,18 +159,25 @@ def _day(path, owners, platforms, shares, seed):
 
 def _windows(settings):
     start, end = window(settings["window_start"], settings["window_end"])
+    if not settings.get("dataset_path"):
+        yield from _city_windows(settings, start, end)
+        return
     original = {p: name for name, p in settings["platform_sources"].items()}
     for source, platforms, shares in _groups(settings):
         path = Path(settings["dataset_path"])
-        if settings["dataset_schema"] == "mapped-parcel-v2":
+        native_mtime = None
+        owners = ()
+        if settings["dataset_schema"] == "parcel-v2":
+            path = path / source
+            native_mtime = path.stat().st_mtime_ns
+        elif settings["dataset_schema"] == "mapped-parcel-v2":
             path = path / f"{source}.parquet"
-            owners = ()
             if settings["allocation"] == "original":
                 owners = tuple(original[p] for p in platforms)
                 shares = None
         else:
             owners = (source,)
-        day = _day(path, owners, platforms, shares, settings["partition_seed"])
+        day = _day(path, owners, platforms, shares, settings["partition_seed"], native_mtime)
         for (platform, kind), (times, indices) in day.items():
             lower, upper = np.searchsorted(times, [start, end])
             yield path, platform, kind, len(times), indices[lower:upper]
@@ -124,15 +199,18 @@ def allocated_orders(settings):
     """Read only sampled records into the MPCS order representation."""
     rng = random.Random(settings["seed"])
     selected = defaultdict(list)
+    native = settings["dataset_schema"] == "parcel-v2"
     source = None
     for path, platform, kind, _, indices in _windows(settings):
         if source != path:
             source = path
-            table = pq.read_table(path)
+            table = assets.read_parcel_day(path) if native else pq.read_table(path)
         count = settings["sample_counts"][platform][kind]
         if count < len(indices):
             indices = indices[rng.sample(range(len(indices)), count)]
         for row in table.take(indices).to_pylist():
+            if native:
+                row.update(parcel_type=kind, arrival_time_s=_local_time(row["start_epoch_s"]))
             row["platform_id"] = platform
             selected[platform].append(row)
     return selected

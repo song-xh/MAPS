@@ -3000,10 +3000,25 @@ def _gcj02_to_wgs84(point: GeoPoint) -> GeoPoint:
     latitude = point.latitude_deg
     if not (72.004 <= longitude <= 137.8347 and 0.8293 <= latitude <= 55.8271):
         return point
-    delta_latitude = _transform_latitude(longitude - 105.0, latitude - 35.0)
+    x, y = _gcj02_coordinates(longitude, latitude, sin, sqrt)
+    return GeoPoint(longitude_deg=x, latitude_deg=y)
+
+
+def gcj02_columns_to_wgs84(longitude: np.ndarray, latitude: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Apply the parcel transform to service coordinates during a full-day scan."""
+    inside = (72.004 <= longitude) & (longitude <= 137.8347) & (0.8293 <= latitude) & (latitude <= 55.8271)
+    x, y = longitude.astype(float), latitude.astype(float)
+    x[inside], y[inside] = _gcj02_coordinates(x[inside], y[inside], np.sin, np.sqrt)
+    return x, y
+
+
+def _gcj02_coordinates(longitude, latitude, sin, sqrt):
+    delta_latitude = _transform_latitude(longitude - 105.0, latitude - 35.0, sin, sqrt)
     delta_longitude = _transform_longitude(
         longitude - 105.0,
         latitude - 35.0,
+        sin,
+        sqrt,
     )
     latitude_radians = latitude / 180.0 * pi
     sine = sin(latitude_radians)
@@ -3028,13 +3043,10 @@ def _gcj02_to_wgs84(point: GeoPoint) -> GeoPoint:
             * pi
         )
     )
-    return GeoPoint(
-        longitude_deg=longitude - delta_longitude,
-        latitude_deg=latitude - delta_latitude,
-    )
+    return longitude - delta_longitude, latitude - delta_latitude
 
 
-def _transform_latitude(longitude: float, latitude: float) -> float:
+def _transform_latitude(longitude, latitude, sin, sqrt):
     result = (
         -100.0
         + 2.0 * longitude
@@ -3058,7 +3070,7 @@ def _transform_latitude(longitude: float, latitude: float) -> float:
     return result
 
 
-def _transform_longitude(longitude: float, latitude: float) -> float:
+def _transform_longitude(longitude, latitude, sin, sqrt):
     result = (
         300.0
         + longitude
