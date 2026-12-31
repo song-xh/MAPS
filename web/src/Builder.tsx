@@ -28,6 +28,7 @@ import { Allocation, initialAllocation } from './Allocation'
 import './builder.css'
 
 import { paymentName } from './api'
+import { defaultQuestion, QuestionPicker } from './Research'
 
 export const base: Dict = {
   name: 'Platform evaluation',
@@ -191,7 +192,16 @@ export function clearDraft() {
 }
 export function Builder({ onOpen }: { onOpen: Open }) {
   const [spec, setSpec] = useState<Dict>(() => {
-    const draft = JSON.parse(sessionStorage.getItem('draft') || 'null') ?? base
+    const draft =
+      JSON.parse(sessionStorage.getItem('draft') || 'null') ??
+      (location.hash === '#new/question'
+        ? {
+            ...base,
+            question: defaultQuestion,
+            algorithms: ['greedy', 'mra'],
+            parameters: { greedy: { cross_mechanism: 'pool-random' } },
+          }
+        : base)
     const s = draft.scenario
     return {
       ...draft,
@@ -341,7 +351,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     const name = generatedName ? preset.name : spec.name
     if (full) {
       setSeedText(preset.seeds.join(', '))
-      update({ ...preset, name })
+      update({ ...preset, name, question: spec.question })
     } else {
       replaceScenario(preset.scenario, name)
     }
@@ -374,13 +384,16 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   const names = selected.map(methodName)
   const runs = spec.algorithms.length * spec.seeds.length
   const model = checkpoint.find((m) => m.id === spec.models[modelKey])
-  const basicError = !spec.name.trim()
-    ? 'Name this experiment.'
-    : !d?.available || !n?.available
-      ? 'Select available assets.'
-      : d.network !== s.network
-        ? 'The dataset is bound to a different road network.'
-        : ''
+  const basicError =
+    spec.question && !spec.question.text.trim()
+      ? 'Enter a research question or select Free experiment.'
+      : !spec.name.trim()
+        ? 'Name this experiment.'
+        : !d?.available || !n?.available
+          ? 'Select available assets.'
+          : d.network !== s.network
+            ? 'The dataset is bound to a different road network.'
+            : ''
   const scenarioError = Object.values(info.errors)[0]
   const dapaError = selected.includes('rl-capa') && p.mode === TARGET && s.sharing_rate > 0.7
   const modelError = dapaError
@@ -504,6 +517,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 <h2>Data & network</h2>
                 {presetPicker}
               </div>
+              <QuestionPicker question={spec.question} update={(question) => update({ question })} />
               <label>
                 Experiment name
                 <input value={spec.name} onChange={(e) => update({ name: e.target.value })} />
@@ -809,6 +823,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               <ProfileSummary
                 pairs={[
                   ['Name', spec.name],
+                  ...(spec.question
+                    ? ([
+                        ['Question', spec.question.text],
+                        ['Metric / scope', [spec.question.metric, spec.question.scope].join(' · ')],
+                      ] as [string, string][])
+                    : []),
                   ['Dataset', d?.name + ' · v' + d?.version + ' · ' + s.split],
                   ['Road network', n?.name + ' · v' + n?.version],
                   ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
@@ -854,6 +874,13 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   {groups.size} comparison groups. Paired statistics only compare methods with the same
                   cooperation mechanism.
                 </div>
+              )}
+              {spec.question && (
+                <p className="notice">
+                  {spec.algorithms.length < 2
+                    ? 'A second method with recorded actions is needed to find pool disagreements.'
+                    : 'Inspect every method at the same decision time. Only explicit differences in pool actions trigger navigation.'}
+                </p>
               )}
               {check.data
                 ?.filter((r, i, a) => a.findIndex((c) => c.algorithm === r.algorithm) === i)

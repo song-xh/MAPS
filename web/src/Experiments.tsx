@@ -25,6 +25,10 @@ import {
 import { api, active, post, label, shortDate, modes, type Dict, type Experiment, type Run } from './api'
 import { Button, Loading, Status, ErrorNotice } from './ui'
 import { HistoryDialog, type Change } from './History'
+import { ResearchBar } from './Research'
+import { runLink, stored, viewQuery } from './study'
+import { clearDraft } from './Builder'
+const Profit = lazy(() => import('./Profit'))
 const Simulation = lazy(() => import('./Simulation'))
 const Analysis = lazy(() => import('./Analysis'))
 
@@ -190,6 +194,7 @@ export function Experiments({
           (status === '' || overall(e) === status) &&
           [
             e.name,
+            e.spec?.question?.text,
             e.id,
             e.spec?.scenario?.dataset,
             ...e.runs.map((r) => [label(r.algorithm), r.id, r.seed].join(' ')),
@@ -230,6 +235,9 @@ export function Experiments({
           </span>
           <div>
             <b title={x.getValue()}>{x.getValue()}</b>
+            {x.row.original.spec?.question && (
+              <small title={x.row.original.spec.question.text}>{x.row.original.spec.question.text}</small>
+            )}
             <small>{x.row.original.preset ? 'Precomputed · P1' : shortDate(x.row.original.created_at)}</small>
           </div>
         </div>
@@ -358,6 +366,15 @@ export function Experiments({
             <Button variant="outline" onClick={() => file.current?.click()} disabled={load.isPending}>
               <FileUp />
               Import spec
+            </Button>
+            <Button
+              onClick={() => {
+                clearDraft()
+                location.hash = 'new/question'
+              }}
+            >
+              <NotebookTabs />
+              Investigate a question
             </Button>
           </div>
         )}
@@ -573,19 +590,45 @@ export function Experiments({
 
 export function RunPage({
   experiment: exp,
+  view,
   run,
   tab,
   select,
   create,
 }: {
   experiment: Experiment
+  view?: Dict
   run: Run
   tab: string
   select: Open
   create: Create
 }) {
   const [details, setDetails] = useState(false)
+  const inProfit = tab === 'profit'
   const inAnalysis = tab === 'analysis' || tab === 'compare'
+  function displayRun(id: string) {
+    const next = exp.runs.find((r) => r.id === id)
+    if (!next || id === run.id) return
+    if (next.seed !== run.seed) {
+      select(id, tab)
+      return
+    }
+    if (!inAnalysis && !inProfit) {
+      const current = stored('replay/' + run.id)
+      if (current.position != null)
+        sessionStorage.setItem('replay/' + id, JSON.stringify({ ...current, follow: false }))
+    }
+    const query = viewQuery()
+    if (!view) {
+      const pins = JSON.parse(query.get('pins') || '{}')
+      for (const attempt of [run, next]) {
+        const others = exp.runs.filter((r) => r.seed === attempt.seed && r.algorithm === attempt.algorithm)
+        if (others.length > 1) pins[attempt.algorithm] = attempt.id
+      }
+      if (Object.keys(pins).length) query.set('pins', JSON.stringify(pins))
+    }
+    location.hash = runLink(id, tab, query)
+  }
   const log = useQuery({
     queryKey: ['log', run.id, run.status],
     enabled: details && !exp.preset,
@@ -609,7 +652,7 @@ export function RunPage({
       <div className="run-head between">
         <div className="row">
           <div className="tabs">
-            <button aria-pressed={!inAnalysis} onClick={() => select(run.id)}>
+            <button aria-pressed={!inAnalysis && !inProfit} onClick={() => select(run.id)}>
               <CirclePlay />
               Simulation
             </button>
@@ -617,26 +660,11 @@ export function RunPage({
               <ChartNoAxesCombined />
               Analysis
             </button>
+            <button aria-pressed={inProfit} onClick={() => select(run.id, 'profit')}>
+              OP gap
+            </button>
           </div>
-          <select
-            aria-label="Displayed run"
-            value={run.id}
-            onChange={(e) => {
-              const id = e.target.value
-              const next = exp.runs.find((r) => r.id === id)
-              if (
-                !inAnalysis &&
-                !exp.preset &&
-                run.status === 'succeeded' &&
-                next?.status === 'succeeded' &&
-                next.seed === run.seed
-              ) {
-                const replay = sessionStorage.getItem('replay/' + run.id)
-                if (replay) sessionStorage.setItem('replay/' + id, replay)
-              }
-              select(id, tab)
-            }}
-          >
+          <select aria-label="Displayed run" value={run.id} onChange={(e) => displayRun(e.target.value)}>
             {exp.runs.map((r, i) => (
               <option key={r.id} value={r.id}>
                 {label(r.algorithm)} · Seed {r.seed}
@@ -688,6 +716,7 @@ export function RunPage({
           </Button>
         </div>
       </div>
+      <ResearchBar exp={exp} view={view} run={run} tab={tab} />
       <ErrorNotice error={act.error || run.error?.split('\n').filter(Boolean).at(-1)} />
       {details && (
         <div className="panel run-info">
@@ -752,11 +781,11 @@ export function RunPage({
       )}
       {inAnalysis && !run.summary ? (
         <div className="panel empty">Results are available after a successful run.</div>
-      ) : !run.frames && !active(run) ? (
-        <div className="panel empty">{run.message}</div>
       ) : (
         <Suspense fallback={<Loading />}>
-          {inAnalysis ? (
+          {inProfit ? (
+            <Profit key={run.id} experiment={exp} run={run} />
+          ) : inAnalysis ? (
             <Analysis
               experiment={exp}
               run={run}
@@ -765,7 +794,12 @@ export function RunPage({
               setCompare={(value) => select(run.id, value ? 'compare' : 'analysis')}
             />
           ) : (
-            <Simulation key={run.id} experiment={exp} run={run} onSelect={(id) => select(id)} />
+            <Simulation
+              key={run.id + '/' + (view?.id ?? '')}
+              experiment={exp}
+              run={run}
+              onSelect={displayRun}
+            />
           )}
         </Suspense>
       )}

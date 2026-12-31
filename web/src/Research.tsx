@@ -1,0 +1,309 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowUpRight, BookMarked, BookmarkPlus, FlaskConical, Pencil, X } from 'lucide-react'
+import { api, label, post, shortDate, type Dict, type Experiment, type Run } from './api'
+import { Button, ErrorNotice, Loading } from './ui'
+import { positionReplay, runLink, stored, viewQuery } from './study'
+import './research.css'
+
+export const defaultQuestion = {
+  text: 'Where do pool actions diverge, and which parcels and platforms account for the profit gap?',
+  metric: 'Operating profit',
+  factor: 'Dispatch method',
+  controls: 'Same sampled orders, initial fleet and seed',
+  scope: 'All sampled pickups',
+}
+export function QuestionFields({ question, update }: { question: Dict; update: (v: Dict) => void }) {
+  return (
+    <div className="question-fields">
+      <label>
+        Research question
+        <textarea
+          required
+          rows={2}
+          value={question.text}
+          onChange={(e) => update({ ...question, text: e.target.value })}
+        />
+      </label>
+      <div>
+        {Object.entries({
+          factor: 'Comparison factor',
+          metric: 'Primary metric',
+          scope: 'Observation scope',
+          controls: 'Controls',
+        }).map(([key, title]) => (
+          <label key={key}>
+            {title}
+            <input value={question[key]} onChange={(e) => update({ ...question, [key]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function QuestionPicker({ question, update }: { question?: Dict; update: (v: Dict | null) => void }) {
+  return (
+    <section className="question-picker">
+      <div className="tabs">
+        <button aria-pressed={!question} onClick={() => update(null)}>
+          <FlaskConical />
+          Free experiment
+        </button>
+        <button
+          aria-pressed={!!question}
+          onClick={() => {
+            if (!question) update(defaultQuestion)
+          }}
+        >
+          <BookMarked />
+          Investigate a question
+        </button>
+      </div>
+      {question && <QuestionFields question={question} update={update} />}
+    </section>
+  )
+}
+
+type Props = { exp: Experiment; run: Run; tab: string; view?: Dict }
+function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const savedQuestion = view ? view.question : exp.spec?.question
+  const [editing, setEditing] = useState(false)
+  const [question, setQuestion] = useState<Dict>(savedQuestion || defaultQuestion)
+  const [title, setTitle] = useState('')
+  const [notes, setNotes] = useState('')
+  const client = useQueryClient()
+  const path = '/api/experiments/' + exp.id
+  const mapKey = 'map/' + exp.id + '/' + run.seed
+  const views = useQuery({
+    queryKey: ['research-views', exp.id],
+    queryFn: () => api<Dict[]>(path + '/views'),
+    staleTime: 0,
+  })
+  const change = useMutation({
+    mutationFn: () =>
+      api(path + '/question', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(question),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['experiments'] })
+      setEditing(false)
+    },
+  })
+  const save = useMutation({
+    mutationFn: () =>
+      post<Dict>(path + '/views', {
+        title: title.trim(),
+        notes: notes.trim(),
+        tab,
+        run_id: run.id,
+        view: view?.id,
+        pins: JSON.parse(viewQuery().get('pins') || '{}'),
+        replay: { ...stored('replay/' + run.id), follow: false },
+        map_state: Object.fromEntries(
+          ['', '/layers', '/matrix'].map((suffix) => [
+            suffix,
+            JSON.parse(sessionStorage.getItem(mapKey + suffix) || 'null'),
+          ]),
+        ),
+        profit: stored('profit/' + exp.id),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['research-views', exp.id] })
+      setTitle('')
+      setNotes('')
+    },
+  })
+  useEffect(() => {
+    const dlg = ref.current!
+    dlg.showModal()
+    return () => dlg.close()
+  }, [])
+  return (
+    <dialog className="research-dialog" ref={ref} onCancel={close} aria-label="Research notebook">
+      <div className="between">
+        <h2>Research notebook</h2>
+        <Button variant="ghost" size="icon" title="Close notebook" onClick={close}>
+          <X />
+        </Button>
+      </div>
+      <div className="research-question">
+        {editing ? (
+          <>
+            <QuestionFields question={question} update={setQuestion} />
+            <div className="row">
+              <Button disabled={!question.text.trim() || change.isPending} onClick={() => change.mutate()}>
+                Save question
+              </Button>
+              <Button variant="ghost" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            </div>
+            <ErrorNotice error={change.error} />
+          </>
+        ) : (
+          <>
+            <div className="between">
+              <strong>{savedQuestion?.text || 'Free experiment'}</strong>
+              {!exp.preset && !view && (
+                <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                  <Pencil />
+                  {savedQuestion ? 'Edit question' : 'Add question'}
+                </Button>
+              )}
+            </div>
+            {savedQuestion && (
+              <p>
+                {[savedQuestion.factor, savedQuestion.metric, savedQuestion.scope, savedQuestion.controls]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            )}
+            {view && (
+              <p>
+                Saved finding · {view.title}
+                <br />
+                {view.notes}
+              </p>
+            )}
+          </>
+        )}
+      </div>
+      {!editing && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            save.mutate()
+          }}
+        >
+          <h3>Save current evidence</h3>
+          <p>
+            {label(run.algorithm)} · Seed {run.seed} ·{' '}
+            {exp.runs.some((r) => ['queued', 'running'].includes(r.status))
+              ? 'Provisional · active runs may publish more frames'
+              : 'Fixed run references'}{' '}
+            · {tab}
+          </p>
+          <label>
+            Finding title
+            <input
+              required
+              placeholder="e.g. First shared-pool disagreement"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+          <label>
+            Interpretation
+            <textarea
+              rows={2}
+              value={notes}
+              placeholder="What did the evidence show?"
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </label>
+          <div className="row">
+            <Button disabled={save.isPending || !title.trim()}>
+              <BookmarkPlus />
+              Save evidence
+            </Button>
+            {save.isSuccess && <small role="status">Saved to this experiment</small>}
+          </div>
+          <ErrorNotice error={save.error} />
+        </form>
+      )}
+      <h3>Saved findings</h3>
+      <ErrorNotice error={views.error} />
+      {!views.data?.length && <p>No saved findings yet.</p>}
+      {views.data?.map((v) => {
+        const unavailable = v.missing_runs.includes(v.run_id)
+        const current = exp.runs.find((r) => r.id === v.run_id)
+        return (
+          <div className="finding" key={v.id}>
+            <div>
+              <b>{v.title}</b>
+              <p>
+                {shortDate(v.created_at)} · {v.tab} {current && ' · Seed ' + current.seed} ·{' '}
+                {v.run_ids.length} runs
+              </p>
+              {v.notes && <p>{v.notes}</p>}
+              {v.missing_runs.length > 0 && (
+                <p>
+                  Missing runs · {v.missing_runs.map((id: string) => id.slice(0, 8)).join(', ')}.{' '}
+                  <a href="#trash">Check recycle bin</a>
+                </p>
+              )}
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={unavailable}
+              onClick={() => {
+                const link = runLink(v.run_id, v.tab, new URLSearchParams({ view: v.id }))
+                if (location.hash === '#' + link) location.reload()
+                else location.hash = link
+                close()
+              }}
+            >
+              Reopen
+              <ArrowUpRight />
+            </Button>
+          </div>
+        )
+      })}
+    </dialog>
+  )
+}
+
+export function ResearchBar(props: Props) {
+  const [open, setOpen] = useState(false)
+  const { exp, view, run, tab } = props
+  const text = (view ? view.question : exp.spec?.question)?.text
+  return (
+    <>
+      <div className="research-strip">
+        <button onClick={() => setOpen(true)} title={text || 'Research notebook'}>
+          <BookMarked size={16} />
+          <span>{view ? 'Saved · ' + view.title : text || 'Research notebook'}</span>
+          <b>{view ? 'View evidence' : 'Question & findings'}</b>
+        </button>
+        {view && <a href={'#' + runLink(run.id, tab, new URLSearchParams())}>Latest attempts</a>}
+      </div>
+      {view?.missing_runs?.length > 0 && (
+        <p className="notice">
+          Some cited runs are unavailable. <a href="#trash">Check recycle bin</a>
+        </p>
+      )}
+      {open && <EvidenceDialog {...props} close={() => setOpen(false)} />}
+    </>
+  )
+}
+
+export function SavedEvidence({ id, children }: { id: string; children: (v: Dict) => ReactNode }) {
+  const query = useQuery({
+    queryKey: ['evidence', id],
+    queryFn: () => api<Dict>('/api/views/' + id),
+    refetchOnMount: 'always',
+  })
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const v = query.data
+    if (!v || ready) return
+    sessionStorage.setItem('replay/' + v.run_id, JSON.stringify(v.replay))
+    sessionStorage.setItem('profit/' + v.experiment_id, JSON.stringify(v.profit))
+    for (const suffix of ['', '/layers', '/matrix']) {
+      const key = 'map/' + v.experiment_id + '/' + v.seed + suffix
+      const value = v.map_state?.[suffix]
+      if (value) sessionStorage.setItem(key, JSON.stringify(value))
+      else sessionStorage.removeItem(key)
+    }
+    positionReplay(v.run_id, new URLSearchParams(location.hash.split('?')[1]))
+    setReady(true)
+  }, [query.data, ready])
+  if (query.error) return <ErrorNotice error={query.error} />
+  if (!ready || !query.data) return <Loading />
+  return children(query.data)
+}

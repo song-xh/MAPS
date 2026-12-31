@@ -1,0 +1,143 @@
+.question-picker .tabs button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.question-picker svg {
+  width: 16px;
+  height: 16px;
+}
+.question-fields,
+.research-dialog form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.question-fields > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.question-fields label,
+.research-dialog label {
+  display: grid;
+  gap: 6px;
+  color: #415572;
+  font-size: 12px;
+  font-weight: 600;
+}
+.question-fields textarea,
+.research-dialog textarea {
+  font: inherit;
+  line-height: 1.55;
+  padding: 9px 11px;
+  border: 1px solid #ccd5e4;
+  border-radius: 7px;
+  resize: vertical;
+  color: #192f52;
+  background: white;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 450;
+}
+.research-strip {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  flex: none;
+  margin: -4px 0 10px;
+}
+.research-strip button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+  color: #213c5f;
+  font-size: 13px;
+  line-height: 22px;
+}
+.research-strip button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.research-strip svg,
+.research-strip b,
+.research-strip a {
+  color: #186858;
+  flex-shrink: 0;
+}
+.research-strip b,
+.research-strip a {
+  font-size: 12px;
+  border: 1px solid #cce0da;
+  background: #f3fbf8;
+  border-radius: 5px;
+  padding: 0 7px;
+  font-weight: 550;
+}
+.research-strip button:hover b {
+  background: #dcf6ec;
+}
+.research-dialog {
+  width: min(610px, 94vw);
+  max-height: 90vh;
+  margin: auto;
+  padding: 22px;
+  box-shadow: 0 14px 48px #15284526;
+  border-radius: 15px;
+  border: 1px solid #d7e0eb;
+  color: #19334c;
+}
+.research-dialog::backdrop {
+  background: #0b1a3570;
+}
+.research-dialog p {
+  line-height: 1.55;
+  font-size: 13px;
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.research-dialog .research-question {
+  padding: 14px;
+  background: #f0f6fa;
+  margin: 12px 0;
+  border-radius: 9px;
+}
+.research-question strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.research-question .row {
+  margin-top: 12px;
+}
+.research-dialog form {
+  margin-bottom: 18px;
+}
+.research-dialog .finding {
+  padding: 13px 0;
+  border-top: 1px solid #e5ebf3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.research-dialog h3 {
+  font-size: 15px;
+  margin-bottom: 3px;
+}
+.research-dialog a {
+  color: #006bb6;
+}
+@media (max-width: 610px) {
+  .question-fields > div {
+    grid-template-columns: 1fr;
+  }
+  .research-strip b {
+    display: none;
+  }
+}

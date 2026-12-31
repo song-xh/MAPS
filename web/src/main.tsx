@@ -29,6 +29,8 @@ import { Builder, clearDraft, useAssetSync } from './Builder'
 import { Assets, Hub } from './Library'
 import { Experiments, RunPage } from './Experiments'
 import { RecycleBin, useHistorySync } from './History'
+import { positionReplay, runLink, viewQuery } from './study'
+import { SavedEvidence } from './Research'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 20000, refetchOnWindowFocus: false } },
@@ -61,7 +63,9 @@ function App() {
   const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
   const [help, setHelp] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const [page, id, tab] = route.split('/')
+  const [path, search] = route.split('?')
+  const [page, id, tab] = path.split('/')
+  const viewId = new URLSearchParams(search).get('view')
   const refreshing = page === 'runs'
   useEffect(() => {
     if (!refreshing) setExpanded(false)
@@ -74,6 +78,8 @@ function App() {
   }, [expanded, refreshing])
   useEffect(() => {
     const change = () => {
+      const [path, search] = location.hash.slice(1).split('?')
+      if (path.endsWith('/simulation')) positionReplay(path.split('/')[1], new URLSearchParams(search))
       setRoute(location.hash.slice(1) || 'experiments')
       window.scrollTo(0, 0)
     }
@@ -109,7 +115,10 @@ function App() {
   }
   function openRun(key: string, view = 'simulation') {
     void queryClient.invalidateQueries({ queryKey: ['experiments'] })
-    location.hash = 'runs/' + key + '/' + view
+    const next = exp?.runs.find((r) => r.id === key)
+    const params = next ? viewQuery() : new URLSearchParams()
+    if (next?.seed !== run?.seed) params.delete('pins')
+    location.hash = runLink(key, view, params)
   }
   const loading = q.isLoading || p.isLoading
   return (
@@ -215,7 +224,7 @@ function App() {
           </div>
         </header>
         <div className={'content page-' + page}>
-          <Boundary key={page === 'runs' ? id : route}>
+          <Boundary key={page === 'runs' ? exp?.id : route}>
             <ErrorNotice error={q.error || p.error} />
             {page === 'new' ? (
               <Builder key={route} onOpen={openRun} />
@@ -229,7 +238,28 @@ function App() {
               <Loading />
             ) : page === 'runs' ? (
               exp && run ? (
-                <RunPage experiment={exp} run={run} tab={tab} select={openRun} create={create} />
+                viewId ? (
+                  <SavedEvidence key={viewId} id={viewId}>
+                    {(saved) =>
+                      saved.experiment_id === exp.id && saved.run_ids.includes(id) ? (
+                        <RunPage
+                          experiment={{ ...exp, runs: exp.runs.filter((r) => saved.run_ids.includes(r.id)) }}
+                          view={saved}
+                          run={run}
+                          tab={tab}
+                          select={openRun}
+                          create={create}
+                        />
+                      ) : (
+                        <div className="empty">
+                          This run is outside the saved evidence. <a href="#experiments">View experiments</a>
+                        </div>
+                      )
+                    }
+                  </SavedEvidence>
+                ) : (
+                  <RunPage experiment={exp} run={run} tab={tab} select={openRun} create={create} />
+                )
               ) : q.isFetching ? (
                 <Loading />
               ) : (
@@ -313,6 +343,9 @@ function App() {
     </div>
   )
 }
+const [initialPath, initialSearch] = location.hash.slice(1).split('?')
+if (initialPath.endsWith('/simulation'))
+  positionReplay(initialPath.split('/')[1], new URLSearchParams(initialSearch))
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
     <App />
