@@ -13,6 +13,16 @@ export function viewQuery() {
   return query
 }
 
+export function pinRuns(data: Dict) {
+  const search = viewQuery()
+  const methods = data.sources.filter((r: Dict) => r.seed === data.seed)
+  search.set(
+    'pins',
+    JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.variant_id || r.algorithm, r.id]))),
+  )
+  return search
+}
+
 export function runLink(runId: string, tab: string, query = viewQuery()) {
   const search = query.toString()
   return 'runs/' + runId + '/' + tab + (search ? '?' + search : '')
@@ -27,8 +37,10 @@ export function openBatch(runId: string, batch: number, parcel?: string, stage =
 }
 
 export function openProfit(runId: string, batch?: number, parcel?: string) {
-  if (batch) sessionStorage.setItem('profitFocus/' + runId, JSON.stringify({ batch, parcel }))
-  location.hash = runLink(runId, 'profit')
+  const query = viewQuery()
+  if (batch) query.set('batch', String(batch))
+  if (parcel) query.set('parcel', parcel)
+  location.hash = runLink(runId, 'profit', query)
 }
 
 export function stored(key: string): Dict {

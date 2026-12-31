@@ -1,7 +1,7 @@
 import { t } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronDown, Download, ListFilter } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Download, Link2, ListFilter } from 'lucide-react'
 import {
   api,
   label,
@@ -13,8 +13,9 @@ import {
   type Run,
 } from './api'
 import { Baseline, Chart, clock, Panel, type Translate } from './Analysis'
-import { locationParams, runLink, stored, viewQuery } from './study'
+import { locationParams, pinRuns, runLink, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
+import { OrderTrace } from './OrderTrace'
 import './analysis.css'
 
 type Props = { experiment: Experiment; run: Run }
@@ -68,12 +69,7 @@ const dataRows = (group: Dict) => group.methods.filter((m: Dict) => m.scope) as 
 const status = (m: Dict, seed: number) => m.samples.find((s: Dict) => s.seed === seed)?.status ?? 'missing'
 
 function inspect(data: Dict, run: string, batch: number, parcel?: string, stage = 4) {
-  const search = viewQuery()
-  const methods = data.sources.filter((r: Dict) => r.seed === data.seed)
-  search.set(
-    'pins',
-    JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.variant_id || r.algorithm, r.id]))),
-  )
+  const search = pinRuns(data)
   search.set('batch', String(batch))
   search.set('stage', String(stage))
   if (parcel) search.set('parcel', parcel)
@@ -652,7 +648,6 @@ function Evidence({ data, rows, pid }: { data: Dict; rows: Dict[]; pid: string }
 }
 
 function Orders({ data, group, state, update }: Section) {
-  const heading = useRef<HTMLDivElement>(null)
   const rows = dataRows(group)
   if (!rows.length || !rows.some((m) => !m.scope.legacy)) return null
   const paired = rows.length > 1 && group.seeds.includes(data.seed)
@@ -696,10 +691,10 @@ function Orders({ data, group, state, update }: Section) {
       }
     >
       {selected && <Evidence data={data} rows={rows} pid={focus} />}
-      {focus && !selected && <p className="op-warning">{t('The selected order is outside this cohort.')}</p>}
+
       {!!ordered.length ? (
         <>
-          <div className="an-scroll op-orders" ref={heading}>
+          <div className="an-scroll op-orders">
             <table>
               <thead>
                 <tr>
@@ -719,20 +714,17 @@ function Orders({ data, group, state, update }: Section) {
                   const pid = p.parcel_id
                   const list: Dict[] = rows.map((m) => m.scope.orders[pid])
                   const choose = () => {
+                    const events: Dict[] = list.flatMap((o) => o?.events ?? [])
+                    const decisions = events.filter((e) => e.type === 'decision')
+                    const frames = (decisions.length ? decisions : events).map((e) => e.frame)
                     update({
                       page,
                       focus:
                         pid === focus
                           ? {}
-                          : {
-                              parcel: pid,
-                              batch:
-                                list.find((o) => o?.batch)?.batch ??
-                                list.find((o) => o?.events.length)?.events[0].frame,
-                            },
+                          : { parcel: pid, batch: frames.length ? Math.min(...frames) : undefined },
                     })
-                    const panel = heading.current?.closest('.an-card')
-                    if (panel && panel.getBoundingClientRect().top < 0) panel.scrollIntoView()
+                    if (pid !== focus) window.scrollTo(0, 0)
                   }
                   return (
                     <tr key={pid} aria-selected={pid === focus} onClick={choose}>
@@ -793,26 +785,94 @@ function Orders({ data, group, state, update }: Section) {
   )
 }
 
-export default function Profit(props: Props) {
-  return <ProfitView key={location.hash} {...props} />
+function ViewLink({ data, focus }: { data: Dict; focus: Dict }) {
+  const [copied, setCopied] = useState('')
+  const [manual, setManual] = useState('')
+  const params = pinRuns(data)
+  params.set(
+    'restore',
+    JSON.stringify({
+      filters: data.filters,
+      baselines: Object.fromEntries(data.groups.map((g: Dict) => [g.key, g.baseline])),
+      focus,
+      ...(data.view ? {} : { selection: data.sources.map((s: Dict) => s.id) }),
+    }),
+  )
+  const href = location.href.split('#')[0] + '#' + runLink(data.run_id, 'profit', params)
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(''), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(href)
+      setCopied(href)
+    } catch {
+      setManual(href)
+    }
+  }
+  return manual === href ? (
+    <input
+      aria-label={t('Select and copy the view link')}
+      value={href}
+      readOnly
+      autoFocus
+      onFocus={(e) => e.target.select()}
+      onBlur={() => setManual('')}
+    />
+  ) : (
+    <Button variant="outline" size="sm" onClick={copy}>
+      <Link2 />
+      {copied === href ? t('Link copied') : t('Copy view link')}
+    </Button>
+  )
 }
 
-function ProfitView({ experiment, run }: Props) {
+function initialView(storage: string, run: Run) {
+  const params = locationParams()
+  const restore = params.get('restore')
+  const state = restore ? JSON.parse(restore) : stored(storage)
+  if (state.selection && !state.selection.includes(run.id)) delete state.selection
+  if (params.has('batch') || params.has('parcel'))
+    return {
+      ...state,
+      focus: { batch: Number(params.get('batch')) || undefined, parcel: params.get('parcel') || undefined },
+      top: 0,
+      page: undefined,
+    }
+  if (state.seed != null && state.seed !== run.seed) return { ...state, focus: {}, page: 0, top: 0 }
+  return state
+}
+
+export default function Profit({ experiment, run }: Props) {
   const storage = 'profit/' + experiment.id
-  const focusKey = 'profitFocus/' + run.id
-  const [state, setState] = useState<Dict>(() => {
-    const restore = locationParams().get('restore')
-    const state = restore ? JSON.parse(restore) : stored(storage)
-    if (state.selection && !state.selection.includes(run.id)) delete state.selection
-    if (sessionStorage.getItem(focusKey)) return { ...state, focus: stored(focusKey), top: 0 }
-    if (state.seed != null && state.seed !== run.seed) return { ...state, focus: {}, page: 0, top: 0 }
-    return state
-  })
-  const update: Patch = (next) => setState((s) => ({ ...s, ...next }))
+  const [state, setState] = useState<Dict>(() => initialView(storage, run))
   useEffect(() => {
-    sessionStorage.removeItem(focusKey)
+    const navigate = () => {
+      if (location.hash.split('?')[0] === '#runs/' + run.id + '/profit') setState(initialView(storage, run))
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [storage, run])
+  const update: Patch = (next) => {
+    const params = locationParams()
+    const restore = params.get('restore')
+    if (restore || next.focus) {
+      if (restore) params.set('restore', JSON.stringify({ ...JSON.parse(restore), ...next }))
+      if (next.focus) {
+        for (const key of ['batch', 'parcel']) {
+          if (!restore && next.focus[key]) params.set(key, String(next.focus[key]))
+          else params.delete(key)
+        }
+      }
+      window.history.replaceState(null, '', '#' + runLink(run.id, 'profit', params))
+    }
+    setState((s) => ({ ...s, ...next }))
+  }
+  useEffect(() => {
     sessionStorage.setItem(storage, JSON.stringify({ ...state, seed: run.seed }))
-  }, [storage, state, focusKey, run.seed])
+  }, [storage, state, run.seed])
   const search = viewQuery()
   for (const key of ['baselines', 'filters', 'selection']) {
     if (state[key]) search.set(key, JSON.stringify(state[key]))
@@ -910,6 +970,7 @@ function ProfitView({ experiment, run }: Props) {
               ))}
             </select>
           </label>
+          {!query.isPlaceholderData && <ViewLink data={data} focus={state.focus} />}
           {!query.isPlaceholderData &&
             ['html', 'csv', 'json'].map((ext) => (
               <Button asChild variant={ext === 'html' ? 'default' : 'outline'} size="sm" key={ext}>
@@ -947,6 +1008,15 @@ function ProfitView({ experiment, run }: Props) {
           )}
         </p>
       </div>
+      {state.focus?.parcel && !query.isPlaceholderData && (
+        <OrderTrace
+          data={data}
+          focus={state.focus}
+          change={(focus) => update({ focus })}
+          money={money}
+          inspect={inspect}
+        />
+      )}
       {data.missing_methods.length > 0 && (
         <p>
           {t('Unavailable for this seed ·')} {data.missing_methods.map(label).join(', ')}
