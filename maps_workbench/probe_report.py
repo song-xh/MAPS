@@ -26,6 +26,7 @@ def _records(data):
             yield key, {"queues": value}
     for item in data["results"]:
         common = {"method": item["algorithm"], "source_run": item["run_id"], "reference": item["reference"],
+                  "variant_id": item.get("variant_id"), "variant_name": item.get("variant_name"),
                   "mechanism": item["mechanism"]}
         yield "Method", {**common, **{k: item[k] for k in (
             "version", "parameters", "model", "model_version", "history", "future_orders", "supported", "reason"
@@ -126,7 +127,7 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{table{{font-size
     html.append(f'<p>Verified after {data["verification"]["prefix_frames"]} earlier batches · '
                 f'{_cell(" · ".join(data["verification"]["checks"]))}</p>')
     labels = {item["parcel_id"]: item["label"] for item in obs["waiting"]}
-    names = [m["mechanism"] if mode == "mechanism" else m["algorithm"] for m in results]
+    names = [m["mechanism"] if mode == "mechanism" else m.get("variant_name") or m["algorithm"] for m in results]
     names[0] += " (reference)"
     actions = [{a["parcel_id"]: a["action"] for a in item["actions"]} for item in results]
     html.append("<h2>Pool decisions</h2>")

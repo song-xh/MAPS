@@ -40,18 +40,20 @@ def _absence(method, record, second):
 
 def _method(run, record, attempts, baselines):
     group = study.group_key(run)
-    method = run["algorithm"]
+    method = study.method_id(run)
+    condition = run["settings"].get("variant_id")
     coverage = "none"
     if record.batches:
         complete = run["status"] == "succeeded" and record.meta and not record.missing
         coverage = "full" if complete else "partial"
     return {
         **{k: run[k] for k in ("algorithm", "id", "status", "message", "frames", "progress")},
+        "variant_id": condition, "variant_name": run["settings"].get("variant_name"),
         "analysis_end_s": record.meta.get("analysis_end_s"), "coverage": coverage,
         "group": "|".join(k or "" for k in group), "mechanism": group[2],
-        "baseline": baselines.setdefault(group, method),
+        "baseline": "baseline" if condition else baselines.setdefault(group, method),
         "history": [{k: r[k] for k in ("id", "status", "message", "frames")}
-                    for r in attempts if r["algorithm"] == method and r["seed"] == run["seed"]],
+                    for r in attempts if study.method_id(r) == method and r["seed"] == run["seed"]],
     }
 
 
@@ -91,12 +93,20 @@ class Trajectory:
         self.provisional = any(r["status"] in ("queued", "running") for r in selected)
         records = [read_run(root, r, self.stats, scan, at=at, trace=trace) for r in selected]
         self.diagnostics = study.input_differences(root, selected, records)
-        by_method = {run["algorithm"]: (run, record) for run, record in zip(selected, records)}
+        by_method = {study.method_id(run): (run, record) for run, record in zip(selected, records)}
         design = experiment or {"runs": selected}
+        variants = design.get("spec", {}).get("variants", [])
+        labels = {"baseline": "Baseline", **{v["id"]: v["name"] for v in variants}}
+        identity = ["origin", "arrival_s", "parcel_type", "road_node_id", "fare"]
+        if not any(r["settings"].get("factor") == "deadline_s" for r in selected):
+            identity.append("deadline_s")
         baselines = {}
-        for name in design.get("spec", {}).get("algorithms", by_method):
+        for name in study.method_order(design, by_method):
             if name not in by_method:
-                self.methods.append(_missing(name))
+                missing = _missing(name)
+                if variants:
+                    missing.update(variant_id=name, variant_name=labels[name], algorithm=design["spec"]["algorithms"][0])
+                self.methods.append(missing)
                 self.records.append(RunIndex())
                 continue
             run, record = by_method[name]
@@ -108,8 +118,7 @@ class Trajectory:
                 self.diagnostics.append(f"{name}: recorded catalog unavailable")
             for pid, parcel in record.catalog.items():
                 previous = self.catalog.setdefault(pid, parcel)
-                if any(previous.get(k) != parcel.get(k) for k in
-                       ("origin", "arrival_s", "parcel_type", "road_node_id", "deadline_s", "fare")):
+                if any(previous.get(k) != parcel.get(k) for k in identity):
                     self.conflicts.add(pid)
         if self.conflicts:
             self.diagnostics.append("Conflicting parcel identities are excluded from pool comparisons.")
@@ -229,7 +238,8 @@ def pool_evidence(root, experiment, selected, second, pid):
         proof = cell["details"].get("evidence", [])
         rule = next((fact for fact in proof if fact.get("stage") == "parcel"), {})
         decisions.append({
-            "method": method["algorithm"], "batch": cell["batch"], "action": cell["action"],
+            "method": method["variant_name"] if method.get("variant_name") else method["algorithm"],
+            "batch": cell["batch"], "action": cell["action"],
             "before": cell["state"], "after": (cell["after"] or {}).get("status"),
             "reason": rule.get("reason"), "mechanism": method["mechanism"],
             "decision_time_s": second, "divergent": row["divergent"], "evidence": proof,
@@ -245,7 +255,7 @@ def _query(key, seed, pins, view, scan, **options):
     seed = current["seed"] if seed is None else seed
     pinned = TypeAdapter(dict[str, str]).validate_json(pins) if pins else {}
     if seed == current["seed"]:
-        pinned.setdefault(current["algorithm"], key)
+        pinned.setdefault(study.method_id(current), key)
     selected = study.select_runs(experiment, seed, pinned)
     if not selected:
         raise ValueError("No visible runs for this seed.")

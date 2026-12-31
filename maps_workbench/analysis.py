@@ -78,9 +78,20 @@ def selected_samples(experiment, seed=None, pins=None):
     return [r for s in seeds for r in study.select_runs(experiment, s, pins if s == seed else None)]
 
 
+def run_samples(experiment, run, pins=None):
+    """Within-condition ledger and summaries. Intervention effects belong to contrasts."""
+    key = study.method_id(run)
+    selected = selected_samples(experiment, run["seed"], {**(pins or {}), key: run["id"]})
+    if run["settings"].get("variant_id"):
+        return [r for r in selected if study.method_id(r) == key]
+    return selected
+
+
 def comparison(experiment, root=None, baselines=None, selected=None):
     """Pair the selected runs once per seed, before estimating any difference."""
     groups, by_id = {}, {}
+    if experiment.get("spec", {}).get("variants") and selected is None:
+        return []
     for run in selected if selected is not None else selected_samples(experiment):
         settings = run["settings"]
         by_id[run["id"]] = run
@@ -151,7 +162,8 @@ def analysis_data(root: Path, key: str, view=None, pins=None, baselines=None, **
               "allocation", "partition_seed", "weights", "source_timezones", "deduplication",
               "generated", "max_distance_m",
               "order_crs", "import_seed", "derivation", "algorithm_version", "local_matcher", "params",
-              "policy_versions", "model", "model_version", "model_schema_version")
+              "policy_versions", "model", "model_version", "model_schema_version",
+              "variant_id", "variant_name", "factor", "before", "after", "reposition")
     profile = {k: settings[k] for k in fields if k in settings and settings[k] not in ({}, None)}
     if mode == TARGET:
         profile["primary_platform"] = settings["primary_platform"]
@@ -161,9 +173,7 @@ def analysis_data(root: Path, key: str, view=None, pins=None, baselines=None, **
                  "dataset": settings["dataset"], "split": settings["split"],
                  "mechanism": settings["cross_mechanism"], "preset": run.get("preset", False)},
         profile=profile, registry=metric_registry(mode), view=view,
-        comparison=comparison(experiment, root, baselines, selected_samples(
-            experiment, run["seed"], {**(pins or {}), run["algorithm"]: key}
-        )),
+        comparison=comparison(experiment, root, baselines, run_samples(experiment, run, pins)),
         **run_view(root, run, **filters),
     )
 

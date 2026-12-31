@@ -54,6 +54,7 @@ def _method(name, versions, run=None, *, proposed=False):
         reason = "The frozen checkpoint is missing."
     return {
         "algorithm": name, "run_id": run["id"] if run else None,
+        "variant_id": settings.get("variant_id"), "variant_name": settings.get("variant_name"),
         "version": settings.get("algorithm_version", versions[name] if proposed else None),
         "supported": not reason, "reason": reason,
         "history": _HISTORY.get(name, "Current observation and fixed scenario inputs."),
@@ -68,13 +69,26 @@ def _design(root, key, view, pins):
     run = next(r for r in exp["runs"] if r["id"] == key)
     settings, method = run["settings"], run["algorithm"]
     selected = TypeAdapter(dict[str, str]).validate_json(pins) if pins else {}
-    selected[method] = key
-    chosen = {r["algorithm"]: r for r in study.select_runs(exp, run["seed"], selected)}
+    selected[study.method_id(run)] = key
+    chosen = {study.method_id(r): r for r in study.select_runs(exp, run["seed"], selected)}
     names = exp.get("spec", {}).get("algorithms", list(chosen))
     builtins = [item for item in algorithms.catalog(root) if item["builtin"]]
     versions = {item["id"]: item["version"] for item in builtins}
-    methods = [_method(name, versions, chosen.get(name)) for name in dict.fromkeys([method, *names])]
     mode = settings["mode"]
+    if settings.get("variant_id"):
+        # A fleet or mechanism intervention is a different history, not a candidate pool policy.
+        methods = [_method(method, versions, run)]
+        if mode != MIXED:
+            def changes_policy(factor):
+                return factor in {"local_matcher", "model"} or factor.startswith("params.")
+
+            for candidate in chosen.values():
+                factor = candidate["settings"]["factor"]
+                include_base = factor == "baseline" and changes_policy(settings["factor"])
+                if candidate["id"] != key and (include_base or changes_policy(factor)):
+                    methods.append(_method(method, versions, candidate))
+    else:
+        methods = [_method(name, versions, chosen.get(name)) for name in dict.fromkeys([method, *names])]
     platforms = ([settings["primary_platform"]] if mode == TARGET else
                  [f"P{i + 1}" for i in range(settings["platforms"])])
     mechanism = settings["cross_mechanism"]
@@ -172,12 +186,14 @@ def create(key: str, trial: Trial, view: str | None = None, pins: str | None = N
     source = {k: run["settings"].get(k) for k in (
         "dataset", "dataset_version", "dataset_name", "network", "network_version", "split",
         "window_start", "window_end", "partition_seed", "sources", "step_size_s",
-        "local_matcher", "policy_versions", "sharing_rate",
+        "local_matcher", "policy_versions", "sharing_rate", "factor", "before", "after", "reposition",
     )}
     probe_id = uuid4().hex
     metadata = {"id": probe_id, "created_at": timestamp(), "experiment_id": exp["id"], "run_id": key,
                 "algorithm": run["algorithm"], "seed": run["seed"], "batch": trial.batch, "mode": trial.mode,
                 "platform": trial.platform, "parcel_id": trial.parcel_id}
+    if run["settings"].get("variant_id"):
+        metadata.update(variant_id=run["settings"]["variant_id"], variant_name=run["settings"]["variant_name"])
     data = {**metadata, "kind": "probe", "experiment": exp["name"], "question": exp.get("question"),
             "view": view, "profile": design["profile"], "mechanism": design["mechanism"], "source": source,
             "allow_future": trial.allow_future, "platform_policies": design["platform_policies"], **result}

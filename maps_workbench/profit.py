@@ -31,7 +31,8 @@ def _source(root: Path, run):
     keys = ("dataset", "dataset_name", "dataset_version", "network", "network_version", "split", "sources",
             "allocation", "partition_seed", "window_start", "window_end", "step_size_s", "mode",
             "primary_platform", "local_matcher", "future_orders", "cross_mechanism", "algorithm_version",
-            "params", "model", "model_version", "policy_versions", "platform_policies")
+            "params", "model", "model_version", "policy_versions", "platform_policies",
+            "variant_id", "variant_name", "factor", "before", "after", "reposition")
     return dict(id=run["id"], algorithm=run["algorithm"], seed=run["seed"], status=run["status"],
                 code_revision=environment.get("code_revision"), dirty=environment.get("dirty"),
                 **{k: run["settings"].get(k) for k in keys})
@@ -85,7 +86,9 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
         experiment["runs"] = [r for r in experiment["runs"] if r["id"] in selection]
     current = next(r for r in experiment["runs"] if r["id"] == key)
     seed = current["seed"]
-    selected = analysis.selected_samples(experiment, seed, {**(pins or {}), current["algorithm"]: key})
+    if current["settings"].get("variant_id") and selection:
+        pins = {k: v for k, v in (pins or {}).items() if v in selection}
+    selected = analysis.run_samples(experiment, current, pins)
     groups = analysis.comparison(experiment, root, baselines, selected)
     runs = [r for r in selected if r["seed"] == seed]
     succeeded = [r for r in runs if r["status"] == "succeeded"]

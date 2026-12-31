@@ -1,14 +1,15 @@
 """Single-decision experiments over a verified MPCS prefix, run in an isolated process."""
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from math import exp, fsum, isfinite
 from pathlib import Path
 
 from maps_demo.engine import _NoBidder, _TargetSession
 from maps_demo.evidence import pool_fact
 from mpcs.algorithms.baseline.Framework import BaselineLocalMatcher
-from mpcs.core.Domain import ParcelAction, VehicleStatus
+from mpcs.core.Domain import ParcelAction
 from mpcs.core.LocalMatching import build_local_matchers
+from mpcs.core.Reposition import HISTORY_S, demand_regions, idle_supply, recent_pickups
 from mpcs.experiments.Runner import builtin_algorithms, builtin_cross_mechanisms
 
 from . import algorithms, runs
@@ -19,21 +20,15 @@ def _demand(state, platform):
     """Count pickups actually seen by this platform, once even when a decision is deferred."""
     current = state.observations[platform]
     end = current.frame.current_time_s
-    start = max(state.config.simulation.start_time_s, end - 600)
-    seen = {}
-    for obs in [*state.observation_history[platform], current]:
-        if obs.frame.current_time_s >= start:
-            for pickup in obs.waiting_pickups:
-                if start <= pickup.arrival_time_s <= end:
-                    seen[pickup.parcel_id] = pickup.region_id
-    idle = Counter(
-        state.prepared.region_index.region_id_for_node_or_none(v.current_road_node_id)
-        for v in current.vehicles if v.status == VehicleStatus.IDLE and not v.route_stops and not v.load_count
+    start = max(state.config.simulation.start_time_s, end - HISTORY_S)
+    seen = recent_pickups(
+        (p for obs in [*state.observation_history[platform], current]
+         if obs.frame.current_time_s >= start for p in obs.waiting_pickups),
+        end,
     )
-    regions = [{"region": region, "arrivals": count, "idle": idle[region], "ratio": count / (1 + idle[region])}
-               for region, count in Counter(seen.values()).items()]
+    idle = idle_supply(state.prepared.region_index, current.vehicles)
     return {"start_s": start, "end_s": end,
-            "regions": sorted(regions, key=lambda r: (-r["ratio"], -r["arrivals"], r["region"]))}
+            "regions": demand_regions(seen.values(), idle)}
 
 
 def _inputs(state, platform):
@@ -52,7 +47,8 @@ def _inputs(state, platform):
         "fleet": [
             {"id": v.vehicle_id, "capacity": v.max_capacity, "remaining": v.max_capacity - v.load_count,
              "node": v.current_road_node_id, "route": [stop.road_node_id for stop in v.route_stops],
-             "route_version": v.route_version, "leg_remaining_km": v.active_leg_remaining_distance_km,
+             "route_version": v.route_version,
+             "leg_remaining_km": v.active_leg_remaining_distance_km or v.edge_remaining_km,
              "onboard": list(v.onboard_parcel_ids)}
             for v in observation.vehicles
         ],
@@ -118,7 +114,7 @@ def _candidate(state, settings, platform):
     elif method == "greedy":
         from .engine import greedy_session
 
-        session = greedy_session(config, prepared, seed)
+        session = greedy_session(config, prepared, seed, max_detour_km=settings.get("params", {}).get("max_detour_km", 0))
         matcher = session.policies[platform]
     else:
         session = builtin_algorithms().create_pool_policy(method, config, prepared, seed)

@@ -201,7 +201,7 @@ def make_session(settings, config, prepared, seed):
     method = settings["algorithm"]
     if method == "greedy":
         return greedy_session(config, prepared, seed, settings.get("cross_mechanism", "paper"),
-                              settings["params"].get("max_detour_km", 0))
+                              settings.get("params", {}).get("max_detour_km", 0))
     if method == "ppo":
         from mpcs.algorithms.PPOTraining import ppo_checkpoint_factory
 

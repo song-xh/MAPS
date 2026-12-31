@@ -209,6 +209,7 @@ def list_trash(root: Path) -> list[dict]:
         rows = db.execute("""
             SELECT t.item_id, t.deleted_at, t.kind, e.id AS experiment_id, e.name,
                    r.id, r.status, json_extract(r.settings, '$.algorithm') AS algorithm,
+                   json_extract(r.settings, '$.variant_name') AS variant_name,
                    json_extract(r.settings, '$.seed') AS seed,
                    (SELECT COUNT(*) FROM probes p WHERE p.run_id=r.id) AS probe_count,
                    NOT EXISTS(SELECT 1 FROM visible_runs WHERE experiment_id=e.id) AS experiment_hidden
@@ -223,6 +224,8 @@ def list_trash(root: Path) -> list[dict]:
                 "experiment_hidden": bool(row["experiment_hidden"]),
             })
             item["runs"].append({key: row[key] for key in ("id", "status", "algorithm", "seed")})
+            if row["variant_name"]:
+                item["runs"][-1]["variant_name"] = row["variant_name"]
             item["probe_count"] += row["probe_count"]
         references = {}
         for row in db.execute("""

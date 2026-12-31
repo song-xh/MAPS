@@ -26,6 +26,17 @@ def group_key(run):
     )
 
 
+def method_id(run):
+    return run.get("settings", {}).get("variant_id", run["algorithm"])
+
+
+def method_order(experiment, fallback):
+    spec = experiment.get("spec", {})
+    if spec.get("variants"):
+        return ["baseline", *(v["id"] for v in spec["variants"])]
+    return spec.get("algorithms", fallback)
+
+
 def select_runs(experiment, seed, pins=None):
     """Keep method order, favouring a successful attempt over a newer failure."""
     chosen = {}
@@ -33,7 +44,7 @@ def select_runs(experiment, seed, pins=None):
     for run in experiment["runs"]:
         if run["seed"] != seed:
             continue
-        method = run["algorithm"]
+        method = method_id(run)
         if method in pins and run["id"] != pins[method]:
             continue
         if (
@@ -45,7 +56,7 @@ def select_runs(experiment, seed, pins=None):
         raise ValueError(
             "The selected attempt is unavailable for this method and seed."
         )
-    order = experiment.get("spec", {}).get("algorithms", chosen)
+    order = method_order(experiment, chosen)
     return [chosen[m] for m in order if m in chosen]
 
 
@@ -164,7 +175,7 @@ class ViewRequest(BaseModel):
     title: str = Field(min_length=1)
     notes: str = ""
     run_id: str
-    tab: Literal["simulation", "analysis", "compare", "profit"] = "simulation"
+    tab: Literal["simulation", "analysis", "compare", "profit", "contrasts"] = "simulation"
     replay: dict = {}
     map_state: dict = {}
     profit: dict = {}
@@ -180,11 +191,11 @@ def save_view(key: str, body: ViewRequest):
         raise ValueError("Run and experiment do not match")
     current = next(r for r in exp["runs"] if r["id"] == body.run_id)
     cited = body.profit.get("selection") if body.tab == "profit" else None
-    if cited and not body.view:
+    if cited and not body.view and not exp["spec"].get("variants"):
         if body.run_id not in cited or set(cited) - {r["id"] for r in exp["runs"]}:
             raise ValueError("Some report runs are no longer available.")
         exp["runs"] = [r for r in exp["runs"] if r["id"] in cited]
-    pins = {**body.pins, current["algorithm"]: current["id"]}
+    pins = {**body.pins, method_id(current): current["id"]}
     selected = [
         r
         for seed in dict.fromkeys(r["seed"] for r in exp["runs"])
@@ -198,7 +209,7 @@ def save_view(key: str, body: ViewRequest):
         "attempts": [
             {
                 "id": r["id"],
-                "method": r["algorithm"],
+                "method": r["settings"].get("variant_name", r["algorithm"]),
                 "seed": r["seed"],
                 "status": r["status"],
                 "frames": r["frames"],
