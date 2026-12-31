@@ -113,6 +113,7 @@ def test_inspect_multiple_sheets_and_parquet_with_group_mapping(client, tmp_path
         ],
     )
     assert subset["days"] == [{"date": "2024-03-02", "raw_rows": 1}]
+    assert subset["groups"][0]["example"][0].startswith("2024-03-02")
     assert not subset["groups"][1]["enabled"]
 
 
@@ -181,3 +182,55 @@ def test_infer_numbered_clock_and_points_with_opt_in_file_dates(client, tmp_path
     ]
     manual = inspect(client, folder, date_source="manual", date_value="2024-06-20")
     assert manual["days"] == [{"date": "2024-06-20", "raw_rows": 4}]
+
+
+def test_sheet_title_and_separate_date_time_cells_are_read_as_one_arrival(
+    client, tmp_path
+):
+    path = tmp_path / "stops.xlsx"
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["Dispatch for the morning shift"])
+    sheet.append(["订单号", "日期", "到达时间", "路网节点编号", "来源平台"])
+    instant = datetime.fromisoformat("2026-05-08T08:35:00")
+    sheet.append(["ab01", instant.date(), instant.time(), 123, "North"])
+    book.save(path)
+    report = inspect(client, path)
+    assert report["groups"][0]["files"][0]["header_row"] == 2
+    assert report["stats"]["min_time"] == "2026-05-08 08:35:00"
+    assert report["stats"]["platforms"] == {"North": 1}
+    assert report["node_ids"] == ["123"]
+
+
+def test_unmapped_arrival_retains_raw_counts_without_marking_rows_as_malformed(
+    client, tmp_path
+):
+    path = tmp_path / "source.csv"
+    path.write_text("id,time,node\na,08:00,1\nb,08:20,2\n")
+    report = inspect(client, path, mapping={"arrival_time": ""})
+    assert report["raw_rows"] == 2 and report["invalid_rows"] == 0
+    assert report["days"] == [] and report["errors"] == []
+    assert any("arrival time" in warning for warning in report["warnings"])
+
+
+@pytest.mark.parametrize("pattern", ["auto", "unix_us"])
+def test_microsecond_arrivals_keep_local_hour_and_day_boundary(
+    client, tmp_path, pattern
+):
+    path = tmp_path / "events.csv"
+    path.write_text(
+        "订单编号,到达时间,起点经度,起点纬度,终点经度,终点纬度,票价,容量需求,取送类型\n"
+        "A,1451663999999999,-73.9,40.7,-73.8,40.8,13,1,取件\n"
+        "B,1451664000000000,-73.9,40.7,-73.8,40.8,0,2,送件\n",
+        encoding="utf-8",
+    )
+    report = inspect(client, path, time_format=pattern, timezone="Asia/Shanghai")
+    assert report["stats"]["min_time"] == "2016-01-01 23:59:59"
+    assert report["stats"]["max_time"] == "2016-01-02 00:00:00"
+    assert report["days"] == [
+        {"date": "2016-01-01", "raw_rows": 1},
+        {"date": "2016-01-02", "raw_rows": 1},
+    ]
+    assert report["mapping"]["destination_lon"] == "终点经度"
+    assert report["mapping"]["capacity_units"] == "容量需求"
+    assert report["recommended"]["pickup_value"] == "取件"

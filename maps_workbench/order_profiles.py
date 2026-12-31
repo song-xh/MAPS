@@ -98,13 +98,13 @@ def _recommend(group):
 def _profile(source, group, idx, line, row, db, points, nodes):
     group["raw_rows"] += 1
     stats = group["stats"]
-    day = "undated"
+    day, second = "undated", None
     try:
-        second, day = source.arrival(row)
-        group["days"][day] += 1
-        _time(stats, day, second)
+        if row is None or "arrival_time" in group["mapping"]:
+            second, day = source.arrival(row)
+            group["days"][day] += 1
+            _time(stats, day, second)
     except ValueError as exc:
-        second = None
         group["invalid_rows"] += 1
         if len(group["errors"]) < 8:
             group["errors"].append(f"{source.name(idx)}:{line}: {exc}")

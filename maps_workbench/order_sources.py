@@ -43,23 +43,27 @@ class OrderSource:
                     read_tables([table.path], {**config, "sheet": table.sheet})[0]
                     for table in tables
                 ]
-            first = tables[0]
+            selected_sheets = config.get("sheets", [t.sheet for t in tables])
+            included = [
+                table
+                for table in tables
+                if table.sheet is None or table.sheet in selected_sheets
+            ]
+            enabled = override.get("enabled", True)
+            if enabled and not included:
+                raise ValueError(f"{id_}: choose a worksheet or exclude the group.")
+            first = (included or tables)[0]
             self._zones[id_] = _zone(config)
             fields = infer_fields(first, config, self._zones[id_])
             mapping = {k: field["column"] for k, field in fields.items()}
             self._indices[id_] = {k: first.columns.index(v) for k, v in mapping.items()}
             self._options[id_] = config
-            enabled = override.get("enabled", True)
             files = []
             for table in tables:
                 suggestion = suggested_day(table.sheet or "") or suggested_day(
                     table.path.stem
                 )
-                selected = (
-                    table.sheet is None
-                    or "sheets" not in config
-                    or table.sheet in config["sheets"]
-                )
+                selected = table.sheet is None or table.sheet in selected_sheets
                 files.append(
                     {
                         "name": table.path.name,

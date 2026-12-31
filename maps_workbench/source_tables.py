@@ -230,6 +230,10 @@ def _sample(path, fmt, sheet, options):
     if fmt != "parquet" and not options.get("header_row"):
         width = Counter(len(row) for _, row in rows).most_common(1)[0][0]
         rows = rows[next(i for i, (_, row) in enumerate(rows) if len(row) == width) :]
+        # Excel pads merged title cells to the worksheet width.
+        if sheet and width > 1 and options.get("header") is not False:
+            while len(rows) > 1 and sum(bool(cell) for cell in rows[0][1]) == 1:
+                rows.pop(0)
     header_row, first = rows[0]
     header = options.get("header")
     if fmt == "parquet":

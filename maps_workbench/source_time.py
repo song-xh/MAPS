@@ -3,16 +3,20 @@
 import re
 from datetime import UTC, date, datetime, time
 
+EPOCH_UNITS = {"unix_s": 1, "unix_ms": 1000, "unix_us": 1_000_000}
+EPOCH_DIGITS = {9: 1, 10: 1, 13: 1000, 16: 1_000_000}
+
 
 def parse_clock(text, zone, pattern="auto"):
     value = text.strip()
     try:
         numeric = value.split(".", 1)[0].lstrip("-")
-        if pattern in ("unix_s", "unix_ms") or (
-            pattern == "auto" and numeric.isdecimal() and len(numeric) in (9, 10, 13)
-        ):
-            ms = pattern == "unix_ms" or pattern == "auto" and len(numeric) == 13
-            stamp = datetime.fromtimestamp(float(value) / (1000 if ms else 1), zone)
+        unit = EPOCH_UNITS.get(pattern)
+        if pattern == "auto" and numeric.isdecimal():
+            unit = EPOCH_DIGITS.get(len(numeric))
+        if unit:
+            ticks = int(value) if value.lstrip("-").isdecimal() else float(value)
+            stamp = datetime.fromtimestamp(ticks // unit, zone)
         elif pattern and pattern != "auto":
             if "%z" in pattern:
                 stamp = datetime.strptime(value, pattern).astimezone(zone)
