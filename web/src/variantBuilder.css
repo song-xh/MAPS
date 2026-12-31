@@ -1,0 +1,78 @@
+.variant-editor {
+  background: #f3f7ff;
+  border: 1px solid #c9dafa;
+  border-radius: 9px;
+  padding: 12px 14px;
+  container-type: inline-size;
+}
+.variant-editor .between {
+  gap: 8px;
+}
+.variant-editor .between > div {
+  flex: 1 1 220px;
+}
+.variant-editor h3,
+.variant-editor .btn.outline,
+.variant-change {
+  color: #184fc2;
+}
+.variant-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 7px 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #d6e2fb;
+}
+.variant-row .btn {
+  color: var(--muted);
+}
+.variant-row select {
+  text-overflow: ellipsis;
+}
+.variant-row .btn:hover {
+  color: #b43242;
+  background: #fff;
+}
+.variant-note {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  overflow-wrap: anywhere;
+}
+.variant-note b {
+  color: #34527a;
+}
+.variant-note .field-error {
+  color: #b43242;
+}
+.variant-row :is(input, select)[aria-invalid='true'] {
+  border-color: #d65f6f;
+}
+.variant-change {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  margin-top: 4px;
+}
+.builder .method:has(.variant-change) {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 520px) {
+  .variant-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .variant-row .btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .variant-row label:not(:first-child) {
+    grid-column: 1 / -1;
+  }
+}

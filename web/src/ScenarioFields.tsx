@@ -155,7 +155,7 @@ export function parseSeeds(input: string) {
   return seeds.map(Number)
 }
 
-const rules: Record<string, [string, number, number?, boolean?]> = {
+export const rules: Record<string, [string, number, number?, boolean?]> = {
   platforms: ['Platforms', 2, 16],
   pickups_per_platform: ['Pickups / platform', 0],
   dropoffs_per_platform: ['Dropoffs / platform', 0],
@@ -528,7 +528,7 @@ export function ScenarioFields({
             ? 'Only the target releases pickups. Analysis stops at the arrival cutoff.'
             : p.mode === 'custom_mixed_policy'
               ? 'One policy per platform with shared matching and payment rules.'
-              : 'Each method runs on every platform. Methods with the same seed share orders and initial fleets.'}
+              : 'Each method runs on every platform. Methods share orders and initial fleets per seed unless you vary the fleet.'}
         </small>
       </section>
       {s.dataset !== 'synthetic' && (

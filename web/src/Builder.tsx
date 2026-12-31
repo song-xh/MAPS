@@ -29,6 +29,7 @@ import './builder.css'
 
 import { paymentName } from './api'
 import { defaultQuestion, QuestionPicker } from './Research'
+import { VariantBuilder, VariantReview, variantFactors, variantIssues, type Variant } from './VariantBuilder'
 
 export const base: Dict = {
   name: 'Platform evaluation',
@@ -351,7 +352,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     const name = generatedName ? preset.name : spec.name
     if (full) {
       setSeedText(preset.seeds.join(', '))
-      update({ ...preset, name, question: spec.question })
+      update({ ...preset, name, question: spec.question, variants: preset.variants })
     } else {
       replaceScenario(preset.scenario, name)
     }
@@ -382,7 +383,20 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   const comparable = alignWith && ['paper', 'regional-fixed', 'pool-random'].includes(alignWith)
   const methodName = (key: string) => methods.find((m) => m.id === key)?.name ?? label(key)
   const names = selected.map(methodName)
-  const runs = spec.algorithms.length * spec.seeds.length
+  const variants: Variant[] = spec.variants ?? []
+  const controlled = variants.length > 0
+  const combinations = spec.algorithms.length + variants.length
+  const runs = combinations * spec.seeds.length
+  const factors = variantFactors(
+    spec,
+    selectedMethods,
+    methods,
+    checkpoint,
+    matchers.data ?? [],
+    mechanisms.data ?? [],
+  )
+  const issues = variantIssues(variants, factors)
+  const variantError = issues.find((issue) => issue.name || issue.factor || issue.value)
   const model = checkpoint.find((m) => m.id === spec.models[modelKey])
   const basicError =
     spec.question && !spec.question.text.trim()
@@ -407,8 +421,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           : ''
   const error = basicError || (step > 0 ? scenarioError : '') || (step > 1 ? modelError : '')
   async function advance() {
-    if (error) {
-      setMessage(error)
+    const issue = error || (step > 1 && (variantError?.name || variantError?.factor || variantError?.value))
+    if (issue) {
+      setMessage(issue)
       document.querySelector<HTMLElement>('.form-panel [aria-invalid=true]')?.focus()
       return
     }
@@ -473,8 +488,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
       <div className="page-head between">
         <h1>New experiment</h1>
         <span className="study-run-count">
-          {spec.algorithms.length} {spec.algorithms.length === 1 ? 'method' : 'methods'} × {spec.seeds.length}{' '}
-          {spec.seeds.length === 1 ? 'seed' : 'seeds'}{' '}
+          {combinations} {controlled ? 'combinations' : combinations === 1 ? 'method' : 'methods'} ×{' '}
+          {spec.seeds.length} {spec.seeds.length === 1 ? 'seed' : 'seeds'}{' '}
           <strong>
             {runs} {runs === 1 ? 'run' : 'runs'}
           </strong>
@@ -638,12 +653,21 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           {step === 2 && (
             <>
               <div className="between">
-                <h2>{mixed ? 'Platform lineup' : 'Select algorithms'}</h2>
+                <h2>
+                  {controlled ? 'Baseline & variants' : mixed ? 'Platform lineup' : 'Select algorithms'}
+                </h2>
                 <a href="#algorithms" className="text-link">
                   <Plus size={16} />
                   Register
                 </a>
               </div>
+              <VariantBuilder
+                rows={variants}
+                factors={factors}
+                issues={issues}
+                baseline={mixed ? 'lineup' : selected.length === 1 ? names[0] : ''}
+                change={(rows) => update({ variants: rows.length ? rows : undefined })}
+              />
               {!mixed && selectedMethods.length > 1 && (
                 <div className={'study-comparison ' + (groups.size === 1 ? 'matched' : 'separate')}>
                   <div>
@@ -684,6 +708,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   )}
                 </div>
               )}
+              {mixed && controlled && <h3>Baseline lineup</h3>}
               {mixed ? (
                 <div className="form-grid">
                   {platforms.map((k) => (
@@ -740,6 +765,25 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     </select>
                   </label>
                 </div>
+              ) : controlled ? (
+                <>
+                  <label>
+                    Baseline algorithm
+                    <select
+                      value={selected[0] ?? ''}
+                      onChange={(e) => update({ algorithms: [e.target.value] })}
+                    >
+                      {!selectedMethods.length && <option value="">Select an algorithm</option>}
+                      {methods.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} · {paymentName(mechanism(m))}
+                          {m.future_orders ? ' · Future orders' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedMethods.map(form)}
+                </>
               ) : (
                 <div className="method-list">
                   {methods.map((m) => (
@@ -820,6 +864,20 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   <Download size={15} /> Save spec
                 </a>
               </div>
+              {controlled && (
+                <section className="study-horizon">
+                  <div className="between">
+                    <b>
+                      {combinations} combinations · {runs} runs
+                    </b>
+                    <span>
+                      {variants.length} {variants.length === 1 ? 'comparison' : 'comparisons'} with Baseline
+                    </span>
+                  </div>
+                  Each variant is paired with Baseline on shared seeds. These comparisons are separate from
+                  algorithm rankings.
+                </section>
+              )}
               <ProfileSummary
                 pairs={[
                   ['Name', spec.name],
@@ -851,7 +909,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     ? [['Partition seed', s.partition_seed ?? 42] as [string, number]]
                     : []),
                   [
-                    'Fleet per platform',
+                    controlled ? 'Baseline fleet per platform' : 'Fleet per platform',
                     s.vehicles_per_platform +
                       ' couriers · ' +
                       s.vehicle_capacity +
@@ -863,10 +921,20 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     'Pickup / dropoff limits per platform',
                     s.pickups_per_platform + ' / ' + s.dropoffs_per_platform,
                   ],
-                  ['Radius / deadline', s.service_radius_km + ' km · ' + s.deadline_s + ' s'],
+                  [
+                    controlled ? 'Baseline radius / deadline' : 'Radius / deadline',
+                    s.service_radius_km + ' km · ' + s.deadline_s + ' s',
+                  ],
                   ['Frame interval', s.step_size_s + ' s'],
-                  ['Revenue share', s.sharing_rate],
-                  ...(model ? [['Checkpoint', model.name + ' · v' + model.version] as [string, string]] : []),
+                  [controlled ? 'Baseline revenue share' : 'Revenue share', s.sharing_rate],
+                  ...(model
+                    ? [
+                        [
+                          controlled ? 'Baseline checkpoint' : 'Checkpoint',
+                          model.name + ' · v' + model.version,
+                        ] as [string, string],
+                      ]
+                    : []),
                 ]}
               />
               {groups.size > 1 && !mixed && (
@@ -877,28 +945,37 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               )}
               {spec.question && (
                 <p className="notice">
-                  {spec.algorithms.length < 2
+                  {combinations < 2
                     ? 'A second method with recorded actions is needed to find pool disagreements.'
                     : 'Inspect every method at the same decision time. Only explicit differences in pool actions trigger navigation.'}
                 </p>
               )}
               {check.data
-                ?.filter((r, i, a) => a.findIndex((c) => c.algorithm === r.algorithm) === i)
+                ?.filter((r) => r.seed === spec.seeds[0])
                 .map((r) => (
-                  <div key={r.algorithm} className="method">
+                  <div key={controlled ? r.variant_id : r.algorithm} className="method">
                     <CircleCheck className="good" size={18} />
                     <span>
                       <b>
+                        {controlled && r.variant_name + ' · '}
                         {methodName(r.algorithm)} · v{r.algorithm_version}
                       </b>
+                      {controlled && <VariantReview run={r} factors={factors} />}
+                      {mixed && (
+                        <small>
+                          {Object.entries<string>(r.platform_policies)
+                            .map(([k, v]) => k + ' ' + methodName(v) + ' v' + r.policy_versions[v])
+                            .join(' · ')}
+                        </small>
+                      )}
                       <small>
-                        {mixed
-                          ? Object.entries(p.platform_policies)
-                              .map(([k, v]) => k + ' ' + label(String(v)))
-                              .join(' · ')
-                          : 'Matcher · ' + r.local_matcher}{' '}
-                        · {paymentName(r.cross_mechanism)}
+                        Matcher · {r.local_matcher} · {paymentName(r.cross_mechanism)}
                       </small>
+                      {controlled && r.model && (
+                        <small>
+                          Checkpoint · {checkpoint.find((m) => m.id === r.model)?.name} · v{r.model_version}
+                        </small>
+                      )}
                       {r.future_orders && <small>Uses future orders</small>}
                       <small>
                         Evidence ·{' '}
@@ -909,6 +986,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                       {Object.keys(r.params ?? {}).length > 0 && (
                         <small>
                           {Object.entries(r.params)
+                            .filter(([, v]) => !mixed || Object.keys(v as Dict).length > 0)
                             .map(
                               ([k, v]) =>
                                 k.replaceAll('_', ' ') +
@@ -968,7 +1046,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
         </section>
         <aside className="panel preview">
           <div className="between">
-            <h3>Scenario preview</h3>
+            <h3>{controlled ? 'Baseline preview' : 'Scenario preview'}</h3>
             <Settings2 size={18} />
           </div>
           {step === 0 && (
@@ -1009,7 +1087,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   : '—',
               ],
               ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
-              ['Methods', names.join(', ') || '—'],
+              [controlled ? 'Baseline' : 'Methods', names.join(', ') || '—'],
+              ...(controlled ? [['Combinations', combinations] as [string, number]] : []),
               ['Runs', runs],
             ]}
           />
