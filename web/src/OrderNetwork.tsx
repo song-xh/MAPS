@@ -15,11 +15,13 @@ type Props = {
 export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
   const { network, crs, max_distance_m, networkExplicit } = options
   const select = (id: string) => patch({ network: id, networkExplicit: !!id })
-  const points = groups.filter((g) => !g.mapping.road_node_id).flatMap((g) => g.points)
+  const points = groups
+    .filter((g) => !g.mapping.road_node_id || g.stats?.missing?.road_node_id || g.mapping.destination_lon)
+    .flatMap((g) => g.points)
   const node_ids = groups.filter((g) => g.mapping.road_node_id).flatMap((g) => g.node_ids)
-  const sample = node_ids.length ? { node_ids } : { points }
   const key = JSON.stringify({
-    ...sample,
+    node_ids,
+    points,
     crs,
     max_distance_m,
     network: networkExplicit ? network : undefined,
@@ -115,8 +117,13 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
           <div className="between">
             <b>{recommended ? 'Recommended network' : 'Network candidates'}</b>
             <small>
-              {node_ids.length ? 'Node IDs' : 'Points'} sampled ·{' '}
-              {(node_ids.length || points.length).toLocaleString()}
+              {[
+                candidates.data.sampled?.node_ids && candidates.data.sampled.node_ids + ' node IDs',
+                candidates.data.sampled?.points && candidates.data.sampled.points + ' points',
+              ]
+                .filter(Boolean)
+                .join(' · ')}{' '}
+              sampled
             </small>
           </div>
           <div className="oi-networks">
@@ -136,17 +143,25 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
                 </div>
                 <div className="between">
                   <small>
-                    {candidate.method === 'nearest'
-                      ? 'Nearest node'
-                      : candidate.method === 'bounds'
-                        ? 'Within bounds'
-                        : 'Node IDs'}
+                    {candidate.method === 'mixed'
+                      ? 'Node IDs + nearest nodes'
+                      : candidate.method === 'nearest'
+                        ? 'Nearest node'
+                        : candidate.method === 'bounds'
+                          ? 'Within bounds'
+                          : 'Node IDs'}
                   </small>
                   <strong>{(100 * candidate.coverage).toFixed(1)}%</strong>
                 </div>
                 <div className="oi-bar">
                   <span style={{ width: 100 * candidate.coverage + '%' }} />
                 </div>
+                {candidate.method === 'mixed' && (
+                  <small>
+                    Node IDs {candidate.matched_nodes}/{candidates.data.sampled.node_ids} · Points{' '}
+                    {candidate.matched_points}/{candidates.data.sampled.points}
+                  </small>
+                )}
                 <div className="between">
                   <small>
                     {candidate.matched} of {candidate.total}

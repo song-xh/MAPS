@@ -78,6 +78,25 @@ def test_recommend_by_coverage_preserve_selection_and_do_not_compile_presets(cli
     assert client.post(route, json=sparse_outliers).json()["recommended"] is None
 
 
+def test_mixed_locations_require_both_node_and_coordinate_coverage(client):
+    route = "/api/imports/network-candidates"
+    key = client.post("/api/sample").json()["network"]
+    local = [103.84, 1.292]
+    sample = {"node_ids": ["a"] * 99, "points": [[-74.01, 40.71]]}
+    result = client.post(route, json=sample).raise_for_status().json()
+    assert result["recommended"] is None and result["warnings"]
+    best = result["candidates"][0]
+    assert best["method"] == "mixed" and best["coverage"] == 0.99
+    assert best["matched_nodes"] == 99 and best["matched_points"] == 0
+    assert result["sampled"] == {"node_ids": 99, "points": 1}
+    reverse = {"node_ids": ["missing"], "points": [local] * 500, "network": key}
+    result = client.post(route, json=reverse).raise_for_status().json()
+    assert result["recommended"] is None and result["selected"] == key and result["warnings"]
+    assert result["sampled"] == {"node_ids": 1, "points": 399}
+    result = client.post(route, json={"node_ids": ["a", "b"], "points": [local]}).json()
+    assert result["recommended"] == key and result["candidates"][0]["matched"] == 3
+
+
 def test_geojson_joins_lines_at_shared_vertices_and_obeys_oneway(client, tmp_path):
     path = tmp_path / "streets.json"
     a, b, c = [103.84, 1.292], [103.842, 1.292], [103.842, 1.29]

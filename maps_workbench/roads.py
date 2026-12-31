@@ -50,22 +50,21 @@ def network_candidates(root: Path, options: dict) -> dict:
 
     selected = options.get("network")
     nodes = [str(n).strip() for n in options.get("node_ids", []) if n is not None and str(n).strip()]
-    coords = options.get("points", []) if not nodes else []
+    coords = options.get("points", [])
     if not nodes and not coords:
         return {"candidates": [], "selected": selected, "recommended": None,
                 "warnings": ["Map coordinates or road node IDs to compare networks."]}
     radius = float(options.get("max_distance_m", 1000))
     if not isfinite(radius) or radius <= 0:
         raise ValueError("The matching distance must be a positive number of metres.")
-    sample = preview_indices(len(nodes or coords), 400)
-    if nodes:
-        nodes = [nodes[i] for i in sample]
+    # Reserve half the sample for each type and use any spare capacity for the other.
+    nodes = [nodes[i] for i in preview_indices(len(nodes), max(200, 400 - len(coords)))]
     points = []
-    if coords:
-        for i in sample:
-            x, y = coords[i]
-            lon, lat = to_wgs84(x, y, options.get("crs") or "EPSG:4326")
-            points.append(GeoPoint(longitude_deg=lon, latitude_deg=lat))
+    for i in preview_indices(len(coords), 400 - len(nodes)):
+        x, y = coords[i]
+        lon, lat = to_wgs84(x, y, options.get("crs") or "EPSG:4326")
+        points.append(GeoPoint(longitude_deg=lon, latitude_deg=lat))
+    total = len(nodes) + len(points)
     candidates, warnings = [], []
     for item in list_assets(root, "networks"):
         if not item["available"]:
@@ -79,24 +78,29 @@ def network_candidates(root: Path, options: dict) -> dict:
         if not compiled and nodes:
             continue
         result = {k: item[k] for k in ("id", "name", "version", "builtin")}
+        matched_nodes = matched_points = 0
         if compiled:
             with load_road_network_artifact(Path(item["path"]), source_cache_size=1) as road:
                 if nodes:
-                    matched = sum(n in road.node_id_set for n in nodes)
+                    matched_nodes = sum(n in road.node_id_set for n in nodes)
                     result["method"] = "node_ids"
-                else:
+                if points:
                     distances = [haversine_distance(p, road.location(n), 6371008.8)
                                  for p, n in zip(points, road.nearest_node_ids(points))]
-                    matched = sum(d <= radius for d in distances)
-                    result.update(method="nearest", median_distance_m=round(float(np.median(distances)), 2))
+                    matched_points = sum(d <= radius for d in distances)
+                    result.update(method="mixed" if nodes else "nearest",
+                                  median_distance_m=round(float(np.median(distances)), 2))
         else:
             west, south, east, north = extent
-            matched = sum(west <= p.longitude_deg <= east and south <= p.latitude_deg <= north for p in points)
+            matched_points = sum(west <= p.longitude_deg <= east and south <= p.latitude_deg <= north for p in points)
             result["method"] = "bounds"
-        candidates.append({**result, "bounds": extent, "matched": matched, "total": len(sample),
-                           "coverage": matched / len(sample)})
+        matched = matched_nodes + matched_points
+        candidates.append({**result, "bounds": extent, "matched": matched, "total": total,
+                           "matched_points": matched_points, "matched_nodes": matched_nodes,
+                           "coverage": matched / total})
     candidates.sort(key=lambda c: (-c["matched"], c["method"] == "bounds", c.get("median_distance_m", 0)))
-    likely = [c for c in candidates if c["coverage"] >= 0.90]
+    likely = [c for c in candidates if c["matched_points"] >= 0.90 * len(points)
+              and c["matched_nodes"] >= 0.90 * len(nodes)]
     recommended = likely[0]["id"] if len(likely) == 1 else None
     if selected:
         choice = next((c for c in candidates if c["id"] == selected), None)
@@ -106,12 +110,16 @@ def network_candidates(root: Path, options: dict) -> dict:
             warnings.append("Some sample locations do not match the selected network.")
     elif len(likely) > 1:
         warnings.append("Several networks cover the sample. Choose the intended network and version.")
+    elif not likely and nodes and points:
+        warnings.append("No verified network covers at least 90% of both node IDs and coordinates. "
+                        "Select a network to check it or review the sources.")
     elif not likely:
         warnings.append("No close sample match. Check the CRS or select a network to verify it.")
     elif likely[0]["coverage"] < 1:
-        warnings.append(f"Only {likely[0]['matched']} of {len(sample)} sample locations match. "
+        warnings.append(f"Only {likely[0]['matched']} of {total} sample locations match. "
                         "Confirm the network and check unmatched orders before importing.")
-    return dict(candidates=candidates, recommended=recommended, selected=selected, warnings=warnings)
+    return dict(candidates=candidates, recommended=recommended, selected=selected, warnings=warnings,
+                sampled={"points": len(points), "node_ids": len(nodes)})
 
 
 def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifactManifest]:
