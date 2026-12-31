@@ -22,6 +22,16 @@ The production bundle in `maps_workbench/static/` includes the map renderer, cha
 
 The original `python -m maps_demo.app` demo and the research commands under `python -m mpcs --help` remain available. The [baseline](regression-baseline.md) documents the single-target reference run.
 
+## Reopen and manage experiments
+
+Restart MAPS with the same workspace to revisit saved experiments. The default is `output/workbench/`. For a custom location, use `maps-workbench start --home <directory>` or set `MAPS_HOME`. The SQLite file `maps.sqlite` stores the catalog, file paths, configurations, statuses, summaries, small display previews and recycle bin entries. Order files, road networks and full replays live on disk. To restore a workspace from backup, keep the entire directory and any referenced source files at their recorded paths.
+
+In **Experiments**, search by name, dataset, method, seed or ID and filter by status. Expand a row to inspect individual runs. **Rename experiment** updates the name in history and copied designs while preserving the original run snapshots.
+
+- To remove a run, use its bin icon. Removing the last run also moves the experiment to the recycle bin after confirmation. To remove several experiments together, select their checkboxes and choose **Move to recycle bin**. Cancel active runs and wait for them to stop first.
+- **Recycle bin → Restore** returns an item to history. Restoring a run also brings back its experiment if needed. Runs removed separately stay in the bin when you restore an experiment. Comparisons update automatically as runs leave or return.
+- Items stay in the bin until you restore them or confirm **Delete permanently**. Permanent deletion removes the listed runs and their saved files. Datasets and networks remain available. Assets referenced by runs in the bin stay protected from deletion.
+
 ## First experiment
 
 1. Choose **New experiment** and keep **Synthetic**. The default has four platforms, ten pickups and two couriers each. For a small geographic example use **Load bundled CSV + GraphML example**.
