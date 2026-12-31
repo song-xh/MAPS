@@ -16,10 +16,13 @@ from .external import window
 from .spec import ScenarioConfig
 
 
-def plan(dataset, scenario):
+def plan(dataset, scenario, *, training=False):
     if scenario.network != dataset["network"] or not dataset["available"]:
         raise ValueError("Choose an available dataset and its matching network.")
-    if scenario.split not in dataset["splits"]:
+    # Imported snapshots store days and local times. The training pair assigns
+    # their roles without changing the registered, test-only dataset metadata.
+    imported_train = training and not dataset["builtin"] and scenario.split == "train"
+    if not imported_train and scenario.split not in dataset["splits"]:
         raise ValueError(f"Unsupported split. Choose {', '.join(dataset['splits'])}")
     if scenario.dataset == "synthetic":
         return scenario.model_dump()
@@ -29,7 +32,8 @@ def plan(dataset, scenario):
     owners = {platform: name for name, platform in dataset.get("platform_map", {}).items()}
     legacy = dataset.get("schema") == "mapped-parcel-v1"
     platforms = {f"P{i + 1}" for i in range(scenario.platforms)}
-    defaults = owners if legacy else dataset["default_sources"][scenario.split]
+    role = "test" if imported_train else scenario.split
+    defaults = owners if legacy else dataset["default_sources"][role]
     sources = scenario.sources or defaults
     available = owners.values() if legacy else dataset["sources"]
     if set(sources) != platforms or not set(sources.values()) <= set(available):

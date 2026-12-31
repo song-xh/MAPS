@@ -91,7 +91,7 @@ def _select(rows, config, settings):
     groups = defaultdict(list)
     for row in rows:
         groups[row["platform_id"], row["parcel_type"]].append(row)
-    rng = random.Random(_partition_seed_for_split(config, DatasetSplit.TEST))
+    rng = random.Random(_partition_seed_for_split(config, DatasetSplit(settings.get("split", "test"))))
     selected = {}
     counts = {"pickup": [], "dropoff": []}
     for platform in config.platform_ids:
@@ -137,8 +137,6 @@ def _metadata(settings, path, network):
     metadata = json.loads(pq.read_schema(source).metadata[b"maps"])
     if network != Path(metadata["network_path"]):
         raise ValueError("Orders were matched to a different network. Reimport them for this network.")
-    if settings.get("split", "test") != "test":
-        raise ValueError("Imported orders are available for the test split only")
     return metadata
 
 
@@ -159,6 +157,8 @@ def prepare_external(settings: dict):
     path = Path(settings["dataset_path"]).resolve()
     network = Path(settings["network_path"]).resolve()
     metadata = _metadata(settings, path, network)
+    split = DatasetSplit(settings.get("split", "test"))
+    sources = tuple(dict.fromkeys(settings.get("sources", {}).values())) or (path.name,)
     platforms = int(settings.get("platforms") or metadata["platforms"])
     if not settings.get("allocation") and platforms != metadata["platforms"]:
         raise ValueError(f"These orders require {platforms} platforms")
@@ -205,8 +205,9 @@ def prepare_external(settings: dict):
             privacy=replace(config.privacy, location_landmark_count=count),
             dataset=replace(
                 config.dataset, name=settings.get("dataset", "external"), adapter="external",
-                schema_name=metadata["schema"], train_source_files=(), validation_source_files=(),
-                test_source_files=(path.name,), platform_source_files=(),
+                schema_name=metadata["schema"], validation_source_files=(), platform_source_files=(),
+                train_source_files=sources if split == DatasetSplit.TRAIN else (),
+                test_source_files=sources if split == DatasetSplit.TEST else (),
                 source_crs="EPSG:4326", coordinate_transform="identity",
                 road_parser=_read_manifest(network).parser_version, timezone=metadata["timezone"],
                 max_map_match_distance_m=metadata["max_distance_m"], max_source_records=len(rows),
@@ -234,7 +235,6 @@ def prepare_external(settings: dict):
             platform: [_parcel(row, regions, stations, deadline) for row in orders]
             for platform, orders in selected.items()
         }
-        split = DatasetSplit(settings.get("split", "test"))
         vehicles = _generate_initial_vehicles(
             config=config, station_index=stations,
             region_task_counts_by_platform={
@@ -245,7 +245,7 @@ def prepare_external(settings: dict):
         prepared = prepare_scenario(
             config, split, road_network=road, region_index=regions, station_index=stations,
             parcels_by_platform=parcels, vehicles_by_platform=vehicles,
-            source_identity=f"{path.parent.name}/{network.parent.name}",
+            source_identity=f"{path.parent.name}/{network.parent.name}/{','.join(sources)}/{start}-{end}",
         )
         return config, prepared
     except Exception:

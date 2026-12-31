@@ -38,6 +38,12 @@ def initialize(root: Path) -> None:
                 cancel_requested INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS run_status ON runs(status);
             CREATE INDEX IF NOT EXISTS run_experiment ON runs(experiment_id);
+            CREATE TABLE IF NOT EXISTS training (
+                id TEXT PRIMARY KEY, spec TEXT, validation TEXT, created_at TEXT,
+                status TEXT DEFAULT 'queued', progress REAL DEFAULT 0, episode INTEGER DEFAULT 0,
+                message TEXT DEFAULT 'Queued', error TEXT, started_at TEXT, finished_at TEXT,
+                pid INTEGER, cancel_requested INTEGER DEFAULT 0, model_id TEXT, draft TEXT);
+            CREATE INDEX IF NOT EXISTS training_status ON training(status);
             CREATE TABLE IF NOT EXISTS research_views (
                 id TEXT PRIMARY KEY, experiment_id TEXT, created_at TEXT, contents TEXT);
             CREATE INDEX IF NOT EXISTS views_by_experiment ON research_views(experiment_id);
@@ -338,8 +344,18 @@ def cancel(root: Path, key: str) -> dict:
     return get_run(root, key)
 
 
+def _worker_failure(db, root, job, message, error):
+    if job["kind"] == "training":
+        from .training import finish
+
+        finish(db, root, job["id"], "failed", message, error=error)
+    else:
+        row = db.execute("SELECT * FROM runs WHERE id=?", (job["id"],)).fetchone()
+        _finish(db, root, row, "failed", message, error=error)
+
+
 class Scheduler:
-    """Claim slots in SQLite, launching one fresh interpreter per run."""
+    """Share local interpreter slots across evaluation runs and training jobs."""
 
     def __init__(self, root: Path, concurrency: int = 1):
         if concurrency < 1:
@@ -359,7 +375,10 @@ class Scheduler:
         self._stop.set()
         self._thread.join()
         with database(self.root) as db:
-            running = {row["id"] for row in db.execute("SELECT id FROM runs WHERE status='running'")}
+            running = {row["id"] for row in db.execute("""
+                SELECT id FROM runs WHERE status='running'
+                UNION ALL SELECT id FROM training WHERE status='running'
+            """)}
         for key, child in self._children.items():
             if key not in running:
                 child.wait()
@@ -369,7 +388,7 @@ class Scheduler:
             try:
                 self._tick()
             except (OSError, sqlite3.Error):
-                logger.exception("Could not dispatch pending simulations")
+                logger.exception("Could not dispatch pending jobs")
             self._stop.wait(0.2)
 
     def _tick(self):
@@ -382,34 +401,41 @@ class Scheduler:
             # The slot count and the new worker PID must commit together across schedulers.
             db.execute("BEGIN IMMEDIATE")
             free = self.concurrency
-            for row in db.execute("SELECT * FROM runs WHERE status='running'").fetchall():
+            for row in db.execute("""
+                SELECT 'runs' AS kind, id, pid FROM runs WHERE status='running'
+                UNION ALL SELECT 'training', id, pid FROM training WHERE status='running'
+            """).fetchall():
                 key = row["id"]
                 if not psutil.pid_exists(row["pid"]):
                     message = "Worker exited unexpectedly"
                     if key in exits:
                         message += f" (code {exits[key]})"
-                    _finish(db, self.root, row, "failed", message, error=message)
+                    _worker_failure(db, self.root, row, message, message)
                 else:
                     free -= 1
             if free <= 0:
                 return
-            queued = db.execute(
-                "SELECT * FROM runs WHERE status='queued' ORDER BY rowid LIMIT ?", (free,)
-            ).fetchall()
+            queued = db.execute("""
+                SELECT 'runs' AS kind, id, created_at, rowid AS seq FROM runs WHERE status='queued'
+                UNION ALL SELECT 'training', id, created_at, rowid FROM training WHERE status='queued'
+                ORDER BY created_at, seq LIMIT ?
+            """, (free,)).fetchall()
             for row in queued:
                 key = row["id"]
-                directory = self.root / "runs" / key
+                kind = row["kind"]
+                directory = self.root / kind / key
+                module = "maps_workbench.training_worker" if kind == "training" else "maps_workbench.worker"
                 try:
                     with (directory / "run.log").open("ab") as log:
                         worker = subprocess.Popen(
-                            [sys.executable, "-u", "-X", "utf8", "-m", "maps_workbench.worker",
-                             str(self.root), key],
+                            [sys.executable, "-u", "-X", "utf8", "-m", module, str(self.root), key],
                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                         )
                 except OSError as exc:
-                    _finish(db, self.root, row, "failed", str(exc), error=traceback.format_exc())
+                    _worker_failure(db, self.root, row, str(exc), traceback.format_exc())
                     continue
                 self._children[key] = worker
-                db.execute("""UPDATE runs SET status='running', started_at=?, pid=?,
-                              message='Starting simulation' WHERE id=?""", (timestamp(), worker.pid, key))
+                message = "Starting training" if kind == "training" else "Starting simulation"
+                db.execute(f"""UPDATE {kind} SET status='running', started_at=?, pid=?, message=?
+                               WHERE id=?""", (timestamp(), worker.pid, message, key))

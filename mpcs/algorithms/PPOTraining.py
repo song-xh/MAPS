@@ -403,6 +403,8 @@ class PPOTrainer:
         terminal: TerminalProgress | None = None,
         scenario_provider: ScenarioProvider | None = None,
         road_artifact_dir: Path | None = None,
+        on_batch: Callable[[int, Mapping[str, int | float]], None] | None = None,
+        on_episode: Callable[[Mapping[str, object]], None] | None = None,
     ) -> list[dict[str, object]]:
         if episodes < 1:
             raise ValueError("episodes must be positive")
@@ -425,10 +427,18 @@ class PPOTrainer:
                     else scenario_provider(self.config, DatasetSplit.TRAIN)
                 )
                 details.update(prepared_stage_details(prepared))
-            from torch.utils.tensorboard import SummaryWriter
-
-            writer = SummaryWriter(str(output_dir / "tensorboard")) if tensorboard else None
+            writer = None
             try:
+                if tensorboard:
+                    from torch.utils.tensorboard import SummaryWriter
+
+                    writer = SummaryWriter(str(output_dir / "tensorboard"))
+
+                def report_frame(frame):
+                    display.batch("train/frame", frame)
+                    if on_batch is not None:
+                        on_batch(len(records) + 1, frame)
+
                 with reporter.stage("training", episodes=episodes) as details:
                     for episode in range(1, episodes + 1):
                         learner = tuple(self.agents)[(episode - 1) % len(self.agents)]
@@ -438,7 +448,7 @@ class PPOTrainer:
                             prepared,
                             seed=run_seed + episode,
                             explore=True,
-                            on_batch=lambda frame: display.batch("train/frame", frame),
+                            on_batch=report_frame,
                             stage_reporter=reporter if episode == 1 else None,
                         )
                         updates: dict[str, dict[str, object]] = {}
@@ -450,6 +460,8 @@ class PPOTrainer:
                                 updates[platform_id] = asdict(stats)
                         record.update({"episode": episode, "learner": learner, "updates": updates})
                         records.append(record)
+                        if on_episode is not None:
+                            on_episode(record)
                         display.batch("train/episode", {
                             "batch": episode,
                             "assigned": record["assigned_pickups"],
