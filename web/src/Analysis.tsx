@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
@@ -22,7 +23,17 @@ import {
   VisualMapComponent,
 } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
-import { api, label, methodLabel, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
+import {
+  api,
+  label,
+  methodLabel,
+  methods as methodNames,
+  mechanismNames as names,
+  modes,
+  type Dict,
+  type Experiment,
+  type Run,
+} from './api'
 import { platformColor } from './platforms'
 import { openBatch, openProfit, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
@@ -56,15 +67,20 @@ const pct = (v: number) => num(v * 100, 1) + '%'
 const pad = (v: number) => String(Math.floor(v)).padStart(2, '0')
 export const clock = (t: number) => [pad(t / 3600), pad((t / 60) % 60), pad(t % 60)].join(':')
 const decisionTime = (t: number) => (t % 60 ? clock(t) : clock(t).slice(0, 5))
-const shortId = (id: string) => (id.startsWith('preset:') ? id.split(':')[1] + ' preset' : id.slice(0, 8))
-const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
-  [
-    methodLabel(run),
-    'Seed ' + run.seed,
-    shortId(run.id),
-    filters.platform || profile.primary_platform || 'All platforms',
-    clock(w.start_s) + '–' + clock(w.end_s),
-  ].join(' · ')
+export type Translate = (key: string) => string
+const english: Translate = (text) => text
+const shortId = (id: string, tr: Translate = t) =>
+  id.startsWith('preset:') ? id.split(':')[1] + ' ' + tr('preset') : id.slice(0, 8)
+const sourceLabel =
+  ({ run, filters, profile, window: w }: Dict) =>
+  (tr: Translate) =>
+    [
+      run.variant_name ?? tr(methodNames[run.algorithm] ?? run.algorithm),
+      tr('Seed') + ' ' + run.seed,
+      shortId(run.id, tr),
+      filters.platform || profile.primary_platform || tr('All platforms'),
+      clock(w.start_s) + '–' + clock(w.end_s),
+    ].join(' · ')
 const grid = { top: 16, bottom: 32, left: 55, right: 23 }
 const valueAxis = {
   type: 'value',
@@ -155,15 +171,51 @@ export function Chart({
   onClick,
   height = 225,
 }: {
-  option: Dict
-  title: string
-  source: string
+  option: (tr: Translate) => Dict
+  title: string | ((tr: Translate) => string)
+  source: (tr: Translate) => string
   caption: string
   onClick?: (e: Dict) => void
   height?: number
 }) {
   const root = useRef<HTMLDivElement>(null)
   const graph = useRef<ECharts | null>(null)
+  const heading = typeof title === 'string' ? t(title) : title(t)
+  const settings = (tr: Translate): Dict => ({
+    animation: false,
+    color: colors,
+    textStyle: { fontFamily: 'Inter Variable, Inter, sans-serif', fontSize: 11, color: '#607086' },
+    ...option(tr),
+  })
+  function download(format: string) {
+    const current = graph.current!
+    const figure = init(null, undefined, {
+      renderer: 'svg',
+      ssr: true,
+      width: current.getWidth(),
+      height: current.getHeight(),
+    })
+    try {
+      const plot = settings(english)
+      if (plot.legend) {
+        const live = current.getOption() as Dict
+        const selected = live.legend[0].selected
+        plot.legend = {
+          ...plot.legend,
+          selected: Object.fromEntries(
+            plot.series.map((series: Dict, i: number) => [
+              series.name,
+              selected[live.series[i].name] !== false,
+            ]),
+          ),
+        }
+      }
+      figure.setOption(plot)
+      saveChart(figure, typeof title === 'string' ? title : title(english), source(english), format)
+    } finally {
+      figure.dispose()
+    }
+  }
   useEffect(() => {
     const chart = init(root.current!, undefined, { renderer: 'svg' })
     graph.current = chart
@@ -176,32 +228,24 @@ export function Chart({
   }, [])
   useEffect(() => {
     const chart = graph.current!
-    chart.setOption(
-      {
-        animation: false,
-        color: colors,
-        textStyle: { fontFamily: 'Inter Variable, Inter, sans-serif', fontSize: 11, color: '#607086' },
-        ...option,
-      },
-      true,
-    )
+    chart.setOption(settings(t), true)
     chart.off('click')
     if (onClick) chart.on('click', onClick)
   }, [option, onClick])
   return (
     <>
-      <div className="an-plot" style={{ height }} role="img" aria-label={title} ref={root} />
+      <div className="an-plot" style={{ height }} role="img" aria-label={heading} ref={root} />
       <div className="an-footer">
         <div>
-          <span>{source}</span>
+          <span>{source(t)}</span>
           <p className="an-hint">{caption}</p>
         </div>
         <div>
           {['png', 'svg'].map((format) => (
             <button
               key={format}
-              title={'Download ' + title + ' as ' + format.toUpperCase()}
-              onClick={() => saveChart(graph.current!, title, source, format)}
+              title={t('Download {{title}} as {{format}}', { title: heading, format: format.toUpperCase() })}
+              onClick={() => download(format)}
             >
               {format.toUpperCase()}
             </button>
@@ -273,7 +317,7 @@ function Overview({
   const profitColor = platform ? platformColor(platform, data.platform_order) : colors[0]
   const cutoff = points.findIndex((p: Dict) => p.time_s === arrivalEnd)
   const tickStep = Math.ceil((w.end_s - w.start_s) / (8 * 60)) * 60
-  const profit = {
+  const profit = (tr: Translate) => ({
     tooltip: tip,
     color: [profitColor],
     grid: { ...grid, left: 50, top: 24, right: 28 },
@@ -291,7 +335,7 @@ function Overview({
     series: [
       {
         type: minute ? 'bar' : 'line',
-        name: minute ? 'Minute gain' : 'Cumulative profit',
+        name: tr(minute ? 'Minute gain' : 'Cumulative profit'),
         data: points.map((p: Dict) => p.profit),
         barMaxWidth: 54,
         symbol: 'circle',
@@ -306,7 +350,7 @@ function Overview({
             color: '#50647c',
             fontSize: 11,
             align: cutoff < points.length * 0.5 ? 'left' : 'right',
-            formatter: 'Arrivals close · ' + decisionTime(arrivalEnd),
+            formatter: tr('Arrivals close') + ' · ' + decisionTime(arrivalEnd),
           },
           data: [{ xAxis: cutoff }],
         },
@@ -326,14 +370,14 @@ function Overview({
         },
       },
     ],
-  }
+  })
   function jump(e: Dict) {
     const time = Math.max(w.start_s, points[e.dataIndex].time_s)
     const index = Math.floor((time - w.first_s) / w.step_s)
     openBatch(run.id, index + 1)
   }
   const largest = Math.max(...rows.map((r: Dict) => r.total))
-  const bars = {
+  const bars = (tr: Translate) => ({
     color: ['#5475c2', '#12a795', '#e2e9f3'],
     legend,
     grid: { ...grid, left: 48, top: 36, bottom: 28 },
@@ -357,7 +401,7 @@ function Overview({
     series: ['Local', 'Cross-platform', 'Unassigned in window'].map((name, i) => ({
       type: 'bar',
       stack: 'assignments',
-      name,
+      name: tr(name),
       barMaxWidth: 30,
       data: rows.map((r: Dict) => [r.local_count, r.cross_count, r.total - r.assigned][i]),
       label: {
@@ -369,20 +413,23 @@ function Overview({
       },
       itemStyle: { borderRadius: i === 0 ? [4, 0, 0, 4] : i === 2 ? [0, 4, 4, 0] : 0 },
     })),
-  }
+  })
   const tiles = [
     {
-      name: 'Operating profit (OP)',
+      name: t('Operating profit (OP)'),
       k: 'profit',
       v: num(m.profit, 2),
-      note: 'Realized ledger gains',
+      note: t('Realized ledger gains'),
       graphic: <ProfitTrend timeline={data.timeline} color={profitColor} />,
     },
     {
-      name: 'Assignment rate (AR)',
+      name: t('Assignment rate (AR)'),
       k: 'assignment_rate',
       v: pct(m.assignment_rate),
-      note: num(m.assigned) + ' of ' + num(m.total) + ' sampled pickups',
+      note: t('{{assigned}} of {{total}} sampled pickups', {
+        assigned: num(m.assigned),
+        total: num(m.total),
+      }),
       graphic: (
         <svg className="an-ring" aria-hidden="true" viewBox="0 0 44 44">
           <circle cx="22" cy="22" r="18" stroke="#e3efee" />
@@ -399,21 +446,26 @@ function Overview({
       ),
     },
     {
-      name: 'Cross-platform',
+      name: t('Cross-platform'),
       k: 'cross_count',
       v: num(m.cross_count),
-      note: num(m.local_count) + ' local · ' + num(m.assigned) + ' assigned',
+      note: t('{{local}} local · {{assigned}} assigned', {
+        local: num(m.local_count),
+        assigned: num(m.assigned),
+      }),
       graphic: <Split className="an-cross" size={36} />,
     },
     {
-      name: 'Batch time (BPT)',
+      name: t('Batch time (BPT)'),
       k: 'bpt_s',
       v: num(m.bpt_s * 1000, 2),
       unit: 'ms',
       note:
         num(m.active_batches) +
-        (m.active_batches === 1 ? ' active frame · ' : ' active frames · ') +
-        (data.profile.primary_platform || 'all platforms'),
+        ' ' +
+        t(m.active_batches === 1 ? 'active frame' : 'active frames') +
+        ' · ' +
+        (data.profile.primary_platform || t('all platforms')),
       graphic: <Clock3 className="an-clock" size={36} />,
     },
   ]
@@ -421,7 +473,7 @@ function Overview({
     <>
       <div className="an-card an-cards">
         {tiles.map(({ name, k, v, note, unit, graphic }) => (
-          <div className="an-tile" key={k} title={registry[k].formula}>
+          <div className="an-tile" key={k} title={t(registry[k].formula)}>
             <span>{name}</span>
             <div className="an-between">
               <strong>
@@ -436,13 +488,15 @@ function Overview({
       </div>
       <div className="an-grid">
         <Panel
-          title="Operating profit"
-          subtitle={minute ? 'Ledger gains per decision minute' : 'Ledger gains since the selected start'}
+          title={t('Operating profit')}
+          subtitle={
+            minute ? t('Ledger gains per decision minute') : t('Ledger gains since the selected start')
+          }
           tools={
             <div className="an-switch">
               {['Cumulative', 'Per minute'].map((title, i) => (
                 <button key={title} aria-pressed={minute === !!i} onClick={() => setMinute(!!i)}>
-                  {title}
+                  {t(title)}
                 </button>
               ))}
             </div>
@@ -455,12 +509,12 @@ function Overview({
             source={source}
             caption={
               minute
-                ? 'Select a bar to replay its first frame.'
-                : 'Select a point to inspect settlement in the full replay.'
+                ? t('Select a bar to replay its first frame.')
+                : t('Select a point to inspect settlement in the full replay.')
             }
           />
         </Panel>
-        <Panel title="Pickup assignments" subtitle="Full pickup sample by origin">
+        <Panel title={t('Pickup assignments')} subtitle={t('Full pickup sample by origin')}>
           <Chart
             option={bars}
             title="Pickup assignments by origin (parcels)"
@@ -473,17 +527,19 @@ function Overview({
             source={source}
             caption={
               data.filters.platform
-                ? 'Select the bar to show all platforms.'
+                ? t('Select the bar to show all platforms.')
                 : rows.length === 1
-                  ? 'Local and cross-platform assignments.'
-                  : 'Select a bar to filter the run by origin.'
+                  ? t('Local and cross-platform assignments.')
+                  : t('Select a bar to filter the run by origin.')
             }
           />
         </Panel>
       </div>
       <Panel
-        title="Platform ledger"
-        subtitle="Profit includes local, cross-platform and drop-off gains. Travel cost is fixed at assignment."
+        title={t('Platform ledger')}
+        subtitle={t(
+          'Profit includes local, cross-platform and drop-off gains. Travel cost is fixed at assignment.',
+        )}
       >
         <div className="an-scroll">
           <table>
@@ -500,8 +556,8 @@ function Overview({
                   'Profit',
                   'Travel cost',
                   'Distance',
-                ].map((t) => (
-                  <th key={t}>{t}</th>
+                ].map((column) => (
+                  <th key={column}>{t(column)}</th>
                 ))}
               </tr>
             </thead>
@@ -553,8 +609,8 @@ function Overview({
         </div>
         <div className="an-facts">
           {['collected', 'unloaded', 'delivered', 'expired', 'mean_wait_s', 'distance_km'].map((k) => (
-            <span key={k} title={registry[k].formula}>
-              {k === 'delivered' ? 'Drop-offs delivered' : registry[k].name}
+            <span key={k} title={t(registry[k].formula)}>
+              {k === 'delivered' ? t('Drop-offs delivered') : t(registry[k].name)}
               <b>
                 {num(m[k], ['mean_wait_s', 'distance_km'].includes(k) ? 2 : 0)}
                 {m[k] != null && registry[k].unit !== 'parcels' ? ' ' + registry[k].unit : ''}
@@ -568,11 +624,12 @@ function Overview({
 }
 
 function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => void }) {
-  const [location, setLocation] = useState('')
+  const [location, setLocation] = useState<Dict | null>(null)
   const { run, parcels: p, filters: f, flow } = data
   const source = sourceLabel(data)
-  const parcelSource = [source, f.region, f.parcel_type].filter(Boolean).join(' · ')
-  const sankey = {
+  const parcelSource = (tr: Translate) =>
+    [source(tr), f.region, f.parcel_type && tr(f.parcel_type)].filter(Boolean).join(' · ')
+  const sankey = (tr: Translate) => ({
     tooltip: { trigger: 'item', confine: true },
     series: [
       {
@@ -593,27 +650,28 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
         label: { color: '#213550', fontWeight: 600 },
         data: ['origin', 'serving'].flatMap((k, i) =>
           [...new Set<string>(flow.map((r: Dict) => r[k]))].sort().map((platform) => ({
-            name: (i ? 'To ' : 'From ') + platform,
+            name: tr(i ? 'To' : 'From') + ' ' + platform,
             origin: i ? undefined : platform,
             itemStyle: { color: platformColor(platform, data.platform_order) },
           })),
         ),
         links: flow.map((r: Dict) => ({
-          source: 'From ' + r.origin,
-          target: 'To ' + r.serving,
+          source: tr('From') + ' ' + r.origin,
+          target: tr('To') + ' ' + r.serving,
           value: r.count,
           origin: r.origin,
         })),
       },
     ],
-  }
+  })
   const d = p.density
   const peak = d && Math.max(...d.cells.map((c: number[]) => c[2]))
   const detail = (e: Dict) => {
     const [x, y, n] = e.value
     return (
       num(n) +
-      (n === 1 ? ' arrival' : ' arrivals') +
+      ' ' +
+      t(n === 1 ? 'arrival' : 'arrivals') +
       ' · ' +
       d.longitude[x].toFixed(4) +
       '°, ' +
@@ -651,7 +709,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
   }
   return (
     <div className="an-grid an-equal">
-      <Panel title="Platform flows" subtitle="Pickup origin → serving platform">
+      <Panel title={t('Platform flows')} subtitle={t('Pickup origin → serving platform')}>
         {flow.length ? (
           <Chart
             title="Assigned pickups by origin and serving platform"
@@ -659,11 +717,10 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
             height={Math.max(252, data.platform_ids.length * 24)}
             source={source}
             caption={
-              num(data.metrics.local_count) +
-              ' local · ' +
-              num(data.metrics.cross_count) +
-              ' cross-platform' +
-              (data.platform_ids.length > 1 ? ' · Select a flow to filter by origin.' : '')
+              t('{{local}} local · {{cross}} cross-platform', {
+                local: num(data.metrics.local_count),
+                cross: num(data.metrics.cross_count),
+              }) + (data.platform_ids.length > 1 ? ' · ' + t('Select a flow to filter by origin.') : '')
             }
             onClick={(e) => {
               if (e.data.origin && data.platform_ids.length > 1) filter({ platform: e.data.origin })
@@ -671,58 +728,64 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
           />
         ) : (
           <div className="an-empty">
-            {run.preset ? 'This replay stores assignment totals only.' : 'No assignments in this window.'}
+            {run.preset
+              ? t('This replay stores assignment totals only.')
+              : t('No assignments in this window.')}
           </div>
         )}
       </Panel>
-      <Panel title="Parcel activity" subtitle="Region and type apply only to this panel.">
+      <Panel title={t('Parcel activity')} subtitle={t('Region and type apply only to this panel.')}>
         <div className="an-row">
           <select
-            aria-label="Parcel region"
+            aria-label={t('Parcel region')}
             value={f.region}
             onChange={(e) => filter({ region: e.target.value })}
           >
-            <option value="">All regions</option>
+            <option value="">{t('All regions')}</option>
             {p.regions.map((r: string) => (
               <option key={r}>{r}</option>
             ))}
           </select>
           <select
-            aria-label="Parcel type"
+            aria-label={t('Parcel type')}
             value={f.parcel_type}
             onChange={(e) => filter({ parcel_type: e.target.value })}
           >
-            <option value="">All types</option>
-            {p.types.map((t: string) => (
-              <option key={t} value={t}>
-                {t === 'pickup' ? 'Pickups' : 'Drop-offs'}
+            <option value="">{t('All types')}</option>
+            {p.types.map((kind: string) => (
+              <option key={kind} value={kind}>
+                {kind === 'pickup' ? t('Pickups') : t('Drop-offs')}
               </option>
             ))}
           </select>
           <b>
-            {num(p.arrivals)} {p.arrivals === 1 ? 'arrival' : 'arrivals'}
+            {num(p.arrivals)} {t(p.arrivals === 1 ? 'arrival' : 'arrivals')}
           </b>
         </div>
         {heat ? (
           <Chart
             title="Parcel arrivals per cell · Longitude × latitude"
-            option={heat}
+            option={() => heat}
             height={185}
-            onClick={(e) => setLocation(detail(e))}
+            onClick={(e) => setLocation({ value: e.value })}
             source={parcelSource}
             caption={
-              location ||
-              'Longitude × latitude · ' +
-                (peak === 1 ? '1 arrival per cell' : '1–' + num(peak) + ' arrivals per cell')
+              location
+                ? detail(location)
+                : t('Longitude × latitude') +
+                  ' · ' +
+                  (peak === 1
+                    ? t('1 arrival per cell')
+                    : t('1–{{peak}} arrivals per cell', { peak: num(peak) }))
             }
           />
         ) : (
-          <div className="an-empty">No arrivals match these filters.</div>
+          <div className="an-empty">{t('No arrivals match these filters.')}</div>
         )}
         {p.activity && (
           <p className="an-activity">
-            {num(p.activity.collected)} collected · {num(p.activity.unloaded)} unloaded ·{' '}
-            {num(p.activity.delivered)} delivered · {num(p.activity.expired)} expired
+            {num(p.activity.collected)} {t('collected ·')} {num(p.activity.unloaded)} {t('unloaded ·')}{' '}
+            {num(p.activity.delivered)} {t('delivered ·')} {num(p.activity.expired)} {t('expired')}
           </p>
         )}
       </Panel>
@@ -754,7 +817,7 @@ export function Baseline({ group, change }: { group: Dict; change: SetBaseline }
   if (group.methods.length < 2) return null
   return (
     <label>
-      Baseline
+      {t('Baseline')}
       <select value={group.baseline} onChange={(e) => change(group.key, e.target.value)}>
         {group.methods.map(({ algorithm }: Dict) => (
           <option key={algorithm} value={algorithm}>
@@ -786,7 +849,7 @@ function ComparisonGroup({
     ...new Set<number>(methods.flatMap((m: Dict) => m.samples.map((s: Dict) => s.seed))),
   ].sort((a, b) => a - b)
   const showSpread = seeds.length > 1
-  const chart = {
+  const chart = (tr: Translate) => ({
     grid: { ...grid, left: 58, right: 16, top: 38 },
     legend: { ...legend, type: 'scroll' },
     tooltip: {
@@ -799,10 +862,10 @@ function ComparisonGroup({
       scale: true,
       axisLabel: { formatter: metric === 'assignment_rate' ? '{value}%' : '{value}' },
     },
-    xAxis: category(seeds.map((seed: number) => 'Seed ' + seed)),
+    xAxis: category(seeds.map((seed: number) => tr('Seed') + ' ' + seed)),
     series: methods.map((method: Dict, index: number) => ({
       type: 'line',
-      name: label(method.algorithm),
+      name: tr(methodNames[method.algorithm] ?? method.algorithm),
       symbol: index % 2 ? 'diamond' : 'circle',
       symbolSize: index % 2 ? 13 : 10,
       lineStyle: { width: 2.6 },
@@ -812,31 +875,38 @@ function ComparisonGroup({
         return { value: scaled(metric, sample[metric]), id: sample.id }
       }),
     })),
-  }
+  })
   const metricName = data.registry[metric].name
   const unit = metric === 'assignment_rate' ? '%' : metric === 'bpt_s' ? 'ms' : 'currency'
   return (
     <Panel
-      title={name}
-      subtitle={modes[group.mode] + (group.owner ? ' · ' + group.owner : '')}
+      title={t(name)}
+      subtitle={t(modes[group.mode]) + (group.owner ? ' · ' + group.owner : '')}
       tools={
         <div className="an-row">
           <Baseline group={group} change={change} />
           <b className="an-sample">
-            n = {seeds.length} · {paired ? 'matched' : 'successful'} {seeds.length === 1 ? 'seed' : 'seeds'}
+            n = {seeds.length} ·{' '}
+            {paired
+              ? t(seeds.length === 1 ? 'matched seed' : 'matched seeds')
+              : t(seeds.length === 1 ? 'successful seed' : 'successful seeds')}
           </b>
         </div>
       }
     >
       <div className="an-scroll">
-        <table className="an-means" aria-label={name + ' means'}>
+        <table className="an-means" aria-label={t(name) + ' ' + t('means')}>
           <thead>
             <tr>
-              <th>Method</th>
-              <th>Local matcher</th>
+              <th>{t('Method')}</th>
+              <th>{t('Local matcher')}</th>
               {Object.entries(metrics).map(([key, text]) => (
-                <th key={key} title={data.registry[key].name} className={key === metric ? 'an-selected' : ''}>
-                  Mean {text}
+                <th
+                  key={key}
+                  title={t(data.registry[key].name)}
+                  className={key === metric ? 'an-selected' : ''}
+                >
+                  {t('Mean')} {text}
                   {paired && <span className="an-difference">Δ</span>}
                 </th>
               ))}
@@ -848,8 +918,10 @@ function ComparisonGroup({
                 <td>
                   <i className="an-dot" style={{ background: colors[index % colors.length] }} />
                   <b>{label(method.algorithm)}</b>
-                  {paired && method.algorithm === baseline && <span className="an-baseline">Baseline</span>}
-                  {method.future_orders && <small>Uses future orders</small>}
+                  {paired && method.algorithm === baseline && (
+                    <span className="an-baseline">{t('Baseline')}</span>
+                  )}
+                  {method.future_orders && <small>{t('Uses future orders')}</small>}
                 </td>
                 <td>{label(method.matcher)}</td>
                 {Object.keys(metrics).map((key) => (
@@ -874,27 +946,33 @@ function ComparisonGroup({
       {paired && (
         <p className="an-explain">
           {seeds.length
-            ? 'Differences are relative to ' +
-              label(baseline) +
-              ' on matched seeds. AR changes are in percentage points (pp).'
-            : 'No seed has a successful run for every method in this group.'}
+            ? t(
+                'Differences are relative to {{baseline}} on matched seeds. AR changes are in percentage points (pp).',
+                { baseline: label(baseline) },
+              )
+            : t('No seed has a successful run for every method in this group.')}
         </p>
       )}
       {group.excluded.map((row: Dict) => (
         <p key={row.seed} className="an-explain">
-          Seed {row.seed} excluded · {row.reasons.join(' · ')}
+          {t('Seed')} {row.seed} {t('excluded ·')}{' '}
+          {row.reasons.map((reason: string) => t(reason)).join(' · ')}
         </p>
       ))}
-      <h4 className="an-subheading">{metricName} by seed</h4>
+      <h4 className="an-subheading">
+        {t(metricName)} {t('by seed')}
+      </h4>
       <div className={showSpread ? 'an-breakdown' : ''}>
         {showSpread && (
           <div className="an-graph">
             <Chart
-              title={metricName + ' by seed · ' + unit}
-              source={[data.experiment, name, modes[group.mode], group.owner, 'n = ' + seeds.length]
-                .filter(Boolean)
-                .join(' · ')}
-              caption={metricName + ' · ' + unit + ' · Select a point to open its run.'}
+              title={(tr) => tr(metricName) + ' ' + tr('by seed') + ' · ' + tr(unit)}
+              source={(tr) =>
+                [data.experiment, tr(name), tr(modes[group.mode]), group.owner, 'n = ' + seeds.length]
+                  .filter(Boolean)
+                  .join(' · ')
+              }
+              caption={t(metricName) + ' · ' + t(unit) + ' · ' + t('Select a point to open its run.')}
               height={198}
               option={chart}
               onClick={(e) => onSelect(e.data.id)}
@@ -903,10 +981,10 @@ function ComparisonGroup({
         )}
         <div>
           <div className="an-scroll">
-            <table className="an-seeds" aria-label={name + ' ' + metricName + ' by seed'}>
+            <table className="an-seeds" aria-label={t(name) + ' ' + t(metricName) + ' ' + t('by seed')}>
               <thead>
                 <tr>
-                  <th>Seed</th>
+                  <th>{t('Seed')}</th>
                   {methods.map((method: Dict, index: number) => (
                     <th key={method.algorithm}>
                       <i className="an-dot" style={{ background: colors[index % colors.length] }} />
@@ -931,9 +1009,11 @@ function ComparisonGroup({
                           {sample?.status === 'succeeded' ? (
                             <button
                               aria-current={sample.id === data.run.id}
-                              title={
-                                'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + sample.id
-                              }
+                              title={t('Open {{method}} · Seed {{seed}} · {{id}}', {
+                                method: label(method.algorithm),
+                                seed,
+                                id: sample.id,
+                              })}
                               onClick={() => onSelect(sample.id)}
                             >
                               {display(metric, sample[metric])}
@@ -941,7 +1021,7 @@ function ComparisonGroup({
                               <ArrowUpRight size={12} />
                             </button>
                           ) : (
-                            (sample?.status ?? '—')
+                            t(sample?.status ?? '—')
                           )}
                         </td>
                       )
@@ -952,32 +1032,34 @@ function ComparisonGroup({
               {showSpread && (
                 <tfoot>
                   <tr>
-                    <td>Sample SD</td>
+                    <td>{t('Sample SD')}</td>
                     {methods.map((method: Dict) => (
                       <td key={method.algorithm}>{display(metric, method.statistics[metric].sd, true)}</td>
                     ))}
                   </tr>
                   <tr>
-                    <td>95% t interval</td>
+                    <td>{t('95% t interval')}</td>
                     {methods.map((method: Dict) => {
                       const stats = method.statistics[metric]
                       return (
                         <td key={method.algorithm}>
-                          {display(metric, stats.lower)} to {display(metric, stats.upper)}
+                          {display(metric, stats.lower)} {t('to')} {display(metric, stats.upper)}
                         </td>
                       )
                     })}
                   </tr>
                   {paired && (
                     <tr>
-                      <td>Paired Δ · 95% t interval</td>
+                      <td>{t('Paired Δ · 95% t interval')}</td>
                       {methods.map((method: Dict) => {
                         const stats = method.differences[metric]
                         return (
                           <td key={method.algorithm}>
                             {stats.n > 1
                               ? display(metric, stats.lower, true) +
-                                ' to ' +
+                                ' ' +
+                                t('to') +
+                                ' ' +
                                 display(metric, stats.upper, true)
                               : '—'}
                           </td>
@@ -991,10 +1073,11 @@ function ComparisonGroup({
           </div>
           <p className="an-explain">
             {showSpread
-              ? 'Two-sided 95% Student t intervals estimate each method’s mean. With few seeds, intervals can be wide.' +
-                (metric === 'assignment_rate' ? ' Intervals may extend outside 0–100%.' : '')
-              : 'Sample SD and 95% t intervals require at least two successful seeds.'}
-            {allSeeds.length !== seeds.length && ' * Excluded from group statistics.'}
+              ? t(
+                  'Two-sided 95% Student t intervals estimate each method’s mean. With few seeds, intervals can be wide.',
+                ) + (metric === 'assignment_rate' ? ' ' + t('Intervals may extend outside 0–100%.') : '')
+              : t('Sample SD and 95% t intervals require at least two successful seeds.')}
+            {allSeeds.length !== seeds.length && ' ' + t('* Excluded from group statistics.')}
           </p>
         </div>
       </div>
@@ -1016,14 +1099,14 @@ function Comparison({
     <div id="an-comparison" className="an-stack">
       <div className="an-between">
         <div>
-          <h2>Experiment comparison</h2>
-          <p>Full evaluation windows · selected successful runs on matched seeds</p>
-          {data.comparison.length > 1 && <p>Each mechanism has its own comparison group.</p>}
+          <h2>{t('Experiment comparison')}</h2>
+          <p>{t('Full evaluation windows · selected successful runs on matched seeds')}</p>
+          {data.comparison.length > 1 && <p>{t('Each mechanism has its own comparison group.')}</p>}
         </div>
-        <div className="an-switch" aria-label="Metric by seed" role="group">
+        <div className="an-switch" aria-label={t('Metric by seed')} role="group">
           {Object.keys(metrics).map((key) => (
             <button key={key} aria-pressed={key === metric} onClick={() => setMetric(key)}>
-              {data.registry[key].name}
+              {t(data.registry[key].name)}
             </button>
           ))}
         </div>
@@ -1047,19 +1130,20 @@ function Definitions({ data }: { data: Dict }) {
     <details className="an-card an-def">
       <summary>
         <Info size={16} />
-        Metric definitions · {data.registry.profit.version}
+        {t('Metric definitions ·')} {data.registry.profit.version}
       </summary>
       <p>
-        Frame windows include their start and exclude their end. The ledger and travel column refer to the
-        platform earning or spending the amount. Assignments count parcels by origin.
+        {t(
+          'Frame windows include their start and exclude their end. The ledger and travel column refer to the platform earning or spending the amount. Assignments count parcels by origin.',
+        )}
       </p>
       <dl>
         {Object.entries<Dict>(data.registry).map(([id, m]) => (
           <div key={id}>
             <dt>
-              {m.name} · {m.unit}
+              {t(m.name)} · {t(m.unit)}
             </dt>
-            <dd>{m.formula}</dd>
+            <dd>{t(m.formula)}</dd>
           </div>
         ))}
       </dl>
@@ -1095,7 +1179,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
     return (
       <>
         <ErrorNotice error={query.error} />
-        <Button onClick={() => setFilters({})}>Reset filters</Button>
+        <Button onClick={() => setFilters({})}>{t('Reset filters')}</Button>
       </>
     )
   if (!query.data) return <Loading text="Reading run metrics…" />
@@ -1120,14 +1204,17 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
   return (
     <div className="an-wrap an-stack" aria-busy={query.isPlaceholderData}>
       <div className="an-between">
-        <div className="an-switch an-views" role="group" aria-label="Analysis view">
+        <div className="an-switch an-views" role="group" aria-label={t('Analysis view')}>
           <button aria-pressed={!compare} onClick={() => setCompare(false)}>
-            Run overview
+            {t('Run overview')}
           </button>
           <button aria-pressed={compare} onClick={() => setCompare(true)}>
-            {run.settings.variant_id ? 'Compare variants' : 'Compare runs'} <span aria-hidden="true">{experiment.runs.length}</span>
+            {run.settings.variant_id ? t('Compare variants') : t('Compare runs')}{' '}
+            <span aria-hidden="true">{experiment.runs.length}</span>
           </button>
-          <button onClick={() => openProfit(run.id)}>{run.settings.variant_id ? 'View ledger' : 'Explain OP gap'}</button>
+          <button onClick={() => openProfit(run.id)}>
+            {run.settings.variant_id ? t('View ledger') : t('Explain OP gap')}
+          </button>
         </div>
         <div className="an-window">
           {profile.dataset_name && (
@@ -1136,12 +1223,15 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
             </b>
           )}
           <span>
-            Arrivals {profile.window_start ?? clock(w.first_s)}–{profile.window_end ?? clock(w.limit_s)}
+            {t('Arrivals {{start}}–{{end}}', {
+              start: profile.window_start ?? clock(w.first_s),
+              end: profile.window_end ?? clock(w.limit_s),
+            })}
           </span>
+          <span>{t('Evaluation {{start}}–{{end}}', { start: clock(w.first_s), end: clock(w.limit_s) })}</span>
           <span>
-            Evaluation {clock(w.first_s)}–{clock(w.limit_s)}
+            {w.step_s} {t('s frames')}
           </span>
-          <span>{w.step_s} s frames</span>
         </div>
         <div
           className="an-export"
@@ -1162,32 +1252,32 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
             onClick={() => setExport(!showExport)}
           >
             <Download />
-            Export
+            {t('Export')}
           </Button>
           {showExport && !query.isPlaceholderData && (
             <div className="an-pop">
               <div className="an-between">
-                <b>Export results</b>
-                <button title="Close exports" onClick={() => setExport(false)}>
+                <b>{t('Export results')}</b>
+                <button title={t('Close exports')} onClick={() => setExport(false)}>
                   <X size={15} />
                 </button>
               </div>
               <p>
                 {!compare && (partial || f.platform || f.region || f.parcel_type)
-                  ? 'Filtered run'
-                  : 'Full run'}{' '}
-                · {methodLabel(run)} · Seed {run.seed}
+                  ? t('Filtered run')
+                  : t('Full run')}{' '}
+                · {methodLabel(run)} {t('· Seed')} {run.seed}
                 <br />
-                Includes the full comparison.
+                {t('Includes the full comparison.')}
               </p>
               <a href={path + '.html' + exportParams} download onClick={() => setExport(false)}>
                 <FileText size={15} />
-                HTML report
+                {t('HTML report')}
               </a>
               {['csv', 'json'].map((ext) => (
                 <a key={ext} download href={path + '.' + ext + exportParams} onClick={() => setExport(false)}>
                   <Download size={15} />
-                  {ext.toUpperCase()} data
+                  {ext.toUpperCase()} {t('data')}
                 </a>
               ))}
             </div>
@@ -1197,21 +1287,21 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
       {!compare && profile.allocation && profile.sources && (
         <details className="an-sources">
           <summary>
-            {profile.allocation === 'weighted' ? 'Daily split' : 'Source platforms'} · {profile.platforms}{' '}
-            platforms
+            {profile.allocation === 'weighted' ? t('Daily split') : t('Source platforms')} ·{' '}
+            {profile.platforms} {t('platforms')}
             {' · '}
             {profile.source_timezones?.join(', ') || profile.timezone}
-            {profile.allocation === 'weighted' && ' · Partition seed ' + profile.partition_seed}
+            {profile.allocation === 'weighted' && ' · ' + t('Partition seed') + ' ' + profile.partition_seed}
           </summary>
           <div className="scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Platform</th>
-                  <th>Source day</th>
-                  <th>Daily share</th>
-                  <th>Sampled pickups</th>
-                  <th>Sampled drop-offs</th>
+                  <th>{t('Platform')}</th>
+                  <th>{t('Source day')}</th>
+                  <th>{t('Daily share')}</th>
+                  <th>{t('Sampled pickups')}</th>
+                  <th>{t('Sampled drop-offs')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1226,7 +1316,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
                           ? (profile.weights?.[id] ?? 100 / n).toLocaleString(undefined, {
                               maximumFractionDigits: 2,
                             }) + '%'
-                          : 'Original'}
+                          : t('Original')}
                       </td>
                       <td>{profile.sample_counts?.[id]?.pickup ?? '—'}</td>
                       <td>{profile.sample_counts?.[id]?.dropoff ?? '—'}</td>
@@ -1245,20 +1335,22 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
           <div className="an-row an-filter">
             <ListFilter size={16} />
             <select
-              aria-label="Platform"
+              aria-label={t('Platform')}
               value={f.platform}
               onChange={(e) => filter({ platform: e.target.value })}
             >
               <option value="">
-                {data.platform_ids.length === 1 ? 'Target · ' + data.platform_ids[0] : 'All platforms'}
+                {data.platform_ids.length === 1
+                  ? t('Target') + ' · ' + data.platform_ids[0]
+                  : t('All platforms')}
               </option>
               {data.platform_ids.length > 1 &&
                 data.platform_ids.map((id: string) => <option key={id}>{id}</option>)}
             </select>
             <label>
-              From{' '}
+              {t('From')}{' '}
               <select
-                aria-label="From"
+                aria-label={t('From')}
                 value={w.start_s}
                 onChange={(e) => filter({ start_s: e.target.value })}
               >
@@ -1272,8 +1364,12 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
               </select>
             </label>
             <label>
-              Until{' '}
-              <select aria-label="Until" value={w.end_s} onChange={(e) => filter({ end_s: e.target.value })}>
+              {t('Until')}{' '}
+              <select
+                aria-label={t('Until')}
+                value={w.end_s}
+                onChange={(e) => filter({ end_s: e.target.value })}
+              >
                 {bounds
                   .filter((t) => t > w.start_s)
                   .map((t) => (
@@ -1291,37 +1387,37 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
                   filter({ start_s: String(w.first_s), end_s: String(arrivalsOnly ? w.limit_s : arrivalEnd) })
                 }
               >
-                {arrivalsOnly ? 'Full evaluation' : 'Arrival window'}
+                {arrivalsOnly ? t('Full evaluation') : t('Arrival window')}
               </Button>
             )}
             {(partial || f.platform || f.region || f.parcel_type) && (
               <Button variant="ghost" size="sm" onClick={() => setFilters({})}>
-                Reset
+                {t('Reset')}
               </Button>
             )}
             <span className="an-meta">
-              End excluded · AR uses all sampled pickups for the selected origins.
+              {t('End excluded · AR uses all sampled pickups for the selected origins.')}
             </span>
           </div>
           <div className="an-between an-meta">
             <span title={run.id}>
-              {f.platform || modes[meta.mode]} · {names[meta.mechanism] ?? meta.mechanism} · {shortId(run.id)}{' '}
-              · Seed {run.seed}
+              {f.platform || t(modes[meta.mode])} · {t(names[meta.mechanism] ?? meta.mechanism)} ·{' '}
+              {shortId(run.id)} {t('· Seed')} {run.seed}
             </span>
             {check.status === 'matched' ? (
               <span className="an-ok">
                 <CheckCircle2 size={14} />
-                Full run events match summary
+                {t('Full run events match summary')}
               </span>
             ) : check.status === 'legacy' ? (
               <span>
                 <Info size={14} />
-                Saved batches · event details unavailable
+                {t('Saved batches · event details unavailable')}
               </span>
             ) : (
               <span className="an-warn">
                 <Info size={14} />
-                Summary mismatch · {check.differences.join(', ')}
+                {t('Summary mismatch ·')} {check.differences.join(', ')}
               </span>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronRight, Download, GitCompareArrows } from 'lucide-react'
@@ -38,17 +39,33 @@ const clock = (seconds: number) =>
 function setting(key: string, value: unknown) {
   if (value == null) return '—'
   if (key === 'cross_mechanism') return paymentName(String(value))
-  if (key === 'params.max_detour_km' && value === 0) return 'Unlimited'
-  if (key === 'reposition') return value ? 'Recent demand' : 'Off'
-  if (key.startsWith('platform_policies.')) return label(String(value))
+  if (key === 'params.max_detour_km' && value === 0) return t('Unlimited')
+  if (key === 'reposition') return value ? t('Recent demand') : t('Off')
+  if (key.startsWith('platform_policies.') || key === 'local_matcher') return label(String(value))
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+function factorName(key: string) {
+  if (factors[key]) return t(factors[key])
+  return key
+    .replace('platform_policies.', t('Policy') + ' · ')
+    .replace('params.', '')
+    .replaceAll('_', ' ')
+}
+
+function reasons(row: Dict, design: Dict) {
+  return row.reasons
+    .map((reason: string) => {
+      const prefix = design.name + ' '
+      if (reason.startsWith(prefix)) return prefix + t(reason.slice(prefix.length))
+      return t(reason)
+    })
+    .join(' · ')
 }
 
 function change(design: Dict) {
   const key = design.factor
-  const name =
-    factors[key] ?? key.replace('platform_policies.', 'Policy · ').replace('params.', '').replaceAll('_', ' ')
-  return name + ' · ' + setting(key, design.before) + ' → ' + setting(key, design.after)
+  return factorName(key) + ' · ' + setting(key, design.before) + ' → ' + setting(key, design.after)
 }
 
 function Gap({ value, digits }: { value: number | null; digits?: number }) {
@@ -60,19 +77,19 @@ function Summary({ data, active, select }: { data: Dict; active: string; select:
   return (
     <section className="an-card">
       <div className="an-between an-heading">
-        <h3>Change from baseline</h3>
-        <span>Paired by seed · 95% Student t intervals</span>
+        <h3>{t('Change from baseline')}</h3>
+        <span>{t('Paired by seed · 95% Student t intervals')}</span>
       </div>
       <div className="an-scroll">
         <table>
           <thead>
             <tr>
-              <th>Variant &amp; effective change</th>
-              <th>Experiment</th>
-              <th>Paired seeds</th>
-              <th>Mean Δ OP</th>
-              <th>95% CI</th>
-              <th>Direction across seeds</th>
+              <th>{t('Variant & effective change')}</th>
+              <th>{t('Experiment')}</th>
+              <th>{t('Paired seeds')}</th>
+              <th>{t('Mean Δ OP')}</th>
+              <th>{t('95% CI')}</th>
+              <th>{t('Direction across seeds')}</th>
             </tr>
           </thead>
           <tbody>
@@ -86,7 +103,7 @@ function Summary({ data, active, select }: { data: Dict; active: string; select:
                     </button>
                     <small>{change(item)}</small>
                   </td>
-                  <td>{item.kind}</td>
+                  <td>{t(item.kind)}</td>
                   <td>
                     {s.n} / {item.rows.length}
                   </td>
@@ -95,9 +112,9 @@ function Summary({ data, active, select }: { data: Dict; active: string; select:
                   </td>
                   <td>{s.n < 2 ? '—' : '[' + number(s.lower) + ', ' + number(s.upper) + ']'}</td>
                   <td>
-                    {s.sign_reversal && <b className="ct-reversal">Sign reversal</b>}
+                    {s.sign_reversal && <b className="ct-reversal">{t('Sign reversal')}</b>}
                     <small>
-                      {s.positive} higher · {s.ties} tied · {s.negative} lower
+                      {s.positive} {t('higher ·')} {s.ties} {t('tied ·')} {s.negative} {t('lower')}
                     </small>
                   </td>
                 </tr>
@@ -106,7 +123,7 @@ function Summary({ data, active, select }: { data: Dict; active: string; select:
           </tbody>
         </table>
       </div>
-      <p>Each variant uses its own matched seeds. Intervals require two or more pairs.</p>
+      <p>{t('Each variant uses its own matched seeds. Intervals require two or more pairs.')}</p>
     </section>
   )
 }
@@ -131,32 +148,34 @@ function SeedTable({ data, design, row, select }: Pair & { select: (seed: number
     <section className="an-card">
       <div className="an-between an-heading">
         <div>
-          <h3>{design.name} by seed</h3>
+          <h3>
+            {design.name} {t('by seed')}
+          </h3>
           <p>{change(design)}</p>
         </div>
-        {hasSlope && <span>Slope = Δ OP / change in factor</span>}
-        {reposition && <span>Adjusted Δ = Δ OP − empty travel cost</span>}
+        {hasSlope && <span>{t('Slope = Δ OP / change in factor')}</span>}
+        {reposition && <span>{t('Adjusted Δ = Δ OP − empty travel cost')}</span>}
       </div>
       <div className="an-scroll">
         <table>
           <thead>
             <tr>
-              <th>Seed</th>
-              <th>Baseline OP</th>
-              <th>Variant OP</th>
+              <th>{t('Seed')}</th>
+              <th>{t('Baseline OP')}</th>
+              <th>{t('Variant OP')}</th>
               <th>Δ OP</th>
-              {hasSlope && <th>Slope</th>}
-              <th>Assigned</th>
-              <th>Expired</th>
+              {hasSlope && <th>{t('Slope')}</th>}
+              <th>{t('Assigned')}</th>
+              <th>{t('Expired')}</th>
               {reposition && (
                 <>
-                  <th>Empty km</th>
-                  <th>Move cost</th>
-                  <th>Adjusted Δ</th>
+                  <th>{t('Empty km')}</th>
+                  <th>{t('Move cost')}</th>
+                  <th>{t('Adjusted Δ')}</th>
                 </>
               )}
-              <th>First pool divergence</th>
-              <th>First changed match</th>
+              <th>{t('First pool divergence')}</th>
+              <th>{t('First changed match')}</th>
             </tr>
           </thead>
           <tbody>
@@ -174,17 +193,17 @@ function SeedTable({ data, design, row, select }: Pair & { select: (seed: number
                   {[base, trial].map((source, i) => (
                     <td key={i}>
                       {source?.metrics.profit != null ? (
-                        <a href={link(data, source.id, 'simulation')} title={'Open run ' + source.id}>
+                        <a href={link(data, source.id, 'simulation')} title={t('Open run') + ' ' + source.id}>
                           {number(source.metrics.profit)}
                         </a>
                       ) : (
-                        (source?.status ?? 'Missing')
+                        t(source?.status ?? 'Missing')
                       )}
                     </td>
                   ))}
                   {!r.delta ? (
                     <td colSpan={5 + Number(hasSlope) + Number(reposition) * 3} className="ct-issue">
-                      Excluded · {r.reasons.join(' · ')}
+                      {t('Excluded ·')} {reasons(r, design)}
                     </td>
                   ) : (
                     <>
@@ -222,12 +241,12 @@ function SeedTable({ data, design, row, select }: Pair & { select: (seed: number
                             <a
                               href={link(data, r.run_id, 'simulation', r[key], key === 'first_match' ? 4 : 1)}
                             >
-                              Batch {r[key].batch} · {r[key].label} <ArrowUpRight size={13} />
+                              {t('Batch')} {r[key].batch} · {r[key].label} <ArrowUpRight size={13} />
                             </a>
                           ) : r.replay_complete ? (
-                            'None'
+                            t('None')
                           ) : (
-                            'Unavailable'
+                            t('Unavailable')
                           )}
                         </td>
                       ))}
@@ -241,19 +260,24 @@ function SeedTable({ data, design, row, select }: Pair & { select: (seed: number
       </div>
       {reposition && (
         <div className="ct-adjusted">
-          Mean adjusted Δ <Gap value={design.adjusted_stats.mean} />
+          {t('Mean adjusted Δ')} <Gap value={design.adjusted_stats.mean} />
           {design.adjusted_stats.n >= 2 && (
             <>
               {' '}
-              · 95% CI [{number(design.adjusted_stats.lower)}, {number(design.adjusted_stats.upper)}]
+              {t('· 95% CI [')}
+              {number(design.adjusted_stats.lower)}, {number(design.adjusted_stats.upper)}]
             </>
           )}
-          {design.adjusted_stats.sign_reversal && <b className="ct-reversal"> · Sign reversal</b>}
-          <p>Ledger OP excludes repositioning costs. The adjusted difference deducts these costs once.</p>
+          {design.adjusted_stats.sign_reversal && <b className="ct-reversal"> {t('· Sign reversal')}</b>}
+          <p>
+            {t('Ledger OP excludes repositioning costs. The adjusted difference deducts these costs once.')}
+          </p>
         </div>
       )}
       <p>
-        Counts show baseline → variant. First differences use decision times within both evaluation windows.
+        {t(
+          'Counts show baseline → variant. First differences use decision times within both evaluation windows.',
+        )}
       </p>
     </section>
   )
@@ -267,23 +291,27 @@ function Evidence({ data, design, row }: Pair) {
   return (
     <section className="an-card">
       <div className="an-between an-heading">
-        <h3>Evidence · Seed {row.seed}</h3>
+        <h3>
+          {t('Evidence · Seed')} {row.seed}
+        </h3>
         {row.delta ? (
-          <span>Same sampled demand · Initial fleet {row.fleet_changed ? 'changed' : 'unchanged'}</span>
+          <span>
+            {t('Same sampled demand · Initial fleet')} {row.fleet_changed ? t('changed') : t('unchanged')}
+          </span>
         ) : (
-          <span className="an-warn">{row.reasons.join(' · ')}</span>
+          <span className="an-warn">{reasons(row, design)}</span>
         )}
       </div>
       <div className="ct-grid">
         <div>
           {row.delta && (
             <div className="an-scroll">
-              <table aria-label="Operating profit by platform">
+              <table aria-label={t('Operating profit by platform')}>
                 <thead>
                   <tr>
-                    <th>Platform</th>
-                    <th>Baseline OP</th>
-                    <th>Variant OP</th>
+                    <th>{t('Platform')}</th>
+                    <th>{t('Baseline OP')}</th>
+                    <th>{t('Variant OP')}</th>
                     <th>Δ OP</th>
                   </tr>
                 </thead>
@@ -304,20 +332,20 @@ function Evidence({ data, design, row }: Pair) {
           )}
           {(payment || design.kind === 'Mechanism') && (
             <div className="ct-fact">
-              <b>First changed payment</b>
+              <b>{t('First changed payment')}</b>
               {payment ? (
                 <a href={link(data, row.run_id, 'simulation', payment, 4)}>
-                  Batch {payment.batch} · {clock(payment.decision_time_s)} · {payment.label}{' '}
+                  {t('Batch')} {payment.batch} · {clock(payment.decision_time_s)} · {payment.label}{' '}
                   <ArrowUpRight size={13} />
                   <small>
-                    {payment.origin} pays {payment.serving[0]} {number(payment.before, false, 8)} →{' '}
+                    {payment.origin} {t('pays')} {payment.serving[0]} {number(payment.before, false, 8)} →{' '}
                     {payment.serving[1]} {number(payment.after, false, 8)}
                   </small>
                 </a>
               ) : row.replay_complete ? (
-                'None among shared cross-platform matches'
+                t('None among shared cross-platform matches')
               ) : (
-                'Unavailable'
+                t('Unavailable')
               )}
             </div>
           )}
@@ -325,43 +353,44 @@ function Evidence({ data, design, row }: Pair) {
             const spot = row[key]
             return (
               <div className="ct-fact" key={key}>
-                <b>{i ? 'First changed match' : 'First pool divergence'}</b>
+                <b>{i ? t('First changed match') : t('First pool divergence')}</b>
                 {spot ? (
                   <a href={link(data, row.run_id, 'simulation', spot, i ? 4 : 1)}>
-                    Batch {spot.batch} · {clock(spot.decision_time_s)} · {spot.label}{' '}
+                    {t('Batch')} {spot.batch} · {clock(spot.decision_time_s)} · {spot.label}{' '}
                     <ArrowUpRight size={13} />
                     <small>
-                      {spot.before ?? 'No match'} → {spot.after ?? 'No match'}
+                      {spot.before ? t(spot.before) : t('No match')} →{' '}
+                      {spot.after ? t(spot.after) : t('No match')}
                     </small>
                   </a>
                 ) : row.replay_complete ? (
-                  'None observed'
+                  t('None observed')
                 ) : (
-                  'Unavailable'
+                  t('Unavailable')
                 )}
               </div>
             )
           })}
           {design.factor === 'reposition' && (
             <div className="ct-fact">
-              <b>First empty move</b>
+              <b>{t('First empty move')}</b>
               {first ? (
                 <a href={link(data, trial.id, 'simulation', first, 4)}>
-                  Batch {first.frame} · {clock(first.sim_time_s)} <ArrowUpRight size={13} />
+                  {t('Batch')} {first.frame} · {clock(first.sim_time_s)} <ArrowUpRight size={13} />
                   <small>
-                    {first.vehicle_id} → {first.target_region} · Node {first.target_node}
+                    {first.vehicle_id} → {first.target_region} {t('· Node')} {first.target_node}
                   </small>
                 </a>
               ) : trial?.status === 'succeeded' ? (
-                'None observed'
+                t('None observed')
               ) : (
-                'Unavailable'
+                t('Unavailable')
               )}
             </div>
           )}
           {Object.entries<[unknown, unknown]>(row.changes).map(([key, values]) => (
             <div className="ct-fact" key={key}>
-              <b>{key}</b>
+              <b>{factorName(key)}</b>
               <span>{values.map((value) => setting(key, value)).join(' → ')}</span>
             </div>
           ))}
@@ -373,27 +402,27 @@ function Evidence({ data, design, row }: Pair) {
                 <div className="ct-source" key={source.id}>
                   <div className="an-between">
                     <b>
-                      {index ? design.name : 'Baseline'} · {source.id.slice(0, 8)}
+                      {index ? design.name : t('Baseline')} · {source.id.slice(0, 8)}
                     </b>
                     <span>
                       {source.analysis_end_s != null
-                        ? 'Cutoff ' + clock(source.analysis_end_s)
-                        : source.status}
+                        ? t('Cutoff') + ' ' + clock(source.analysis_end_s)
+                        : t(source.status)}
                     </span>
                   </div>
                   <div className="an-row">
                     {source.id === data.run_id ? (
-                      <span>Displayed run</span>
+                      <span>{t('Displayed run')}</span>
                     ) : (
-                      <a href={link(data, source.id, 'contrasts')}>Select for reproduction</a>
+                      <a href={link(data, source.id, 'contrasts')}>{t('Select for reproduction')}</a>
                     )}
-                    <a href={'/api/runs/' + source.id + '/artifacts/snapshot.json'}>Snapshot</a>
+                    <a href={'/api/runs/' + source.id + '/artifacts/snapshot.json'}>{t('Snapshot')}</a>
                     {source.status === 'succeeded' && (
-                      <a href={'/api/runs/' + source.id + '/artifacts/events.jsonl'}>Events</a>
+                      <a href={'/api/runs/' + source.id + '/artifacts/events.jsonl'}>{t('Events')}</a>
                     )}
                   </div>
                   <details>
-                    <summary>Effective settings</summary>
+                    <summary>{t('Effective settings')}</summary>
                     <pre>{JSON.stringify(source.settings, null, 2)}</pre>
                   </details>
                 </div>
@@ -446,10 +475,10 @@ export default function Contrasts({ experiment, run }: Props) {
       <div className="an-between">
         <div>
           <h2>
-            <GitCompareArrows size={20} /> Controlled variants
+            <GitCompareArrows size={20} /> {t('Controlled variants')}
           </h2>
           <p>
-            {label(run.algorithm)} · {modes[run.settings.mode]} · {run.settings.dataset_name} ·{' '}
+            {label(run.algorithm)} · {t(modes[run.settings.mode])} · {run.settings.dataset_name} ·{' '}
             {run.settings.window_start}–{run.settings.window_end}
           </p>
         </div>
@@ -458,7 +487,7 @@ export default function Contrasts({ experiment, run }: Props) {
             <Button asChild variant={ext === 'html' ? 'default' : 'outline'} size="sm" key={ext}>
               <a download href={path + '.' + ext + '?' + downloads}>
                 {ext === 'html' && <Download />}
-                {ext === 'html' ? 'HTML report' : ext.toUpperCase()}
+                {ext === 'html' ? t('HTML report') : ext.toUpperCase()}
               </a>
             </Button>
           ))}
@@ -466,7 +495,7 @@ export default function Contrasts({ experiment, run }: Props) {
       </div>
       <Results data={data} run={run} key={run.id} />
       <details className="an-card">
-        <summary>Original configuration</summary>
+        <summary>{t('Original configuration')}</summary>
         <pre>{JSON.stringify(data.spec, null, 2)}</pre>
       </details>
     </div>

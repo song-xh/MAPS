@@ -1,8 +1,18 @@
+import { t } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronDown, Download, ListFilter } from 'lucide-react'
-import { api, label, mechanismNames, modes, type Dict, type Experiment, type Run } from './api'
-import { Baseline, Chart, clock, Panel } from './Analysis'
+import {
+  api,
+  label,
+  paymentName,
+  methods as methodNames,
+  modes,
+  type Dict,
+  type Experiment,
+  type Run,
+} from './api'
+import { Baseline, Chart, clock, Panel, type Translate } from './Analysis'
 import { locationParams, runLink, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
@@ -18,7 +28,34 @@ const money = (n?: number | null, signed = false) =>
         minimumFractionDigits: 4,
         maximumFractionDigits: 4,
       })
-const format = (s: string) => s.replaceAll('_', ' ')
+const format = (s: string) => t(s.replaceAll('_', ' '))
+
+function diagnostic(message: string) {
+  const incomplete = message.match(/^Batch (\d+) has incomplete or duplicate ledger or timing events\.$/)
+  if (incomplete)
+    return t('Batch {{batch}} has incomplete or duplicate ledger or timing events.', { batch: incomplete[1] })
+  const credit = message.match(/^Batch (\d+) · (.+) has no recorded credit for (.+)\.$/)
+  if (credit)
+    return t('Batch {{batch}} · {{parcel}} has no recorded credit for {{platforms}}.', {
+      batch: credit[1],
+      parcel: credit[2],
+      platforms: credit[3],
+    })
+  const ledger = message.match(/^Batch (\d+) · (\S+) ledger components differ from its OP increment\.$/)
+  if (ledger)
+    return t('Batch {{batch}} · {{platform}} ledger components differ from its OP increment.', {
+      batch: ledger[1],
+      platform: ledger[2],
+    })
+  const component = message.match(/^Batch (\d+) · (\S+) (.+) differs from order credits\.$/)
+  if (component)
+    return t('Batch {{batch}} · {{platform}} {{component}} differs from order credits.', {
+      batch: component[1],
+      platform: component[2],
+      component: t(component[3]),
+    })
+  return t(message)
+}
 const chartGrid = { top: 33, bottom: 30, left: 48, right: 22 }
 const legend = { type: 'scroll', top: 0, left: 0, textStyle: { fontSize: 11 } }
 const yAxis = {
@@ -33,7 +70,10 @@ const status = (m: Dict, seed: number) => m.samples.find((s: Dict) => s.seed ===
 function inspect(data: Dict, run: string, batch: number, parcel?: string, stage = 4) {
   const search = viewQuery()
   const methods = data.sources.filter((r: Dict) => r.seed === data.seed)
-  search.set('pins', JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.variant_id || r.algorithm, r.id]))))
+  search.set(
+    'pins',
+    JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.variant_id || r.algorithm, r.id]))),
+  )
   search.set('batch', String(batch))
   search.set('stage', String(stage))
   if (parcel) search.set('parcel', parcel)
@@ -59,7 +99,7 @@ function Controls({ data, state, update }: { data: Dict; state: Dict; update: Pa
       <ListFilter size={17} />
       {['start_s', 'end_s'].map((key, i) => (
         <label key={key}>
-          {i ? 'Until' : 'From'}
+          {i ? t('Until') : t('From')}
           <select value={f[key]} onChange={(e) => set({ [key]: Number(e.target.value) })}>
             {bounds
               .filter((t) => (i ? t > f.start_s : t < f.end_s))
@@ -72,10 +112,10 @@ function Controls({ data, state, update }: { data: Dict; state: Dict; update: Pa
         </label>
       ))}
       {Object.entries({
-        platform: 'All ledgers',
-        region: 'All regions',
-        parcel_type: 'All types',
-        status: 'All outcomes',
+        platform: t('All ledgers'),
+        region: t('All regions'),
+        parcel_type: t('All types'),
+        status: t('All outcomes'),
       }).map(([key, title]) => (
         <select
           key={key}
@@ -86,16 +126,16 @@ function Controls({ data, state, update }: { data: Dict; state: Dict; update: Pa
           <option value="">{title}</option>
           {[...new Set<string>([...data.options[key], f[key]].filter(Boolean))].map((v) => (
             <option key={v} value={v}>
-              {format(v)}
+              {key === 'region' || key === 'platform' ? v : format(v)}
             </option>
           ))}
         </select>
       ))}
       <label>
         <input type="checkbox" checked={f.divergent} onChange={(e) => set({ divergent: e.target.checked })} />
-        Pool disagreements only
+        {t('Pool disagreements only')}
       </label>
-      <button onClick={() => update({ filters: {}, page: 0 })}>Reset</button>
+      <button onClick={() => update({ filters: {}, page: 0 })}>{t('Reset')}</button>
     </div>
   )
 }
@@ -106,10 +146,10 @@ function Headline({ data, group, update, state }: Section) {
     <section className="an-card">
       <div className="an-between an-heading">
         <div>
-          <h3>{mechanismNames[group.mechanism] ?? group.mechanism}</h3>
+          <h3>{paymentName(group.mechanism)}</h3>
           <p>
-            {modes[group.mode]} {group.owner} · Seed {data.seed} ·{' '}
-            {data.restricted ? 'Linked credits' : 'Ledger OP'}
+            {t(modes[group.mode])} {group.owner} {t('· Seed')} {data.seed} ·{' '}
+            {data.restricted ? t('Linked credits') : t('Ledger OP')}
           </p>
         </div>
         <Baseline
@@ -125,30 +165,36 @@ function Headline({ data, group, update, state }: Section) {
           return (
             <div key={m.algorithm}>
               <span>
-                {label(m.algorithm)} {base && group.methods.length > 1 && <small>Baseline</small>}
+                {label(m.algorithm)} {base && group.methods.length > 1 && <small>{t('Baseline')}</small>}
               </span>
               {s ? (
                 <>
                   <div>
                     {base || s.gap == null ? <strong>{money(s.profit)}</strong> : <Gap value={s.gap} />}
                   </div>
-                  <p>{base || s.gap == null ? 'OP' : 'Δ OP · ' + money(s.profit) + ' earned'}</p>
+                  <p>
+                    {base || s.gap == null
+                      ? 'OP'
+                      : t('Δ OP · {{amount}} earned', { amount: money(s.profit) })}
+                  </p>
                   <small>
-                    {source.local_matcher ? label(source.local_matcher) + ' matcher' : 'Matcher unavailable'}
+                    {source.local_matcher
+                      ? t('{{method}} matcher', { method: label(source.local_matcher) })
+                      : t('Matcher unavailable')}
                     {' · '}
                     {source.algorithm_version
-                      ? 'Version ' + source.algorithm_version
-                      : 'Version unavailable'}{' '}
+                      ? t('Version') + ' ' + source.algorithm_version
+                      : t('Version unavailable')}{' '}
                     ·{' '}
                     {source.future_orders == null
-                      ? 'Future access unknown'
+                      ? t('Future access unknown')
                       : source.future_orders
-                        ? 'Future orders visible'
-                        : 'No future orders'}
+                        ? t('Future orders visible')
+                        : t('No future orders')}
                   </small>
                 </>
               ) : (
-                <p>{status(m, data.seed)}</p>
+                <p>{t(status(m, data.seed))}</p>
               )}
             </div>
           )
@@ -156,24 +202,31 @@ function Headline({ data, group, update, state }: Section) {
       </div>
       {group.excluded.map((e: Dict) => (
         <p key={e.seed} className="op-warning">
-          Seed {e.seed} excluded · {e.reasons.join(' · ')}
+          {t('Seed')} {e.seed} {t('excluded ·')} {e.reasons.map((reason: string) => t(reason)).join(' · ')}
         </p>
       ))}
       {group.methods.length > 1 && !group.seeds.includes(data.seed) && (
         <p>
-          This seed does not have a comparable, successful run for every method. Only individual results are
-          shown.
+          {t(
+            'This seed does not have a comparable, successful run for every method. Only individual results are shown.',
+          )}
         </p>
       )}
       {rows.map(
         ({ algorithm, scope }: Dict) =>
           scope.diagnostics.length > 0 && (
             <details key={algorithm} className="op-warning" open>
-              <summary>{label(algorithm)} · Evidence limits</summary>
+              <summary>
+                {label(algorithm)} {t('· Evidence limits')}
+              </summary>
               {scope.diagnostics.slice(0, 5).map((message: string) => (
-                <div key={message}>{message}</div>
+                <div key={message}>{diagnostic(message)}</div>
               ))}
-              {scope.diagnostics.length > 5 && <div>{scope.diagnostics.length - 5} more in the report.</div>}
+              {scope.diagnostics.length > 5 && (
+                <div>
+                  {scope.diagnostics.length - 5} {t('more in the report.')}
+                </div>
+              )}
             </details>
           ),
       )}
@@ -191,7 +244,7 @@ function Trend({ data, group, state, update }: Section) {
   const points: Dict[] = shown[0].scope.timeline
   const selected = points.find((p) => p.batch === state.focus?.batch)
   const title = (batch ? 'Batch' : 'Cumulative') + (paired ? ' OP gap' : ' OP')
-  const option = {
+  const option = (tr: Translate) => ({
     grid: chartGrid,
     legend,
     yAxis,
@@ -203,7 +256,7 @@ function Trend({ data, group, state, update }: Section) {
     },
     series: shown.map((m, i) => ({
       type: batch ? 'bar' : 'line',
-      name: label(m.algorithm),
+      name: tr(methodNames[m.algorithm] ?? m.algorithm),
       symbol: i % 2 ? 'diamond' : 'circle',
       symbolSize: points.length > 40 ? 5 : 8,
       barMaxWidth: 36,
@@ -217,29 +270,34 @@ function Trend({ data, group, state, update }: Section) {
           data: [{ xAxis: points.indexOf(selected) }],
         },
     })),
-  }
+  })
   const f = data.filters
-  const source = [
-    'Seed ' + data.seed,
-    paired && 'vs ' + label(group.baseline),
-    f.platform || 'All ledgers',
-    clock(f.start_s) + '–' + clock(f.end_s),
-    f.region,
-    f.parcel_type,
-    f.status,
-    f.divergent && 'Pool disagreements',
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const source = (tr: Translate) =>
+    [
+      tr('Seed') + ' ' + data.seed,
+      paired && tr('vs') + ' ' + tr(methodNames[group.baseline] ?? group.baseline),
+      f.platform || tr('All ledgers'),
+      clock(f.start_s) + '–' + clock(f.end_s),
+      f.region,
+      f.parcel_type && tr(f.parcel_type),
+      f.status && tr(f.status),
+      f.divergent && tr('Pool disagreements'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <Panel
-      title={title}
-      subtitle={paired ? 'Method minus ' + label(group.baseline) : 'Selected decision window'}
+      title={t(title)}
+      subtitle={
+        paired
+          ? t('Method minus {{method}}', { method: label(group.baseline) })
+          : t('Selected decision window')
+      }
       tools={
         <div className="an-switch">
           {['Cumulative', 'Per batch'].map((s, i) => (
             <button key={s} aria-pressed={!!batch === !!i} onClick={() => update({ perBatch: !!i })}>
-              {s}
+              {t(s)}
             </button>
           ))}
         </div>
@@ -249,13 +307,13 @@ function Trend({ data, group, state, update }: Section) {
         title={title}
         option={option}
         source={source}
-        caption="Select a point or bar to open that batch."
+        caption={t('Select a point or bar to open that batch.')}
         onClick={(e) => inspect(data, shown[e.seriesIndex].scope.run_id, points[e.dataIndex].batch)}
       />
       {selected && (
         <div className="an-row op-batch">
           <button onClick={() => inspect(data, data.run_id, selected.batch, state.focus.parcel)}>
-            Batch {selected.batch} <ArrowUpRight size={13} />
+            {t('Batch')} {selected.batch} <ArrowUpRight size={13} />
           </button>
           {shown.map((m) => (
             <span key={m.algorithm}>
@@ -265,7 +323,11 @@ function Trend({ data, group, state, update }: Section) {
           ))}
         </div>
       )}
-      {state.focus?.batch && !selected && <p>Batch {state.focus.batch} falls outside this window.</p>}
+      {state.focus?.batch && !selected && (
+        <p>
+          {t('Batch')} {state.focus.batch} {t('falls outside this window.')}
+        </p>
+      )}
     </Panel>
   )
 }
@@ -277,15 +339,15 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
     const row = m.samples.find((s: Dict) => s.seed === seed)
     return (paired ? row?.delta.profit : row?.profit) ?? null
   }
-  const chart = {
+  const chart = (tr: Translate) => ({
     grid: chartGrid,
     legend,
     tooltip,
     yAxis,
-    xAxis: { type: 'category', data: data.seeds.map((s: number) => 'Seed ' + s) },
+    xAxis: { type: 'category', data: data.seeds.map((s: number) => tr('Seed') + ' ' + s) },
     series: shown.map((m) => ({
       type: 'bar',
-      name: label(m.algorithm),
+      name: tr(methodNames[m.algorithm] ?? m.algorithm),
       barMaxWidth: 55,
       data: data.seeds.map((s: number) => value(m, s)),
       label: {
@@ -294,12 +356,14 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
         formatter: ({ value }: Dict) => money(value, paired),
       },
     })),
-  }
+  })
   const title = paired ? 'Paired OP differences' : 'OP by seed'
   return (
     <Panel
-      title={title}
-      subtitle={'Full runs · ' + (paired ? 'vs ' + label(group.baseline) : 'Single method')}
+      title={t(title)}
+      subtitle={
+        t('Full runs') + ' · ' + (paired ? t('vs') + ' ' + label(group.baseline) : t('Single method'))
+      }
       tools={<b className="an-sample">n = {group.seeds.length}</b>}
     >
       {!!group.seeds.length && (
@@ -307,10 +371,16 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
           title={title}
           height={148}
           option={chart}
-          source={[data.experiment, group.mechanism, paired && 'vs ' + label(group.baseline)]
-            .filter(Boolean)
-            .join(' · ')}
-          caption="Select a bar to inspect a seed."
+          source={(tr) =>
+            [
+              data.experiment,
+              group.mechanism,
+              paired && tr('vs') + ' ' + tr(methodNames[group.baseline] ?? group.baseline),
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          }
+          caption={t('Select a bar to inspect a seed.')}
           onClick={(e) => go(data.seeds[e.dataIndex])}
         />
       )}
@@ -318,15 +388,17 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
         <table>
           <thead>
             <tr>
-              <th>Method</th>
+              <th>{t('Method')}</th>
               {data.seeds.map((s: number) => (
                 <th key={s}>
-                  <button onClick={() => go(s)}>Seed {s}</button>
+                  <button onClick={() => go(s)}>
+                    {t('Seed')} {s}
+                  </button>
                 </th>
               ))}
-              <th>Mean</th>
-              <th>SD</th>
-              <th>95% t interval</th>
+              <th>{t('Mean')}</th>
+              <th>{t('SD')}</th>
+              <th>{t('95% t interval')}</th>
             </tr>
           </thead>
           <tbody>
@@ -337,15 +409,15 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
                 <tr key={m.algorithm}>
                   <td>
                     {label(m.algorithm)}
-                    {paired && signs.includes(-1) && signs.includes(1) && <small>Sign reversal</small>}
+                    {paired && signs.includes(-1) && signs.includes(1) && <small>{t('Sign reversal')}</small>}
                   </td>
                   {data.seeds.map((s: number) => (
                     <td key={s}>
                       {value(m, s) == null ? (
                         status(m, s) === 'succeeded' ? (
-                          'Unpaired'
+                          t('Unpaired')
                         ) : (
-                          status(m, s)
+                          t(status(m, s))
                         )
                       ) : (
                         <button onClick={() => go(s)}>
@@ -363,7 +435,7 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
                       <>
                         {money(stats.lower)}
                         <br />
-                        to {money(stats.upper)}
+                        {t('to')} {money(stats.upper)}
                       </>
                     ) : (
                       '—'
@@ -377,8 +449,8 @@ function Seeds({ data, group, go }: { data: Dict; group: Dict; go: (seed: number
       </div>
       <p>
         {group.seeds.length < 2
-          ? 'Intervals need at least two shared successful seeds.'
-          : 'Small samples can give wide intervals. Select a seed to inspect all methods.'}
+          ? t('Intervals need at least two shared successful seeds.')
+          : t('Small samples can give wide intervals. Select a seed to inspect all methods.')}
       </p>
     </Panel>
   )
@@ -388,7 +460,10 @@ function Ledgers({ data, group, update, state }: Section) {
   const rows = dataRows(group)
   if (!rows.length) return null
   return (
-    <Panel title="Platform contributions" subtitle="Select an earning platform to filter its order credits.">
+    <Panel
+      title={t('Platform contributions')}
+      subtitle={t('Select an earning platform to filter its order credits.')}
+    >
       <div className="an-scroll">
         <table>
           <thead>
@@ -404,7 +479,7 @@ function Ledgers({ data, group, update, state }: Section) {
                 'Δ OP',
                 'Unattributed',
               ].map((s) => (
-                <th key={s}>{s}</th>
+                <th key={s}>{t(s)}</th>
               ))}
             </tr>
           </thead>
@@ -446,12 +521,13 @@ function Ledgers({ data, group, update, state }: Section) {
       </div>
       <details className="op-audit">
         <summary>
-          Ledger reconciliation ·{' '}
-          {rows.every((m) => !m.scope.diagnostics.length) ? 'Matched' : 'Review evidence'}
+          {t('Ledger reconciliation ·')}{' '}
+          {rows.every((m) => !m.scope.diagnostics.length) ? t('Matched') : t('Review evidence')}
         </summary>
         <p>
-          Attribution covers the selected time and ledgers before order filters. The full-run gap compares the
-          summary with all entries.
+          {t(
+            'Attribution covers the selected time and ledgers before order filters. The full-run gap compares the summary with all entries.',
+          )}
         </p>
         <div className="an-scroll">
           <table>
@@ -466,7 +542,7 @@ function Ledgers({ data, group, update, state }: Section) {
                   'Summary gap',
                   'Events',
                 ].map((s) => (
-                  <th key={s}>{s}</th>
+                  <th key={s}>{t(s)}</th>
                 ))}
               </tr>
             </thead>
@@ -498,14 +574,20 @@ function Evidence({ data, rows, pid }: { data: Dict; rows: Dict[]; pid: string }
     <div className="op-evidence">
       <div className="an-between">
         <b>
-          {parcel.label} · {format(parcel.parcel_type)} · {parcel.region} · Arrived {clock(parcel.arrival_s)}
+          {parcel.label} · {format(parcel.parcel_type)} · {parcel.region} {t('· Arrived')}{' '}
+          {clock(parcel.arrival_s)}
         </b>
         <code>{pid}</code>
       </div>
       <div className="op-methods">
         {rows.map(({ algorithm, scope: s }) => {
           const order = s.orders[pid]
-          if (!order) return <p key={algorithm}>{label(algorithm)} · No matching catalog entry</p>
+          if (!order)
+            return (
+              <p key={algorithm}>
+                {label(algorithm)} {t('· No matching catalog entry')}
+              </p>
+            )
           const links = order.events.filter((e: Dict) => e.type !== 'item_economic_attribution')
           return (
             <div key={algorithm}>
@@ -515,7 +597,7 @@ function Evidence({ data, rows, pid }: { data: Dict; rows: Dict[]; pid: string }
               </div>
               <p>
                 {format(order.status)} {order.serving && ' · ' + parcel.origin + ' → ' + order.serving}
-                {order.payment != null && ' · Transfer ' + money(order.payment)} {order.contract}
+                {order.payment != null && ' · ' + t('Transfer') + ' ' + money(order.payment)} {order.contract}
               </p>
               {order.assignment_id && <code>{order.assignment_id}</code>}
               {order.credits.map((credit: Dict) => (
@@ -523,34 +605,41 @@ function Evidence({ data, rows, pid }: { data: Dict; rows: Dict[]; pid: string }
                   <span>
                     {credit.platform} · {format(credit.component)}
                     <small>
-                      Event {credit.line} · ledger line {credit.ledger_line ?? 'unavailable'}
+                      {t('Event')} {credit.line} {t('· ledger line')} {credit.ledger_line ?? t('unavailable')}
                     </small>
                   </span>
                   <b>{money(credit.amount)}</b>
                 </div>
               ))}
               {!order.credits.length && (
-                <p>{order.profit == null ? 'Order credit unavailable.' : 'No credit in this selection.'}</p>
+                <p>
+                  {order.profit == null ? t('Order credit unavailable.') : t('No credit in this selection.')}
+                </p>
               )}
               <div className="op-events">
                 {links.map((e: Dict) => {
-                  const name = e.action || format(e.event_type || e.to_status || e.type)
+                  const name = e.action ? t(e.action) : format(e.event_type || e.to_status || e.type)
                   const time = data.window.first_s + (e.frame - 1) * data.window.step_s
                   return (
                     <button
                       key={e.line}
-                      title={'Open batch ' + e.frame + ' · events.jsonl line ' + e.line}
+                      title={t('Open batch {{batch}} · events.jsonl line {{line}}', {
+                        batch: e.frame,
+                        line: e.line,
+                      })}
                       onClick={() => inspect(data, s.run_id, e.frame, pid, e.type === 'decision' ? 1 : 4)}
                     >
                       #{e.frame} · {name}
-                      {time >= data.window.limit_s && ' · after cutoff'} <ArrowUpRight size={12} />
+                      {time >= data.window.limit_s && ' · ' + t('after cutoff')} <ArrowUpRight size={12} />
                     </button>
                   )
                 })}
               </div>
               {!!links.length && (
                 <details>
-                  <summary>Raw events · {s.run_id.slice(0, 8)}</summary>
+                  <summary>
+                    {t('Raw events ·')} {s.run_id.slice(0, 8)}
+                  </summary>
                   <pre>{JSON.stringify(order.events, null, 2)}</pre>
                 </details>
               )}
@@ -593,30 +682,30 @@ function Orders({ data, group, state, update }: Section) {
   const showPage = (page: number) => update({ page, focus: {} })
   return (
     <Panel
-      title="Order contributions"
-      subtitle="The same amounts grouped by origin order. Transfers are already included."
+      title={t('Order contributions')}
+      subtitle={t('The same amounts grouped by origin order. Transfers are already included.')}
       tools={
         <select
-          aria-label="Order sort"
+          aria-label={t('Order sort')}
           value={state.sort ?? 'amount'}
           onChange={(e) => update({ sort: e.target.value, page: undefined })}
         >
-          <option value="amount">{paired ? 'Largest absolute gap' : 'Largest absolute OP'}</option>
-          <option value="parcel">Order number</option>
+          <option value="amount">{paired ? t('Largest absolute gap') : t('Largest absolute OP')}</option>
+          <option value="parcel">{t('Order number')}</option>
         </select>
       }
     >
       {selected && <Evidence data={data} rows={rows} pid={focus} />}
-      {focus && !selected && <p className="op-warning">The selected order is outside this cohort.</p>}
+      {focus && !selected && <p className="op-warning">{t('The selected order is outside this cohort.')}</p>}
       {!!ordered.length ? (
         <>
           <div className="an-scroll op-orders" ref={heading}>
             <table>
               <thead>
                 <tr>
-                  <th>Order</th>
-                  <th>Region</th>
-                  <th>Type</th>
+                  <th>{t('Order')}</th>
+                  <th>{t('Region')}</th>
+                  <th>{t('Type')}</th>
                   {rows.map((m) => (
                     <th key={m.algorithm}>
                       {label(m.algorithm)} · OP
@@ -653,12 +742,12 @@ function Orders({ data, group, state, update }: Section) {
                         </button>
                       </td>
                       <td>{p.region ?? '—'}</td>
-                      <td>{p.parcel_type}</td>
+                      <td>{t(p.parcel_type)}</td>
                       {list.map((o, i) => (
                         <td key={rows[i].algorithm}>
                           {money(o?.profit)} {o?.gap != null && <Gap value={o.gap} />}
                           <small>
-                            {o ? format(o.status) : 'No evidence'}
+                            {o ? format(o.status) : t('No evidence')}
                             {o?.batch && ' · #' + o.batch}
                           </small>
                         </td>
@@ -672,10 +761,14 @@ function Orders({ data, group, state, update }: Section) {
           {ordered.length > pageSize && (
             <div className="an-between op-pagination">
               <Button size="sm" variant="outline" disabled={!page} onClick={() => showPage(page - 1)}>
-                Previous
+                {t('Previous')}
               </Button>
               <span>
-                {page * pageSize + 1}–{Math.min((page + 1) * pageSize, ordered.length)} of {ordered.length}
+                {t('{{first}}–{{last}} of {{total}}', {
+                  first: page * pageSize + 1,
+                  last: Math.min((page + 1) * pageSize, ordered.length),
+                  total: ordered.length,
+                })}
               </span>
               <Button
                 size="sm"
@@ -683,17 +776,18 @@ function Orders({ data, group, state, update }: Section) {
                 disabled={(page + 1) * pageSize >= ordered.length}
                 onClick={() => showPage(page + 1)}
               >
-                Next
+                {t('Next')}
               </Button>
             </div>
           )}
         </>
       ) : (
-        <div className="an-empty">No orders match this selection.</div>
+        <div className="an-empty">{t('No orders match this selection.')}</div>
       )}
       <p>
-        Each row shows recorded outcomes. A difference in earnings alone cannot identify which earlier action
-        caused it.
+        {t(
+          'Each row shows recorded outcomes. A difference in earnings alone cannot identify which earlier action caused it.',
+        )}
       </p>
     </Panel>
   )
@@ -747,19 +841,22 @@ function ProfitView({ experiment, run }: Props) {
     const rows: Dict[] = data?.sources.filter((r: Dict) => r.seed === seed && r.status === 'succeeded')
     const target = run.settings.variant_id
       ? rows.find((r) => r.variant_id === run.settings.variant_id)
-      : rows.find((r) => r.algorithm === run.algorithm) ?? rows[0]
+      : (rows.find((r) => r.algorithm === run.algorithm) ?? rows[0])
     if (!target || seed === run.seed) return
     const params = viewQuery()
     params.delete('pins')
     if (state.selection)
-      params.set('pins', JSON.stringify(Object.fromEntries(rows.map((r) => [r.variant_id || r.algorithm, r.id]))))
+      params.set(
+        'pins',
+        JSON.stringify(Object.fromEntries(rows.map((r) => [r.variant_id || r.algorithm, r.id]))),
+      )
     location.hash = runLink(target.id, 'profit', params)
   }
   if (query.error)
     return (
       <>
         <ErrorNotice error={query.error} />
-        <Button onClick={() => setState({})}>Clear selection</Button>
+        <Button onClick={() => setState({})}>{t('Clear selection')}</Button>
       </>
     )
   if (!data) return <Loading text="Reading ledger entries and matched seeds…" />
@@ -772,8 +869,15 @@ function ProfitView({ experiment, run }: Props) {
     <div className="an-wrap an-stack op-page" aria-busy={query.isPlaceholderData} onClickCapture={remember}>
       <div className="an-between">
         <div>
-          <h2>{run.settings.variant_id ? 'Ledger · ' + run.settings.variant_name : 'Operating profit gap'}</h2>
-          <p>Recorded earnings by decision batch, platform and order.{run.settings.variant_id && ' Open Variants for paired changes against the baseline.'}</p>
+          <h2>
+            {run.settings.variant_id
+              ? t('Ledger') + ' · ' + run.settings.variant_name
+              : t('Operating profit gap')}
+          </h2>
+          <p>
+            {t('Recorded earnings by decision batch, platform and order.')}
+            {run.settings.variant_id && ' ' + t('Open Variants for paired changes against the baseline.')}
+          </p>
         </div>
         <div className="an-row">
           <Button
@@ -783,17 +887,23 @@ function ProfitView({ experiment, run }: Props) {
           >
             {state.focus?.parcel && data.parcels[state.focus.parcel]
               ? data.parcels[state.focus.parcel].label
-              : 'Simulation'}
-            {state.focus?.batch && ' · Batch ' + state.focus.batch} <ArrowUpRight />
+              : t('Simulation')}
+            {state.focus?.batch && ' · ' + t('Batch') + ' ' + state.focus.batch} <ArrowUpRight />
           </Button>
           <label>
-            Seed
+            {t('Seed')}
             <select value={run.seed} onChange={(e) => go(Number(e.target.value))}>
               {data.seeds.map((s: number) => (
                 <option
                   key={s}
-                  disabled={!data.sources.some((r: Dict) => r.seed === s && r.status === 'succeeded'
-                    && (!run.settings.variant_id || run.settings.variant_id === r.variant_id))}
+                  disabled={
+                    !data.sources.some(
+                      (r: Dict) =>
+                        r.seed === s &&
+                        r.status === 'succeeded' &&
+                        (!run.settings.variant_id || run.settings.variant_id === r.variant_id),
+                    )
+                  }
                 >
                   {s}
                 </option>
@@ -805,7 +915,7 @@ function ProfitView({ experiment, run }: Props) {
               <Button asChild variant={ext === 'html' ? 'default' : 'outline'} size="sm" key={ext}>
                 <a download href={path + '.' + ext + '?' + downloads}>
                   {ext === 'html' && <Download />}
-                  {ext === 'html' ? 'HTML report' : ext.toUpperCase()}
+                  {ext === 'html' ? t('HTML report') : ext.toUpperCase()}
                 </a>
               </Button>
             ))}
@@ -813,29 +923,37 @@ function ProfitView({ experiment, run }: Props) {
       </div>
       {state.selection && (
         <div className="an-row">
-          Pinned report runs
+          {t('Pinned report runs')}
           <button
             onClick={() => {
               update({ selection: undefined })
               location.hash = runLink(run.id, 'profit', new URLSearchParams())
             }}
           >
-            Latest attempts
+            {t('Latest attempts')}
           </button>
         </div>
       )}
       <div>
         <Controls data={data} state={state} update={update} />
         <p>
-          {Object.keys(data.parcels).length} of {data.sample_size} orders · End excluded · Region and type
-          follow the origin order. Outcomes match any method. Disagreements can occur in any batch.
+          {t('{{shown}} of {{total}} orders', {
+            shown: Object.keys(data.parcels).length,
+            total: data.sample_size,
+          })}
+          {' · '}
+          {t(
+            'End excluded · Region and type follow the origin order. Outcomes match any method. Disagreements can occur in any batch.',
+          )}
         </p>
       </div>
       {data.missing_methods.length > 0 && (
-        <p>Unavailable for this seed · {data.missing_methods.map(label).join(', ')}</p>
+        <p>
+          {t('Unavailable for this seed ·')} {data.missing_methods.map(label).join(', ')}
+        </p>
       )}
       {data.groups.length > 1 && (
-        <p>Each mechanism and evaluation profile has its own baseline and sample.</p>
+        <p>{t('Each mechanism and evaluation profile has its own baseline and sample.')}</p>
       )}
       {data.groups.map((group: Dict) => {
         const section = { group, data, update, state }
