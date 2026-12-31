@@ -44,14 +44,14 @@ def greedy_session(config, prepared, seed, cross_mechanism="paper", max_detour_k
     return _GreedySession(config, prepared, seed, cross_mechanism, max_detour_km)
 
 
-def prepare_run(settings, progress=None):
+def prepare_run(settings, progress=None, *, order_sources=None):
     """Build a fresh scenario using the resolved inputs of one workbench run."""
     if settings.get("dataset_path"):
         from .imports import prepare_external
 
         if progress:
             progress(0, "Preparing external scenario")
-        return prepare_external(settings)
+        return prepare_external(settings, order_sources=order_sources)
     return prepare_demo(settings, progress)
 
 
@@ -63,18 +63,26 @@ def simulate(settings: dict, on_start, on_frame, progress) -> dict:
     mode = settings["mode"]
     if mode not in {"target_platform_demo", "all_platform_evaluation", "custom_mixed_policy"}:
         raise ValueError(f"Unknown evaluation mode: {mode}")
-    scenario = prepare_run(settings, report)
+    sources = {}
+    scenario = prepare_run(settings, report, order_sources=sources)
     config, prepared = scenario
+
+    def publish(meta, catalog, geography):
+        if sources:
+            meta["order_sources"] = {pid: sources[pid] for pid in catalog}
+            meta["sample_seed"] = str(settings["seed"] if settings.get("allocation") else prepared.partition_seed)
+        on_start(meta, catalog, geography)
+
     try:
         if mode == "target_platform_demo":
-            run = run_demo(settings, scenario=scenario, on_start=on_start,
+            run = run_demo(settings, scenario=scenario, on_start=publish,
                            batch_sink=on_frame, progress=report)
         else:
             from .algorithms import make_session
 
             run = run_prepared_replay(
                 settings, config, prepared, factory=partial(make_session, settings),
-                on_start=on_start, batch_sink=on_frame, progress=report,
+                on_start=publish, batch_sink=on_frame, progress=report,
             )
         summary = run["summary"]
         return {

@@ -188,7 +188,7 @@ def import_dataset(options: dict, directory: Path) -> dict:
     platform_map = {}
     dates = set()
     mapping = options.get("mapping", {})
-    for path in sources:
+    for idx, path in enumerate(sources):
         date_filter = None
         if haikou:
             match = re.search(r"order_(\d{8})", path.name)
@@ -237,7 +237,9 @@ def import_dataset(options: dict, directory: Path) -> dict:
                 records[key] = {
                     "order_id": raw_id, "platform_id": platform_id, "source_platform": source_platform,
                     "arrival_time_s": arrival, "source_date": date,
-                    "source": path.name, "source_row": line, **attrs,
+                    "source": path.name, "source_table": idx, "source_row": line,
+                    "source_values": json.dumps({k: "" if v is None else str(v) for k, v in raw.items()}),
+                    **attrs,
                 }
             except ValueError as error:
                 message = f"{path.name}:{line}: {error}"
@@ -272,6 +274,8 @@ def import_dataset(options: dict, directory: Path) -> dict:
         for row, point, node in zip(rows, points, nodes, strict=True):
             location = road.location(node)
             distance = haversine_distance(point, location, 6371008.8)
+            row["snapped"] = distance > max_distance
+            row["before_snap"] = [point.longitude_deg, point.latitude_deg] if row["snapped"] else None
             if distance > max_distance:
                 stats["unmatched_rows"] += 1
                 message = (f"{row['source']}:{row['source_row']}: nearest road node is "
@@ -319,6 +323,7 @@ def import_dataset(options: dict, directory: Path) -> dict:
         "fields": list(HAIKOU_FIELDS if haikou else ORDER_FIELDS), "mapping": mapping,
         "dates": sorted(dates), "splits": ["test"], "bounds": bounds(coords),
         "coverage": 1 - stats["unmatched_rows"] / len(rows),
-        "preview": valid[:6], "spatial_preview": coords[preview_indices(len(valid), 400)].tolist(),
+        "preview": [{k: v for k, v in row.items() if k not in ("source_values", "before_snap")} for row in valid[:6]],
+        "spatial_preview": coords[preview_indices(len(valid), 400)].tolist(),
         "warnings": warnings,
     }

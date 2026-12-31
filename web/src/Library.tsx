@@ -8,6 +8,7 @@ import { Button, ErrorNotice, Loading } from './ui'
 import { OrderImport } from './OrderImport'
 import { NetworkImport } from './NetworkImport'
 import { DatasetReport } from './DatasetReport'
+import { AdaptationComparison } from './AdaptationComparison'
 import { t } from './i18n'
 import './data.css'
 
@@ -280,11 +281,16 @@ export function Assets({ create }: { create: Create }) {
             ) : detail.error ? (
               <ErrorNotice error={detail.error} />
             ) : detail.data ? (
-              <Report
-                key={kind + selected.id}
-                data={detail.data}
-                network={networks.find((n) => n.id === selected.network)}
-              />
+              <>
+                {orders && detail.data.schema === 'mapped-parcel-v2' && (
+                  <AdaptationComparison key={selected.id} dataset={detail.data} />
+                )}
+                <Report
+                  key={kind + selected.id}
+                  data={detail.data}
+                  network={networks.find((n) => n.id === selected.network)}
+                />
+              </>
             ) : (
               <Loading text={orders ? t('Reading source details…') : t('Preparing road network…')} />
             )}

@@ -17,6 +17,28 @@ import {
 import { Adaptation, Templates, attributePolicy, groupLabels } from './OrderPolicies'
 import './order-import.css'
 
+export async function runImport(endpoint: string, input: Dict, signal: AbortSignal, track: (v: Dict) => void) {
+  const { job } = await post('/api/imports/' + endpoint + '?background=true', input)
+  const url = '/api/imports/' + job + '/progress'
+  const stop = () => void api(url, { method: 'DELETE', keepalive: true }).catch(console.error)
+  if (signal.aborted) {
+    stop()
+    return
+  }
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    while (!signal.aborted) {
+      const result = await api(url, { signal })
+      if (result.status === 'completed') return result.result
+      if (result.status !== 'running') throw new Error(result.error || t('Import cancelled'))
+      track(result)
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    }
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
 export function DailyCounts({ days, acceptedLabel }: { days: Dict[]; acceptedLabel?: string }) {
   const [filter, set] = useState('')
   const valid = days[0]?.valid_rows != null
@@ -294,27 +316,6 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
       leave()
     }
   }, [])
-  async function run(endpoint: string, input: Dict, signal: AbortSignal) {
-    const { job } = await post('/api/imports/' + endpoint + '?background=true', input)
-    const url = '/api/imports/' + job + '/progress'
-    const stop = () => void api(url, { method: 'DELETE', keepalive: true }).catch(console.error)
-    if (signal.aborted) {
-      stop()
-      return
-    }
-    signal.addEventListener('abort', stop, { once: true })
-    try {
-      while (!signal.aborted) {
-        const result = await api(url, { signal })
-        if (result.status === 'completed') return result.result
-        if (result.status !== 'running') throw new Error(result.error || t('Import cancelled'))
-        track(result)
-        await new Promise((resolve) => setTimeout(resolve, 350))
-      }
-    } finally {
-      signal.removeEventListener('abort', stop)
-    }
-  }
   async function process(kind: 'inspect' | 'validate', next?: number) {
     cancel()
     const controller = new AbortController()
@@ -340,7 +341,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
               .filter(Boolean),
       }
       if (kind === 'inspect') {
-        const result = await run('inspect', { ...source, groups: step === 0 ? [] : mappings }, signal)
+        const result = await runImport('inspect', { ...source, groups: step === 0 ? [] : mappings }, signal, track)
         if (!result || signal.aborted) return
         // Keep automatic suggestions separate from the edits used to compute fresh counts.
         const refreshed = result.groups.map((g: Dict) => {
@@ -371,7 +372,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
           unmatched,
         } = options
         const zones = new Set(selected.map((g) => g.timezone))
-        const result = await run(
+        const result = await runImport(
           'datasets/preview',
           {
             ...source,
@@ -394,6 +395,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
             })),
           },
           signal,
+          track,
         )
         if (!result || signal.aborted) return
         draft.current = result.registered ? '' : result.id

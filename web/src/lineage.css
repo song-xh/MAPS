@@ -1,0 +1,95 @@
+.order-source,
+.adaptation-compare {
+  min-width: 0;
+  padding: 10px 15px;
+  font-size: 13px;
+  border-top: 1px solid var(--line);
+}
+.adaptation-compare {
+  background: #f7faff;
+  border: 1px solid #d6e3f7;
+  border-radius: 9px;
+}
+.order-source summary,
+.adaptation-compare summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 570;
+}
+.source-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 12px;
+  margin: 10px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.source-facts dt {
+  font-weight: 620;
+}
+.source-facts dd {
+  color: #465f7e;
+}
+.source-grid {
+  overflow: auto;
+  max-height: 355px;
+  background: var(--paper);
+  border-radius: 7px;
+  border: 1px solid var(--line);
+}
+.source-grid table {
+  font-size: 12px;
+  width: 100%;
+  border-collapse: collapse;
+}
+.source-grid :is(td, th, caption) {
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid #e9edf3;
+  overflow-wrap: anywhere;
+  min-width: 78px;
+}
+.source-grid th {
+  font-weight: 560;
+}
+.source-grid thead th {
+  position: sticky;
+  top: 0;
+  background: #edf3fa;
+  color: #365375;
+}
+.source-grid caption {
+  color: var(--muted);
+}
+.adaptation-compare > div,
+.adaptation-compare form,
+.adaptation-compare fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.adaptation-compare > div {
+  margin-top: 10px;
+}
+.adaptation-compare form .btn {
+  justify-self: start;
+}
+.adaptation-compare fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+}
+.adaptation-compare label {
+  min-width: 0;
+  font-size: 12px;
+  align-self: end;
+}
+.adaptation-compare p {
+  font-size: 12px;
+}
+.source-diff > p {
+  margin-block: 5px;
+}

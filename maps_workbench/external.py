@@ -142,6 +142,7 @@ def _metadata(settings, path, network):
 
 def _match_city_parcels(rows, crs, road):
     from mpcs.core.TaskUtils import _gcj02_to_wgs84
+    from mpcs.utils.Economics import haversine_distance
 
     points = []
     for row in rows:
@@ -149,10 +150,11 @@ def _match_city_parcels(rows, crs, road):
         point = GeoPoint(longitude_deg=row[f"{place}_lon"], latitude_deg=row[f"{place}_lat"])
         points.append(_gcj02_to_wgs84(point) if crs == "GCJ-02" else point)
     for row, point, node in zip(rows, points, road.nearest_node_ids(points), strict=True):
-        row.update(longitude=point.longitude_deg, latitude=point.latitude_deg, road_node_id=node)
+        row.update(longitude=point.longitude_deg, latitude=point.latitude_deg, road_node_id=node,
+                   map_distance_m=round(haversine_distance(point, road.location(node), 6371008.8), 3))
 
 
-def prepare_external(settings: dict):
+def prepare_external(settings: dict, *, order_sources=None):
     """Load the validated pair, sample per platform and initialize the shared fleet."""
     path = Path(settings["dataset_path"]).resolve()
     network = Path(settings["network_path"]).resolve()
@@ -235,6 +237,15 @@ def prepare_external(settings: dict):
             platform: [_parcel(row, regions, stations, deadline) for row in orders]
             for platform, orders in selected.items()
         }
+        if order_sources is not None:
+            for platform, tasks in parcels.items():
+                for parcel, row in zip(tasks, selected[platform], strict=True):
+                    order_sources[parcel.parcel_id] = {
+                        "table": row.get("source_table"), "row": row["source_row"],
+                        "date": row.get("source_date"), "file": row["source"],
+                        "distance_m": row["map_distance_m"],
+                        "order_id": row.get("source_order_id", row["order_id"]),
+                    }
         vehicles = _generate_initial_vehicles(
             config=config, station_index=stations,
             region_task_counts_by_platform={

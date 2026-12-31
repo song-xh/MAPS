@@ -124,7 +124,7 @@ class Adaptation:
         return _parcel_fields(raw), generated
 
 
-def _partition(source, folder, progress, days, invalid):
+def _partition(source, folder, progress, days, invalid, minutes):
     # A source file can span many dates, and multiple files can contribute to one day.
     with ExitStack() as stack:
         writers = {}
@@ -141,6 +141,7 @@ def _partition(source, folder, progress, days, invalid):
                 writers[day] = csv.writer(handle)
             writers[day].writerow((second, idx, line, *row))
             days[day]["raw_rows"] += 1
+            minutes[day][second // 60] += 1
 
 
 def _unique_orders(path, source, stats, invalid, rules, missing):
@@ -209,6 +210,7 @@ def _prepare(options, source, output, network, progress):
     )
     generated = Counter(dict.fromkeys(ATTRIBUTES, 0))
     days = defaultdict(lambda: Counter(raw_rows=0, valid_rows=0, pickup=0, dropoff=0))
+    minutes = defaultdict(Counter)
     errors, warnings, samples, points, extents = [], [], [], [], []
 
     def invalid(idx, line, reason):
@@ -265,7 +267,7 @@ def _prepare(options, source, output, network, progress):
         load_road_network_artifact(Path(network["path"]), source_cache_size=1) as road,
     ):
         folder = Path(tmp)
-        _partition(source, folder, progress, days, invalid)
+        _partition(source, folder, progress, days, invalid, minutes)
         stats["raw_rows"] = (
             sum(d["raw_rows"] for d in days.values()) + stats["invalid_rows"]
         )
@@ -276,6 +278,8 @@ def _prepare(options, source, output, network, progress):
                 folder / date, source, stats, invalid, identity_by_group, missing
             ):
                 try:
+                    # Keep the reviewed values before generation overwrites mapped fields.
+                    original = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
                     fields, derived = adaptation.apply(raw, source.group_id(idx))
                     point, node = order_location(raw, fields["parcel_type"], road, crs)
                 except ValueError as exc:
@@ -291,8 +295,10 @@ def _prepare(options, source, output, network, progress):
                         arrival_time_s=second,
                         end_time=raw.get("end_time", ""),
                         source=source.name(idx),
+                        source_table=idx,
                         source_row=line,
                         source_group=source.group_id(idx),
+                        source_values=original,
                         generated=derived,
                         **fields,
                     )
@@ -307,6 +313,8 @@ def _prepare(options, source, output, network, progress):
                     node = next(nearest)
                 location = road.location(node)
                 distance = haversine_distance(point, location, 6371008.8)
+                row["snapped"] = distance > radius
+                row["before_snap"] = [point.longitude_deg, point.latitude_deg] if row["snapped"] else None
                 if distance > radius:
                     stats["unmatched_rows"] += 1
                     message = f"{row['source']}:{row['source_row']}: nearest node {distance:.1f} m away"
@@ -342,7 +350,8 @@ def _prepare(options, source, output, network, progress):
                     ),
                     output / f"{date}.parquet",
                 )
-                samples.extend(valid[: 6 - len(samples)])
+                samples.extend({k: v for k, v in row.items() if k not in ("source_values", "before_snap")}
+                               for row in valid[: 6 - len(samples)])
                 xy = np.array([(r["longitude"], r["latitude"]) for r in valid])
                 extents.extend([xy.min(axis=0), xy.max(axis=0)])
                 points.extend(xy[preview_indices(len(valid), 400)].tolist())
@@ -390,6 +399,7 @@ def _prepare(options, source, output, network, progress):
             {
                 **summary,
                 "days": days,
+                "candidate_minutes": minutes,
                 "stats": stats,
                 "deduplication": identity_by_group,
                 "generated": generated,
@@ -403,6 +413,10 @@ def _prepare(options, source, output, network, progress):
     return {
         **metadata,
         "profile": {k: v for k, v in summary.items() if k != "groups"},
+        "source_tables": [
+            {"file": table.path.name, "sheet": table.sheet}
+            for table in source.tables
+        ],
         "groups": [
             {
                 k: g[k]

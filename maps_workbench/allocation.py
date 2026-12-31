@@ -235,7 +235,8 @@ def allocated_orders(settings):
             indices = indices[rng.sample(range(len(indices)), count)]
         for index, row in zip(indices, table.take(indices).to_pylist(), strict=True):
             if native:
-                row.update(order_id=f"{path.name}:{index + 1}:{row['order_id']}",
+                row.update(source=path.name, source_row=int(index) + 1, source_order_id=row["order_id"],
+                           order_id=f"{path.name}:{index + 1}:{row['order_id']}",
                            parcel_type=kind, arrival_time_s=_local_time(row["start_epoch_s"]))
             row["platform_id"] = platform
             selected[platform].append(row)

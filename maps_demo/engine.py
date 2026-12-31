@@ -22,14 +22,14 @@ from mpcs.core.Framework import Environment
 from mpcs.core.LocalMatching import build_local_matchers
 from mpcs.core.TaskUtils import (
     ParcelType, _claim_seen_id, _disk_seen_ids, _iter_canonical_orders,
-    _order_in_region_bounds, read_canonical_orders,
+    _order_in_region_bounds, _runtime_parcel_id, read_canonical_orders,
 )
 from mpcs.data.Adapters import (
     _build_order_station_grid, _load_parcel_road_network, prepare_environment_split,
 )
 from mpcs.experiments.Presets import dataset_preset
 from mpcs.experiments.Runner import builtin_algorithms, builtin_cross_mechanisms, run_episode
-from mpcs.utils.Economics import platform_profit_breakdown, platform_profit_total, travel_cost
+from mpcs.utils.Economics import haversine_distance, platform_profit_breakdown, platform_profit_total, travel_cost
 
 STAGES = ("workload", "parcel", "local", "auction", "settlement")
 POLICIES = ("rl-capa", "impgta", "mra", "greedy", "ramcom")
@@ -960,6 +960,21 @@ def replay_components(settings, config, prepared, *, factory, batch_sink,
         "settings": settings, "source": "computed", "evidence_version": 1,
     }
     catalog = _catalog(prepared, primary)
+    if on_start and prepared.adapter_name != "external":
+        meta["order_sources"] = {
+            pid: {
+                "file": entry.source_partition, "order_id": entry.raw_order_id,
+                "distance_m": round(haversine_distance(
+                    entry.location, prepared.road_network.location(entry.road_node_id), 6371008.8,
+                ), 3),
+            }
+            for entry in prepared.task_partition.manifest.entries
+            if (pid := _runtime_parcel_id(entry)) in catalog
+        }
+        if settings["dataset"] != "synthetic":
+            meta["source_crs"] = config.dataset.source_crs
+            meta["source_timezone"] = config.dataset.timezone
+        meta["sample_seed"] = str(prepared.partition_seed)
     observer = _ReplayObserver(config, prepared, primary, meta, catalog, geography,
                                on_start, batch_sink, progress)
 
