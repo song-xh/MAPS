@@ -1,111 +1,35 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  ArrowRight,
-  Blocks,
-  Box,
-  Check,
-  Cpu,
-  Database,
-  Download,
-  FileUp,
-  Map,
-  Play,
-  Plus,
-  Trash2,
-  X,
-} from 'lucide-react'
-import { ALL, MIXED, TARGET, api, label, modes, post, type Dict } from './api'
-import { assetChanges, base, clearDraft, fromDataset, ProfileSummary, useAssets } from './Builder'
+import { ArrowRight, Box, Database, Download, FileUp, Map, Trash2 } from 'lucide-react'
+import { api, post, type Dict } from './api'
+import { assetChanges, clearDraft, fromDataset, ProfileSummary, useAssets } from './Builder'
 import { NetworkPreview, type Create } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
-import { DailyCounts, OrderImport } from './OrderImport'
+import { OrderImport } from './OrderImport'
 import { NetworkImport } from './NetworkImport'
-import { OrderProfile } from './OrderProfile'
+import { DatasetReport } from './DatasetReport'
+import { t } from './i18n'
 import './data.css'
 
-function Report({ data: d, network }: { data: Dict; network?: Dict }) {
+function Report({ data: d, network, preview = false }: { data: Dict; network?: Dict; preview?: boolean }) {
+  if (d.network) return <DatasetReport key={d.id} dataset={d} network={network} preview={preview} />
   const s = d.stats
-  const rules = d.derivation
-  if (d.builtin && d.platforms) {
-    const pairs: [string, string][] = [
-      ['Source CRS', d.crs],
-      ['Format', d.format],
-      ['Version', d.version],
-    ]
-    pairs.push(
-      ['Default platforms', d.platforms],
-      ['Default window', d.window_start + ' – ' + d.window_end],
-      ['Splits', d.splits.join(', ')],
-    )
-    return (
-      <div className="quality-report">
-        {!!d.days?.length && (
-          <div className="quality-overview">
-            <div className="map-preview">
-              <NetworkPreview data={d} />
-            </div>
-            <div>
-              <h3>{s.raw_rows.toLocaleString()} source rows</h3>
-              <p>
-                {s.valid_rows.toLocaleString()} unique orders · {s.duplicate_rows.toLocaleString()} duplicates
-              </p>
-              <p>
-                {s.pickup.toLocaleString()} pickups · {s.dropoff.toLocaleString()} dropoffs
-              </p>
-              <small>Before road coverage, time and sample limits</small>
-            </div>
-          </div>
-        )}
-        <ProfileSummary pairs={pairs} />
-        <DailyCounts days={d.days ?? []} />
-        {d.path && (
-          <details>
-            <summary>Local source</summary>
-            <pre>{d.path}</pre>
-          </details>
-        )}
-      </div>
-    )
-  }
-  const orders = Boolean(d.counts)
-  const metrics = orders
-    ? [
-        [
-          'Valid orders',
-          s.valid_rows,
-          d.days
-            ? d.days.length + (d.days.length === 1 ? ' source day' : ' source days')
-            : d.platforms + ' platforms',
-        ],
-        [
-          d.days ? 'Parsed' : 'In window',
-          s.raw_rows - s.outside_date - s.outside_window - s.invalid_rows,
-          'Before deduplication',
-        ],
-        ['Duplicates', s.duplicate_rows, 'Removed by selected rules'],
-        [
-          'Road coverage',
-          (d.coverage * 100).toFixed(1) + '%',
-          'Within ' + d.max_distance_m.toLocaleString() + ' m',
-        ],
-      ]
-    : [
-        ['Retained nodes', s.retained_nodes, s.input_nodes.toLocaleString() + ' input nodes'],
-        ['Retained arcs', s.retained_arcs, s.input_arcs.toLocaleString() + ' input arcs'],
-        [
-          'Excluded nodes',
-          s.excluded_nodes,
-          s.isolated_scope === 'retained'
-            ? 'After MPCS simplification'
-            : s.isolated_nodes.toLocaleString() + ' isolated',
-        ],
-        [
-          'Excluded arcs',
-          s.excluded_arcs,
-          s.isolated_scope === 'retained' ? 'After simplification' : 'Outside component',
-        ],
-      ]
+  const metrics = [
+    [t('Retained nodes'), s.retained_nodes, s.input_nodes.toLocaleString() + t(' input nodes')],
+    [t('Retained arcs'), s.retained_arcs, s.input_arcs.toLocaleString() + t(' input arcs')],
+    [
+      t('Excluded nodes'),
+      s.excluded_nodes,
+      s.isolated_scope === 'retained'
+        ? t('After MPCS simplification')
+        : s.isolated_nodes.toLocaleString() + t(' isolated'),
+    ],
+    [
+      t('Excluded arcs'),
+      s.excluded_arcs,
+      s.isolated_scope === 'retained' ? t('After simplification') : t('Outside component'),
+    ],
+  ]
   return (
     <div className="quality-report">
       {(d.source || d.description || d.url) && (
@@ -128,190 +52,44 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
         <div className="map-preview">
           <NetworkPreview data={d} />
         </div>
-        {orders ? (
-          <ProfileSummary
-            pairs={[
-              [
-                'Arrivals',
-                d.window_start +
-                  ' – ' +
-                  d.window_end +
-                  ' · ' +
-                  (d.source_timezones?.join(', ') || d.timezone),
-              ],
-              ['Network', network ? network.name + ' · v' + network.version : d.network],
-              ['Coordinates', d.crs === d.normalized_crs ? d.crs : d.crs + ' → ' + d.normalized_crs],
-              ['Format / split', (d.formats?.join(', ') || d.format) + ' · ' + d.splits.join(', ')],
-            ]}
-          />
-        ) : (
-          <ProfileSummary
-            pairs={[
-              ['Source', d.format + ' · ' + d.crs],
-              ['Direction', d.directed ? 'Directed' : 'Undirected'],
-              ['Components', s.components.toLocaleString()],
-              ['Routing', 'Shortest distance (m)'],
-            ]}
-          />
-        )}
+        <ProfileSummary
+          pairs={[
+            [t('Source'), d.format + ' · ' + d.crs],
+            [t('Direction'), d.directed ? t('Directed') : t('Undirected')],
+            [t('Components'), s.components.toLocaleString()],
+            [t('Routing'), t('Shortest distance (m)')],
+          ]}
+        />
       </div>
-      {!orders && s.generated_lengths > 0 && (
+      {s.generated_lengths > 0 && (
         <p>
-          <b>Distance estimates</b> · {(s.geometry_lengths ?? s.generated_lengths).toLocaleString()} measured
-          along geometry
+          <b>{t('Distance estimates')}</b> · {(s.geometry_lengths ?? s.generated_lengths).toLocaleString()}{' '}
+          {t('measured along geometry')}
           {' · '}
-          {(s.straight_line_lengths ?? 0).toLocaleString()} measured between endpoints
+          {(s.straight_line_lengths ?? 0).toLocaleString()} {t('measured between endpoints')}
         </p>
       )}
-      {d.days && (
-        <>
-          <ProfileSummary
-            pairs={[
-              [
-                'Accepted labels',
-                s.pickup.toLocaleString() + ' pickups · ' + s.dropoff.toLocaleString() + ' dropoffs',
-              ],
-              [
-                'Pickup share · before / after matching',
-                (((s.before_pickup || 0) * 100) / ((s.before_pickup || 0) + (s.before_dropoff || 0))).toFixed(
-                  1,
-                ) +
-                  '% / ' +
-                  ((s.pickup * 100) / s.valid_rows).toFixed(1) +
-                  '%',
-              ],
-              [
-                'Generated · type / fare / capacity',
-                Object.values<number>(d.generated)
-                  .map((v) => v.toLocaleString())
-                  .join(' / '),
-              ],
-            ]}
-          />
-          {d.profile?.hourly && <OrderProfile key={d.id} dataset={d} />}
-          <DailyCounts days={d.days} />
-        </>
-      )}
-      {orders && Object.keys(d.platform_map).length > 0 && (
-        <div className="scroll">
-          <table className="grid-table quality-platforms">
-            <thead>
-              <tr>
-                <th>Platform</th>
-                <th>{rules && !d.days ? 'Source file' : 'Source platform'}</th>
-                <th>Pickups</th>
-                <th>Drop-offs</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries<string>(d.platform_map).map(([source, platform]) => {
-                const { pickup, dropoff } = d.counts[platform]
-                return (
-                  <tr key={platform}>
-                    <th scope="row">{platform}</th>
-                    <td>{source}</td>
-                    <td>{pickup.toLocaleString()}</td>
-                    <td>{dropoff.toLocaleString()}</td>
-                    <td>{(pickup + dropoff).toLocaleString()}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {rules && (!d.days || Object.values<number>(d.generated).some((v) => v > 0)) && (
-        <p>
-          <b>Generated · Seed {d.seed}</b>
-          {rules.pickup_probability != null && (
-            <> · {Math.round(rules.pickup_probability * 100)}% pickup probability</>
-          )}
-          {rules.pickup_fare && (
-            <>
-              {' '}
-              · Fares {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off
-            </>
-          )}
-          {rules.capacity_units && <> · Capacity {rules.capacity_units.join('–')} units</>}
-        </p>
-      )}
-      {orders && (
-        <details className={d.errors.length ? 'quality-issues' : ''}>
-          <summary>
-            Row diagnostics · {s.raw_rows.toLocaleString()} source rows · {s.invalid_rows.toLocaleString()}{' '}
-            invalid · {s.unmatched_rows.toLocaleString()} beyond threshold
-          </summary>
-          <p>
-            The window count excludes invalid rows. Road coverage measures unique orders within the distance
-            threshold before snapping.
-          </p>
-          <ProfileSummary
-            pairs={[
-              ['Outside source date', s.outside_date.toLocaleString()],
-              ['Outside arrival window', s.outside_window.toLocaleString()],
-              ['Snapped beyond threshold', s.snapped_rows.toLocaleString()],
-              ['Filtered including date and time exclusions', s.filtered_rows.toLocaleString()],
-              ['Generated order IDs', (s.anonymous_rows ?? 0).toLocaleString()],
-              ['Reversed timestamps', (s.reversed_timestamps ?? 0).toLocaleString()],
-            ]}
-          />
-          {d.errors.length > 0 && <pre>{d.errors.join('\n')}</pre>}
-        </details>
-      )}
-      {d.warnings?.length > 0 && (
+      {!!d.warnings?.length && (
         <details className="quality-issues">
           <summary>
-            Import notes ({d.warnings.length})
-            {s.reversed_timestamps > 0 &&
-              ' · ' + s.reversed_timestamps.toLocaleString() + ' reversed timestamps'}
-            {s.anonymous_rows > 0 && ' · ' + s.anonymous_rows.toLocaleString() + ' generated IDs'}
+            {t('Import notes')} ({d.warnings.length})
           </summary>
           <ul>
             {d.warnings.map((warning: string) => (
-              <li key={warning}>{warning}</li>
+              <li key={warning}>{t(warning)}</li>
             ))}
           </ul>
         </details>
       )}
-      {d.preview?.length > 0 && (
-        <details>
-          <summary>Sample rows</summary>
-          <div className="scroll">
-            <table className="grid-table">
-              <thead>
-                <tr>
-                  {Object.keys(d.preview[0]).map((k) => (
-                    <th key={k}>{k}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {d.preview.map((r: Dict, i: number) => (
-                  <tr key={i}>
-                    {Object.entries(r).map(([k, v]) => (
-                      <td key={k}>{String(v ?? '—')}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
-      )}
       <details>
-        <summary>Sources &amp; preparation</summary>
+        <summary>{t('Sources & preparation')}</summary>
         <p>
-          <b>{orders ? 'Order fields' : 'Network fields'}</b> · {d.fields.join(', ')}
+          <b>{t('Network fields')}</b> · {d.fields.join(', ')}
         </p>
-        {rules && (
-          <p>
-            Pickups use the {rules.pickup_point}. Drop-offs use the {rules.dropoff_point}. The import seed
-            fixes parcel attributes across runs.
-          </p>
-        )}
         {s.source_edges != null && (
-          <p>{s.source_edges.toLocaleString()} source edges before routing conversion.</p>
+          <p>
+            {s.source_edges.toLocaleString()} {t('source edges before routing conversion.')}
+          </p>
         )}
         <pre>
           {JSON.stringify(
@@ -372,13 +150,13 @@ export function Assets({ create }: { create: Create }) {
     <>
       <div className="page-head between">
         <div>
-          <h1>Data Center</h1>
-          <p>Manage local orders, routable networks and validated versions.</p>
+          <h1>{t('Data Center')}</h1>
+          <p>{t('Manage local orders, routable networks and validated versions.')}</p>
         </div>
         <div className="row">
           <Button variant="outline" disabled={sample.isPending} onClick={() => sample.mutate()}>
             <Box />
-            Load example
+            {t('Load example')}
           </Button>
           <Button
             onClick={() => {
@@ -388,7 +166,7 @@ export function Assets({ create }: { create: Create }) {
             }}
           >
             <FileUp />
-            {orders && networks.length ? 'Import dataset' : 'Import network'}
+            {orders && networks.length ? t('Import dataset') : t('Import network')}
           </Button>
         </div>
       </div>
@@ -404,15 +182,16 @@ export function Assets({ create }: { create: Create }) {
             }}
           >
             {i ? <Map /> : <Database />}
-            {i ? 'Road networks' : 'Datasets'}
+            {i ? t('Road networks') : t('Datasets')}
           </button>
         ))}
       </div>
       <ErrorNotice error={ds.error || net.error || sample.error || remove.error} />
       {orders && !networks.length && (
         <div className="notice">
-          Import a road network first, then select it when mapping order coordinates. Load example imports
-          both bundled files.
+          {t(
+            'Import a road network first, then select it when mapping order coordinates. Load example imports both bundled files.',
+          )}
         </div>
       )}
       {selected ? (
@@ -431,11 +210,11 @@ export function Assets({ create }: { create: Create }) {
                 <div>
                   <b>{d.name}</b>
                   <small>
-                    {d.builtin ? 'Built-in' : 'User imported'} · v{d.version}
+                    {d.builtin ? t('Built-in') : t('User imported')} · v{d.version}
                   </small>
                 </div>
                 <span className={'tag ' + (d.available ? 'good' : '')}>
-                  {d.available ? 'Ready' : 'Missing'}
+                  {d.available ? t('Ready') : t('Missing')}
                 </span>
               </button>
             ))}
@@ -443,34 +222,34 @@ export function Assets({ create }: { create: Create }) {
           <section className="panel form-panel asset-details">
             <div className="between">
               <h2>
-                {selected.name} {!selected.builtin && <span className="counter">v{selected.version}</span>}
+                {selected.name} <span className="counter">v{selected.version}</span>
               </h2>
               <div className="row wrap">
                 {detail.data && (
                   <Button asChild variant="outline" size="sm">
                     <a href={'/api/assets/' + selected.id + '/quality.json?kind=' + kind} download>
-                      <Download /> Quality report
+                      <Download /> {t('Quality report')}
                     </a>
                   </Button>
                 )}
-                {detail.data?.profile?.hourly && (
+                {orders && detail.data && selected.id !== 'synthetic' && (
                   <Button asChild variant="outline" size="sm">
                     <a
                       href={'/api/datasets/' + selected.id + '/profile'}
                       download={selected.name + ' profile.json'}
                     >
-                      <Download /> Profile
+                      <Download /> {t('Profile')}
                     </a>
                   </Button>
                 )}
                 {!selected.builtin && (
                   <Button
-                    title="Remove version"
+                    title={t('Remove version')}
                     disabled={remove.isPending}
                     variant="ghost"
                     size="icon"
                     onClick={() => {
-                      if (confirm('Remove this local version?')) remove.mutate(selected.id)
+                      if (confirm(t('Remove this local version?'))) remove.mutate(selected.id)
                     }}
                   >
                     <Trash2 />
@@ -478,7 +257,7 @@ export function Assets({ create }: { create: Create }) {
                 )}
                 {orders ? (
                   <Button disabled={!selected.available} onClick={() => create(fromDataset(selected))}>
-                    Use dataset
+                    {t('Use dataset')}
                     <ArrowRight />
                   </Button>
                 ) : (
@@ -490,14 +269,14 @@ export function Assets({ create }: { create: Create }) {
                       setDialog(true)
                     }}
                   >
-                    Import orders
+                    {t('Import orders')}
                     <ArrowRight />
                   </Button>
                 )}
               </div>
             </div>
             {!selected.available ? (
-              <p>Source files unavailable. Check the local path.</p>
+              <p>{t('Source files unavailable. Check the local path.')}</p>
             ) : detail.error ? (
               <ErrorNotice error={detail.error} />
             ) : detail.data ? (
@@ -507,7 +286,7 @@ export function Assets({ create }: { create: Create }) {
                 network={networks.find((n) => n.id === selected.network)}
               />
             ) : (
-              <Loading text={orders ? 'Reading source details…' : 'Preparing road network…'} />
+              <Loading text={orders ? t('Reading source details…') : t('Preparing road network…')} />
             )}
           </section>
         </div>
@@ -519,249 +298,13 @@ export function Assets({ create }: { create: Create }) {
           <OrderImport
             networks={networks}
             networkId={networkId}
-            report={(d) => <Report data={d} network={networks.find((n) => n.id === d.network)} />}
+            report={(d) => <Report preview data={d} network={networks.find((n) => n.id === d.network)} />}
             done={refresh}
             close={() => setDialog(false)}
           />
         ) : (
           <NetworkImport report={(d) => <Report data={d} />} done={refresh} close={() => setDialog(false)} />
         ))}
-    </>
-  )
-}
-function algorithmSpec(m: Dict, model?: Dict) {
-  const mode = model?.mode ?? (m.modes.includes(ALL) ? ALL : m.modes[0])
-  const mixed = mode === MIXED
-  const p = model?.platform_ids[0] ?? 'P1'
-  const platforms = model && !mixed ? model.platform_ids.length : Math.max(2, Number(p.slice(1)))
-  return {
-    ...base,
-    name: m.name + ' evaluation',
-    scenario: { ...base.scenario, platforms },
-    profile: {
-      ...base.profile,
-      mode,
-      learner_platform: p,
-      platform_policies: mixed
-        ? Object.fromEntries(
-            Array.from({ length: platforms }, (_, i) => [
-              'P' + (i + 1),
-              'P' + (i + 1) === p ? m.id : 'localsum',
-            ]),
-          )
-        : {},
-    },
-    algorithms: [mixed ? 'mixed' : m.id],
-    models: model ? { [mixed ? 'mixed' : 'ppo']: model.id } : {},
-  }
-}
-export function Hub({ create }: { create: Create }) {
-  const [form, setForm] = useState<Dict | null>(null),
-    [tab, setTab] = useState('algorithms')
-  const alg = useAssets('algorithms'),
-    models = useAssets('models'),
-    mech = useAssets('mechanisms'),
-    mat = useAssets('matchers')
-  const qc = useQueryClient()
-  const save = useMutation({
-    mutationFn: () => post('/api/' + form?.kind, { ...form, kind: undefined }),
-    onSuccess: async () => {
-      await Promise.all(
-        ['algorithms', 'models', 'matchers', 'mechanisms'].map((k) =>
-          qc.invalidateQueries({ queryKey: [k] }),
-        ),
-      )
-      setTab(form?.kind === 'models' ? 'models' : 'algorithms')
-      setForm(null)
-    },
-  })
-  const check = useMutation({ mutationFn: (spec: Dict) => post('/api/algorithms/dry-run', spec) })
-  const register = (kind: string) => {
-    save.reset()
-    setForm({ kind, path: '', name: '' })
-  }
-  const tabs = ['Algorithms', 'Models', 'Components']
-  function actions(m: Dict, model?: Dict) {
-    const spec = algorithmSpec(m, model)
-    return (
-      <div className="row">
-        <Button size="sm" disabled={check.isPending} variant="outline" onClick={() => check.mutate(spec)}>
-          <Play />
-          Dry run
-        </Button>
-        <Button size="sm" onClick={() => create(spec)}>
-          Use in experiment
-          <ArrowRight />
-        </Button>
-      </div>
-    )
-  }
-  return (
-    <>
-      <div className="page-head between">
-        <div>
-          <h1>Algorithm Hub</h1>
-          <p>Inspect capabilities and verify trusted local code on a small synthetic workload.</p>
-        </div>
-        <div className="row">
-          <Button variant="outline" onClick={() => register('models')}>
-            <Cpu />
-            Register model
-          </Button>
-          <Button onClick={() => register('plugins')}>
-            <Plus />
-            Register plugin
-          </Button>
-        </div>
-      </div>
-      <div className="tabs">
-        {tabs.map((t) => (
-          <button key={t} aria-pressed={tab === t.toLowerCase()} onClick={() => setTab(t.toLowerCase())}>
-            {t}
-          </button>
-        ))}
-      </div>
-      <ErrorNotice error={check.error || alg.error || models.error || mech.error || mat.error} />
-      {check.isPending && <Loading text="Testing in a local worker…" />}
-      {check.data?.results.map((r: Dict) => (
-        <div key={r.algorithm} className="valid">
-          <Check />
-          {label(r.algorithm)} passed · {r.batches} frames · {r.assigned_pickups}/{r.total_pickups} assigned ·
-          OP {r.operating_profit.toFixed(2)}
-        </div>
-      ))}
-      <div className="hub-grid">
-        {tab === 'algorithms' ? (
-          alg.data?.map((m) => (
-            <article key={m.id} className="panel hub-card">
-              <div className="row">
-                <span className="asset-icon">
-                  <Blocks />
-                </span>
-                <h3>{m.name}</h3>
-                <span className="tag">
-                  {m.builtin ? m.category : 'Local plugin'} · v{m.version}
-                </span>
-              </div>
-              <p>{m.description}</p>
-              <small>Standalone evidence · {m.evidence}</small>
-              <div className="row wrap">
-                {m.modes.map((mode: string) => (
-                  <span key={mode} className="tag">
-                    {modes[mode]}
-                  </span>
-                ))}
-                {m.future_orders && <span className="tag warn">Future orders</span>}
-              </div>
-              {Object.keys(m.schema?.properties ?? {}).length > 0 && (
-                <details>
-                  <summary>Parameters</summary>
-                  <pre>{JSON.stringify(m.schema.properties, null, 2)}</pre>
-                </details>
-              )}
-              {m.needs_model ? (
-                <Button size="sm" onClick={() => setTab('models')}>
-                  Choose checkpoint
-                  <ArrowRight />
-                </Button>
-              ) : (
-                actions(m)
-              )}
-            </article>
-          ))
-        ) : tab === 'models' ? (
-          models.data?.length ? (
-            models.data.map((m) => (
-              <article className="panel hub-card" key={m.id}>
-                <div className="row">
-                  <Cpu />
-                  <h3>{m.name}</h3>
-                  <span className="tag">v{m.version}</span>
-                </div>
-                <p>
-                  {m.framework} · {modes[m.mode]} · {m.platform_ids.join(', ')}
-                </p>
-                <small>{m.source}</small>
-                {m.available ? (
-                  actions({ id: 'ppo', name: 'PPO' }, m)
-                ) : (
-                  <span className="tag warn">Missing checkpoint</span>
-                )}
-              </article>
-            ))
-          ) : (
-            <div className="panel empty">Register a local PPO checkpoint to run frozen inference.</div>
-          )
-        ) : (
-          [
-            ['Local matchers', mat.data],
-            ['Cooperation mechanisms', mech.data],
-          ].map(([k, v]: any) => (
-            <section className="panel hub-card" key={k}>
-              <h3>{k}</h3>
-              {v?.map((m: Dict) => (
-                <div className="between" key={m.id}>
-                  <b>{m.name}</b>
-                  <code>{m.id}</code>
-                </div>
-              ))}
-            </section>
-          ))
-        )}
-      </div>
-      {form && (
-        <div className="scrim">
-          <section className="panel form-panel dialog" role="dialog">
-            <div className="between">
-              <h2>Register {form.kind === 'plugins' ? 'plugin' : 'model'}</h2>
-              <Button size="icon" variant="ghost" onClick={() => setForm(null)}>
-                <X />
-              </Button>
-            </div>
-            <p>
-              {form.kind === 'plugins'
-                ? 'Choose a trusted .py file or a plugin directory with plugin.py or __init__.py defining register(runner).'
-                : 'Load a local MPCS PyTorch checkpoint for frozen inference.'}
-            </p>
-            <label>
-              Local path
-              <input
-                value={form.path}
-                onChange={(e) => setForm({ ...form, path: e.target.value })}
-                placeholder={
-                  form.kind === 'plugins' ? 'examples/threshold_policy.py' : 'D:/models/episode.pt'
-                }
-              />
-            </label>
-            <label>
-              Name (optional)
-              <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </label>
-            {form.kind === 'models' && (
-              <>
-                <label>
-                  Training dataset
-                  <input onChange={(e) => setForm({ ...form, dataset: e.target.value })} />
-                </label>
-                <label>
-                  Training seed
-                  <input
-                    type="number"
-                    min="0"
-                    onChange={(e) =>
-                      setForm({ ...form, training_seed: e.target.value ? Number(e.target.value) : undefined })
-                    }
-                  />
-                </label>
-              </>
-            )}
-            <ErrorNotice error={save.error} />
-            <Button disabled={!form.path || save.isPending} onClick={() => save.mutate()}>
-              {save.isPending ? 'Checking compatibility…' : 'Verify & register'}
-            </Button>
-          </section>
-        </div>
-      )}
     </>
   )
 }

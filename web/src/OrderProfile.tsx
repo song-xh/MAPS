@@ -1,34 +1,35 @@
 import { useState } from 'react'
+import { t } from './i18n'
 import type { Dict } from './api'
 
 const attributes: Record<string, string> = {
   fare_amount: 'Fare',
   capacity_units: 'Capacity demand',
-  map_distance_m: 'Road distance (m)',
+  map_distance_m: 'Snap distance (m)',
 }
 
-export function OrderProfile({ dataset: d }: { dataset: Dict }) {
-  const { hourly, attributes: stats, accepted_by_group: accepted } = d.profile
+export function OrderProfile({ profile }: { profile: Dict }) {
+  const { hourly, attributes: stats } = profile
   const max = Math.max(...hourly.map((h: Dict) => h.total), 1)
   const [active, setActive] = useState<number>()
   const hour = hourly[active ?? hourly.findIndex((h: Dict) => h.total === max)]
   return (
     <section className="order-profile">
       <div className="between">
-        <h3>Hourly arrivals</h3>
-        <small>Accepted orders · all source days</small>
+        <h3>{t('Hourly arrivals')}</h3>
+        <small>{t('Local time')}</small>
       </div>
       <div className="between hourly-summary">
         <b>
-          {String(hour.hour).padStart(2, '0')}:00 · {hour.total.toLocaleString()} orders
+          {String(hour.hour).padStart(2, '0')}:00 · {hour.total.toLocaleString()} {t('orders')}
         </b>
         <span>
           <i />
-          {hour.pickup.toLocaleString()} pickups
+          {hour.pickup.toLocaleString()} {t('pickups')}
         </span>
         <span>
           <i />
-          {hour.dropoff.toLocaleString()} drop-offs
+          {hour.dropoff.toLocaleString()} {t('drop-offs')}
         </span>
       </div>
       <div className="hourly-plot">
@@ -36,7 +37,7 @@ export function OrderProfile({ dataset: d }: { dataset: Dict }) {
           <button
             key={h.hour}
             type="button"
-            aria-label={h.hour + ':00 · ' + h.total.toLocaleString() + ' orders'}
+            aria-label={h.hour + ':00 · ' + h.total.toLocaleString() + ' ' + t('orders')}
             onFocus={() => setActive(h.hour)}
             onMouseEnter={() => setActive(h.hour)}
             onClick={() => setActive(h.hour)}
@@ -52,57 +53,26 @@ export function OrderProfile({ dataset: d }: { dataset: Dict }) {
         <table className="grid-table">
           <thead>
             <tr>
-              <th>Attribute</th>
-              <th>Min</th>
-              <th>Mean</th>
-              <th>Max</th>
-              <th>Generated</th>
+              <th>{t('Attribute')}</th>
+              <th>{t('Min')}</th>
+              <th>{t('Mean')}</th>
+              <th>{t('Max')}</th>
+              <th>{t('Generated')}</th>
             </tr>
           </thead>
           <tbody>
             {Object.entries<Dict>(stats).map(([name, v]) => (
               <tr key={name}>
-                <th scope="row">{attributes[name]}</th>
+                <th scope="row">{t(attributes[name])}</th>
                 <td>{v.min.toLocaleString()}</td>
                 <td>{v.mean.toLocaleString()}</td>
                 <td>{v.max.toLocaleString()}</td>
-                <td>{name === 'map_distance_m' ? '—' : v.generated.toLocaleString()}</td>
+                <td>{name === 'map_distance_m' ? '—' : (v.generated?.toLocaleString() ?? '—')}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <details>
-        <summary>
-          Mappings and duplicate rules · {d.groups.length} {d.groups.length === 1 ? 'layout' : 'layouts'}
-        </summary>
-        {d.groups.map((g: Dict) => (
-          <div key={g.id} className="layout-summary">
-            <b>
-              {g.id.toUpperCase()} · {(accepted[g.id] ?? 0).toLocaleString()} accepted · {g.timezone}
-            </b>
-            <p>
-              Duplicate rule ·{' '}
-              {
-                (
-                  {
-                    exact: 'Identical rows',
-                    none: 'Keep all rows',
-                    custom: 'Composite key',
-                    order_id: 'Order ID',
-                  } as Record<string, string>
-                )[d.deduplication[g.id].method]
-              }{' '}
-              {d.deduplication[g.id].fields.join(' + ')}
-            </p>
-            <p>
-              {Object.entries(g.mapping)
-                .map(([k, v]) => k.replaceAll('_', ' ') + ' → ' + (g.header ? '' : 'column ') + v)
-                .join(' · ')}
-            </p>
-          </div>
-        ))}
-      </details>
     </section>
   )
 }

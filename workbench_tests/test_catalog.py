@@ -2,9 +2,12 @@ import json
 import shutil
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from fastapi.testclient import TestClient
 
+from maps_workbench import assets
 from maps_workbench.api import app
 from maps_workbench.external import prepare_external
 from maps_workbench.storage import database
@@ -64,6 +67,11 @@ def test_generated_road_is_routable_and_accepts_external_orders(catalog, tmp_pat
     key = imported["id"]
     assert catalog.post(f"/api/imports/{key}/confirm").json()["network"] == "synthetic"
     assert catalog.get(f"/api/datasets/{key}").json() == imported
+    profile = catalog.get(f"/api/datasets/{key}/profile").raise_for_status().json()
+    assert profile["hourly"][9]["pickup"] == 2
+    assert profile["attributes"]["fare_amount"]["mean"] == 9.5
+    assert profile["days"] == [{"date": "undated", "pickup": 2, "dropoff": 0, "valid_rows": 2}]
+    assert catalog.get("/api/datasets/synthetic/profile").json()["stats"] == {}
     settings, = catalog.post("/api/experiments/validate", json={"scenario": {
         "dataset": key, "network": "synthetic", "platforms": 2, "window_start": "09:00", "window_end": "09:02",
     }}).raise_for_status().json()
@@ -92,9 +100,17 @@ def test_preset_daily_counts_and_native_road_are_distinct_reports(tmp_path, monk
         data = c.get("/api/datasets/shanghai").json()
         assert data["raw_rows"] == 16 and data["valid_rows"] == 8
         assert data["stats"]["duplicate_rows"] == 8
-        assert data["days"][0] == dict(date="order_20260619", raw_rows=4, valid_rows=2, pickup=1, dropoff=1)
+        assert data["days"][0] == {"date": "order_20260619", "raw_rows": 4, "valid_rows": 2, "pickup": 1, "dropoff": 1}
         assert c.get("/api/datasets/shanghai/days").json() == data["days"]
         assert c.get("/api/assets/shanghai/quality.json?kind=datasets").json() == data
+        report = tmp_path / "workbench/builtins/datasets/shanghai/quality.json"
+        report.write_text(json.dumps({k: v for k, v in data.items() if k != "profile"}))
+        profile = c.get("/api/datasets/shanghai/profile").raise_for_status().json()
+        assert sum(h["total"] for h in profile["hourly"]) == 8
+        assert profile["hourly"][(1781798940 // 3600 + 8) % 24]["pickup"] == 4
+        assert profile["attributes"]["fare_amount"]["mean"] == 5
+        assert "map_distance_m" not in profile["attributes"]
+        assert json.loads(report.read_text(encoding="utf-8"))["profile"] == data["profile"]
         assert not (tmp_path / "workbench/builtins/networks/shanghai/network").exists()
         road = c.get("/api/networks/shanghai").json()
         assert road["node_count"] == 9 and not road["directed"]
@@ -104,6 +120,30 @@ def test_preset_daily_counts_and_native_road_are_distinct_reports(tmp_path, monk
     (sources / "order_20260619").write_text(day)
     with TestClient(app) as c:
         assert c.get("/api/datasets/shanghai").json()["valid_rows"] == 7
+
+
+def test_daily_profile_from_stored_partitions_is_cached(catalog, tmp_path, monkeypatch):
+    path = tmp_path / "days"
+    path.mkdir()
+    days = ["2017-05-08", "2017-05-09"]
+    for date in days:
+        pq.write_table(pa.table({
+            "arrival_time_s": [3600, 7200], "parcel_type": ["pickup", "dropoff"],
+            "fare_amount": [10, 0], "capacity_units": [2, 3], "map_distance_m": [0., 72.],
+        }), path / f"{date}.parquet")
+    item = assets.register(tmp_path, "datasets", "Daily", {
+        "schema": "mapped-parcel-v2", "path": str(path), "sources": days, "stats": {"valid_rows": 4},
+        "generated": {"fare_amount": 2}, "days": [{"date": day, "valid_rows": 2} for day in days],
+    })
+    url = f"/api/datasets/{item['id']}"
+    profile = catalog.get(url + "/profile").raise_for_status().json()
+    assert profile["hourly"][1]["pickup"] == profile["hourly"][2]["dropoff"] == 2
+    assert profile["attributes"]["fare_amount"] == {"min": 0, "max": 10, "mean": 5, "generated": 2}
+    assert profile["attributes"]["map_distance_m"]["mean"] == 36
+    assert profile["accepted_by_group"] == {}
+    monkeypatch.setattr(pq, "ParquetFile", lambda _: pytest.fail("Cached profile reread the orders"))
+    assert catalog.get(url + "/profile").json() == profile
+    assert catalog.get(url).json() == item
 
 
 def test_busy_import_stays_registered_until_retry(catalog, monkeypatch):

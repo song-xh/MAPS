@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Check, Database, RefreshCw, Upload, X } from 'lucide-react'
 import { api, post, type Dict } from './api'
@@ -16,21 +17,22 @@ import {
 import { Adaptation, Templates, attributePolicy, groupLabels } from './OrderPolicies'
 import './order-import.css'
 
-export function DailyCounts({ days }: { days: Dict[] }) {
+export function DailyCounts({ days, acceptedLabel }: { days: Dict[]; acceptedLabel?: string }) {
   const [filter, set] = useState('')
   const valid = days[0]?.valid_rows != null
+  const raw = days[0]?.raw_rows != null
   const rows = days.filter((d) => d.date.includes(filter))
-  const max = Math.max(...days.map((d) => d.raw_rows), 1)
+  const max = Math.max(...days.map((d) => d.raw_rows ?? d.valid_rows), 1)
   if (!days.length) return null
   return (
     <section className="day-counts">
       <div className="between">
-        <h3>{days[0].date === 'undated' ? 'Time of day only' : quantity(days.length, 'source day')}</h3>
+        <h3>{days[0].date === 'undated' ? t('Time of day only') : quantity(days.length, 'source day')}</h3>
         {days.length > 8 && (
           <input
             type="search"
-            aria-label="Filter days"
-            placeholder="Filter by date"
+            aria-label={t('Filter days')}
+            placeholder={t('Filter by date')}
             value={filter}
             onChange={(e) => set(e.target.value)}
           />
@@ -40,13 +42,13 @@ export function DailyCounts({ days }: { days: Dict[] }) {
         <table className="grid-table">
           <thead>
             <tr>
-              <th>Date / source</th>
-              <th>Source rows</th>
+              <th>{t('Date / source')}</th>
+              {raw && <th>{t('Source rows')}</th>}
               {valid && (
                 <>
-                  <th>Accepted</th>
-                  <th>Pickups</th>
-                  <th>Dropoffs</th>
+                  <th>{acceptedLabel ?? t('Accepted')}</th>
+                  <th>{t('Pickups')}</th>
+                  <th>{t('Dropoffs')}</th>
                 </>
               )}
             </tr>
@@ -54,13 +56,15 @@ export function DailyCounts({ days }: { days: Dict[] }) {
           <tbody>
             {rows.map((day) => (
               <tr key={day.date}>
-                <th scope="row">{day.date}</th>
-                <td>
-                  <div className="day-volume">
-                    <span style={{ width: (100 * day.raw_rows) / max + '%' }} />
-                    {day.raw_rows.toLocaleString()}
-                  </div>
-                </td>
+                <th scope="row">{day.date === 'undated' ? t('undated') : day.date}</th>
+                {raw && (
+                  <td>
+                    <div className="day-volume">
+                      <span style={{ width: (100 * day.raw_rows) / max + '%' }} />
+                      {day.raw_rows.toLocaleString()}
+                    </div>
+                  </td>
+                )}
                 {valid &&
                   [day.valid_rows, day.pickup, day.dropoff].map((v, i) => (
                     <td key={i}>{v?.toLocaleString() ?? '—'}</td>
@@ -69,7 +73,7 @@ export function DailyCounts({ days }: { days: Dict[] }) {
             ))}
           </tbody>
         </table>
-        {!rows.length && <p>No dates match this filter.</p>}
+        {!rows.length && <p>{t('No dates match this filter.')}</p>}
       </div>
     </section>
   )
@@ -104,7 +108,7 @@ function SourceStats({ data }: { data: Dict }) {
       ].map(([value, label]) => (
         <div key={label}>
           <b>{value.toLocaleString()}</b>
-          <small>{value === 1 ? label.slice(0, -1) : label}</small>
+          <small>{t(value === 1 ? label.slice(0, -1) : label)}</small>
         </div>
       ))}
     </div>
@@ -125,14 +129,18 @@ function GroupStats({ group: g }: { group: Dict }) {
         ].map(([v, label]) => (
           <div key={label}>
             <b>{v?.toLocaleString() ?? '—'}</b>
-            <small>{v === 1 ? label.slice(0, -1) : label}</small>
+            <small>{t(v === 1 ? label.slice(0, -1) : label)}</small>
           </div>
         ))}
       </div>
       <div className="oi-block">
         <div className="between">
-          <b>Source platforms · {owners.length}</b>
-          <small>{quantity(s.missing_platforms ?? 0, 'row')} without a platform</small>
+          <b>
+            {t('Source platforms ·')} {owners.length}
+          </b>
+          <small>
+            {quantity(s.missing_platforms ?? 0, 'row')} {t('without a platform')}
+          </small>
         </div>
         {owners.length ? (
           <div className="row wrap oi-owners">
@@ -144,37 +152,42 @@ function GroupStats({ group: g }: { group: Dict }) {
           </div>
         ) : (
           <p>
-            No source platform detected. You can map a column or split daily orders between platforms when
-            creating an experiment.
+            {t(
+              'No source platform detected. You can map a column or split daily orders between platforms when creating an experiment.',
+            )}
           </p>
         )}
       </div>
       {g.mapping.arrival_time ? (
         <>
           <div className="between">
-            <b>Arrivals · {g.timezone}</b>
+            <b>
+              {t('Arrivals ·')} {g.timezone}
+            </b>
             <small>{[s.min_time, s.max_time].filter((v) => v != null).join(' – ')}</small>
           </div>
           <DailyCounts days={g.days} />
         </>
       ) : (
-        <p className="oi-notice">Choose an arrival column in Field mapping to calculate daily counts.</p>
+        <p className="oi-notice">
+          {t('Choose an arrival column in Field mapping to calculate daily counts.')}
+        </p>
       )}
       {(!!s.invalid_end_times || !!s.reversed_timestamps) && (
         <small>
           {quantity(s.invalid_end_times, 'invalid end time')} · {quantity(s.reversed_timestamps, 'end time')}{' '}
-          before arrival
+          {t('before arrival')}
         </small>
       )}
       {!!g.errors.length && (
         <details>
-          <summary>Invalid row examples</summary>
+          <summary>{t('Invalid row examples')}</summary>
           <pre>{g.errors.join('\n')}</pre>
         </details>
       )}
       {g.warnings?.map((w: string) => (
-        <p className="oi-notice" key={w}>
-          {w}
+        <p className="oi-notice" key={t(w)}>
+          {t(w)}
         </p>
       ))}
     </>
@@ -185,11 +198,11 @@ function mappingIssue(groups: Dict[]) {
   for (const g of groups) {
     const m = g.mapping
     const missing = !m.arrival_time
-      ? 'Map arrival time.'
+      ? t('Map arrival time.')
       : !m.road_node_id && !(m.longitude && m.latitude)
-        ? 'Map a road node or both origin coordinates.'
+        ? t('Map a road node or both origin coordinates.')
         : Boolean(m.destination_lon) !== Boolean(m.destination_lat)
-          ? 'Map both destination coordinates or neither.'
+          ? t('Map both destination coordinates or neither.')
           : ''
     if (missing) return groupLabel(g) + ' · ' + missing
   }
@@ -294,7 +307,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
       while (!signal.aborted) {
         const result = await api(url, { signal })
         if (result.status === 'completed') return result.result
-        if (result.status !== 'running') throw new Error(result.error || 'Import cancelled')
+        if (result.status !== 'running') throw new Error(result.error || t('Import cancelled'))
         track(result)
         await new Promise((resolve) => setTimeout(resolve, 350))
       }
@@ -409,7 +422,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
   }, [local, files, read, retry])
   const issue =
     step === 1 && !selected.length
-      ? 'Include at least one source group.'
+      ? t('Include at least one source group.')
       : step === 2
         ? mappingIssue(selected)
         : step === 3
@@ -419,18 +432,18 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 m.deduplication === 'custom' &&
                 (!m.dedup_fields?.length || m.dedup_fields.some((f: string) => !groups[i].mapping[f])),
             )
-            ? 'Choose fields for custom deduplication in each included group.'
+            ? t('Choose fields for custom deduplication in each included group.')
             : mappings.some(
                   (m, i) => m.enabled && m.deduplication === 'order_id' && !groups[i].mapping.order_id,
                 )
-              ? 'Map the order ID or choose a different duplicate rule.'
+              ? t('Map the order ID or choose a different duplicate rule.')
               : Object.entries(policy.adaptation).some(
                     ([key, rule]) => rule === 'source' && selected.some((g) => !g.mapping[key]),
                   )
-                ? 'Map source-only attributes for every group or choose a generation rule.'
+                ? t('Map source-only attributes for every group or choose a generation rule.')
                 : ''
           : step === 4 && !networks.some((n) => n.available && n.id === options.network)
-            ? 'Select a road network to validate all orders.'
+            ? t('Select a road network to validate all orders.')
             : ''
   async function advance() {
     if (progress || saving || issue) return
@@ -480,7 +493,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
         className="panel dialog import-dialog orders-dialog oi-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Import dataset"
+        aria-label={t('Import dataset')}
       >
         <header>
           <div className="between">
@@ -489,17 +502,17 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 <Database size={18} />
               </span>
               <div>
-                <h2>Import order dataset</h2>
+                <h2>{t('Import order dataset')}</h2>
                 <small>
-                  {options.name || 'Local workspace'} · Step {step + 1} of 6
+                  {options.name || t('Local workspace')} {t('· Step')} {step + 1} {t('of 6')}
                 </small>
               </div>
             </div>
-            <Button variant="ghost" size="icon" aria-label="Close" disabled={saving} onClick={close}>
+            <Button variant="ghost" size="icon" aria-label={t('Close')} disabled={saving} onClick={close}>
               <X />
             </Button>
           </div>
-          <nav aria-label="Import steps" className="oi-steps">
+          <nav aria-label={t('Import steps')} className="oi-steps">
             {steps.map((title, i) => (
               <button
                 type="button"
@@ -509,7 +522,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 onClick={() => void back(i)}
               >
                 <span>{i < step ? <Check size={14} /> : i + 1}</span>
-                {title}
+                {t(title)}
               </button>
             ))}
           </nav>
@@ -528,19 +541,20 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
             <>
               <div className="between">
                 <div>
-                  <h3>Choose order files</h3>
+                  <h3>{t('Choose order files')}</h3>
                   <p>
-                    CSV, TSV, TXT, gzip, Parquet or Excel. Files with the same layout are grouped
-                    automatically.
+                    {t(
+                      'CSV, TSV, TXT, gzip, Parquet or Excel. Files with the same layout are grouped automatically.',
+                    )}
                   </p>
                 </div>
                 <select
                   className="oi-inline"
-                  aria-label="File format"
+                  aria-label={t('File format')}
                   value={read.format}
                   onChange={(e) => setRead({ ...read, format: e.target.value })}
                 >
-                  <option value="auto">Auto detect format</option>
+                  <option value="auto">{t('Auto detect format')}</option>
                   {['csv', 'tsv', 'txt', 'parquet', 'xlsx', 'xls'].map((v) => (
                     <option value={v} key={v}>
                       {v.toUpperCase()}
@@ -551,8 +565,10 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
               <div className="oi-source">
                 <label className="file-drop">
                   <Upload size={22} />
-                  <b>{files.length ? quantity(files.length, 'file') + ' selected' : 'Choose local files'}</b>
-                  <small>{files[0]?.name || 'Upload a copy to this workspace'}</small>
+                  <b>
+                    {files.length ? quantity(files.length, 'file') + t(' selected') : t('Choose local files')}
+                  </b>
+                  <small>{files[0]?.name || t('Upload a copy to this workspace')}</small>
                   <input
                     ref={fileInput}
                     type="file"
@@ -565,11 +581,11 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   />
                 </label>
                 <label>
-                  Local directory or file paths · one per line
+                  {t('Local directory or file paths · one per line')}
                   <textarea
                     rows={3}
-                    aria-label="Local directory or file paths"
-                    placeholder="Paste paths to inspect files in place"
+                    aria-label={t('Local directory or file paths')}
+                    placeholder={t('Paste paths to inspect files in place')}
                     value={local}
                     onChange={(e) => {
                       if (fileInput.current) fileInput.current.value = ''
@@ -581,7 +597,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 </label>
               </div>
               <details>
-                <summary>Reading options</summary>
+                <summary>{t('Reading options')}</summary>
                 <ReadSettings edit={read} patch={(v) => setRead({ ...read, ...v })} />
               </details>
               {inspection && (
@@ -592,26 +608,26 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
               )}
               <div className="form-grid">
                 <label>
-                  Asset name
+                  {t('Asset name')}
                   <input
-                    placeholder="Defaults to the first filename"
+                    placeholder={t('Defaults to the first filename')}
                     value={options.name}
                     onChange={(e) => patch({ name: e.target.value })}
                   />
                 </label>
                 <label>
-                  Source
+                  {t('Source')}
                   <input
-                    placeholder="Provider or collection"
+                    placeholder={t('Provider or collection')}
                     value={options.source}
                     onChange={(e) => patch({ source: e.target.value })}
                   />
                 </label>
               </div>
               <details>
-                <summary>Description &amp; URL</summary>
+                <summary>{t('Description & URL')}</summary>
                 <label>
-                  Description
+                  {t('Description')}
                   <textarea
                     rows={2}
                     value={options.description}
@@ -619,7 +635,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   />
                 </label>
                 <label>
-                  Source URL
+                  {t('Source URL')}
                   <input type="url" value={options.url} onChange={(e) => patch({ url: e.target.value })} />
                 </label>
               </details>
@@ -633,7 +649,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                     {step === 1 && (
                       <input
                         type="checkbox"
-                        aria-label={'Include group ' + (i + 1)}
+                        aria-label={t('Include group ') + (i + 1)}
                         checked={g.enabled}
                         onChange={(e) => change({ enabled: e.target.checked }, g.id)}
                       />
@@ -645,7 +661,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                       onClick={() => focus(g.id)}
                     >
                       <small>
-                        Group {groups.indexOf(g) + 1} · {quantity(g.raw_rows, 'row')}
+                        {t('Group')} {groups.indexOf(g) + 1} · {quantity(g.raw_rows, 'row')}
                       </small>
                       <b>{groupLabel(g)}</b>
                     </button>
@@ -670,7 +686,9 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   {group.enabled ? (
                     <GroupStats key={group.id} group={group} />
                   ) : (
-                    <p className="oi-notice">This group is excluded. Select it to include its orders.</p>
+                    <p className="oi-notice">
+                      {t('This group is excluded. Select it to include its orders.')}
+                    </p>
                   )}
                 </>
               )}
@@ -680,7 +698,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   {!dirty && group.days.length > 0 && (
                     <details>
                       <summary>
-                        Mapped arrivals · {quantity(group.days.length, 'source day')} ·{' '}
+                        {t('Mapped arrivals ·')} {quantity(group.days.length, 'source day')} ·{' '}
                         {quantity(group.invalid_rows, 'invalid row')}
                       </summary>
                       <DailyCounts key={group.id} days={group.days} />
@@ -704,7 +722,9 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
               )}
               {dirty && (
                 <small className="oi-notice">
-                  Settings changed. Reinspect to update counts now, or continue to check them automatically.
+                  {t(
+                    'Settings changed. Reinspect to update counts now, or continue to check them automatically.',
+                  )}
                 </small>
               )}
             </>
@@ -724,7 +744,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 <div>
                   <h3>
                     {preview.name} · v{preview.version}
-                    {preview.reused ? ' · Reused' : ''}
+                    {preview.reused ? t(' · Reused') : ''}
                   </h3>
                   <small>
                     {quantity(selected.length, 'source group')} ·{' '}
@@ -732,7 +752,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   </small>
                 </div>
                 <span className="tag good">
-                  <Check size={14} /> Validation complete
+                  <Check size={14} /> {t('Validation complete')}
                 </span>
               </div>
               {report(preview)}
@@ -744,7 +764,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
             <div className="import-progress" role="status">
               <div className="between">
                 <b>
-                  {progress.stage} {progress.total ? progress.current + ' / ' + progress.total : ''}
+                  {t(progress.stage)} {progress.total ? progress.current + ' / ' + progress.total : ''}
                 </b>
                 <small>{progress.file}</small>
               </div>
@@ -760,22 +780,22 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 onClick={step === 0 ? close : () => void back(step - 1)}
               >
                 {step === 0 ? (
-                  'Cancel'
+                  t('Cancel')
                 ) : (
                   <>
                     <ArrowLeft />
-                    Back
+                    {t('Back')}
                   </>
                 )}
               </Button>
               {!!progress && (
                 <Button variant="destructive" onClick={cancel}>
-                  Cancel task
+                  {t('Cancel task')}
                 </Button>
               )}
               {step === 0 && !busy && !inspection && (local.trim() || files.length > 0) && (
                 <Button variant="outline" onClick={() => refresh(retry + 1)}>
-                  Retry inspection
+                  {t('Retry inspection')}
                 </Button>
               )}
               {step > 0 && step < 4 && (
@@ -785,13 +805,13 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                   onClick={() => void process('inspect')}
                 >
                   <RefreshCw />
-                  Reinspect
+                  {t('Reinspect')}
                 </Button>
               )}
             </div>
             {issue && <small className="field-error">{issue}</small>}
             <Button type="submit" form="import-orders" disabled={busy || !inspection || !!issue}>
-              {saving ? 'Saving…' : nextLabel[step]}
+              {saving ? t('Saving…') : t(nextLabel[step])}
               {step === 5 ? <Check /> : <ArrowRight />}
             </Button>
           </div>

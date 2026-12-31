@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, Check, FileCheck2, MapPinned, Upload, X } from 'lucide-react'
@@ -126,7 +127,7 @@ export function NetworkImport({ close, done, report }: Props) {
             patch({ mapping: next, allow_straight_line: false })
           }}
         >
-          <option value="">{optional || 'Select field'}</option>
+          <option value="">{optional || t('Select field')}</option>
           {fields.map((f, i) => (
             <option key={f} value={f}>
               {f}
@@ -157,13 +158,13 @@ export function NetworkImport({ close, done, report }: Props) {
         className="panel dialog import-dialog network-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Import road network"
+        aria-label={t('Import road network')}
       >
         <header className="between">
           <div>
-            <h2>{preview.data ? 'Review road network' : 'Import road network'}</h2>
+            <h2>{preview.data ? t('Review road network') : t('Import road network')}</h2>
             <div className="import-steps">
-              {['Source', 'Fields & routing', 'Quality review'].map((step, i) => (
+              {[t('Source'), t('Fields & routing'), t('Quality review')].map((step, i) => (
                 <span key={step} aria-current={(preview.data ? 2 : info ? 1 : 0) === i ? 'step' : undefined}>
                   {i + 1} · {step}
                 </span>
@@ -175,7 +176,7 @@ export function NetworkImport({ close, done, report }: Props) {
             variant="ghost"
             disabled={pending}
             onClick={() => cancel.mutate(false)}
-            aria-label="Close network import"
+            aria-label={t('Close network import')}
           >
             <X />
           </Button>
@@ -186,8 +187,8 @@ export function NetworkImport({ close, done, report }: Props) {
               {preview.data.name} · v{preview.data.version}
             </h3>
             <p>
-              {preview.data.reused ? 'Reused compiled network · ' : ''}
-              {preview.data.parser} · {preview.data.directed ? 'Directed' : 'Undirected'} ·{' '}
+              {preview.data.reused ? t('Reused compiled network · ') : ''}
+              {preview.data.parser} · {preview.data.directed ? t('Directed') : t('Undirected')} ·{' '}
               {preview.data.source_crs && preview.data.source_crs !== 'EPSG:4326'
                 ? preview.data.source_crs + ' → '
                 : ''}
@@ -211,9 +212,9 @@ export function NetworkImport({ close, done, report }: Props) {
             <div className="import-source">
               <label className="file-drop">
                 <Upload size={20} />
-                {files.length ? files.map((f) => f.name).join(', ') : 'Choose road files'}
+                {files.length ? files.map((f) => f.name).join(', ') : t('Choose road files')}
                 <input
-                  aria-label="Choose road files"
+                  aria-label={t('Choose road files')}
                   multiple
                   type="file"
                   onChange={(e) => {
@@ -223,45 +224,46 @@ export function NetworkImport({ close, done, report }: Props) {
                 />
               </label>
               <label>
-                Local paths · one per line
+                {t('Local paths · one per line')}
                 <textarea
                   rows={2}
                   value={local}
-                  placeholder="Road file, node and edge tables, or MPCS directory"
+                  placeholder={t('Road file, node and edge tables, or MPCS directory')}
                   onChange={(e) => changeSource(e.target.value, [])}
                 />
               </label>
             </div>
             {!info && !reading && (
               <p>
-                GraphML, GeoJSON, OSM XML or a compiled MPCS directory. For node and edge tables, choose two
-                CSV, Excel or Parquet files, or a workbook with two sheets.
+                {t(
+                  'GraphML, GeoJSON, OSM XML or a compiled MPCS directory. For node and edge tables, choose two CSV, Excel or Parquet files, or a workbook with two sheets.',
+                )}
               </p>
             )}
-            {reading && <Loading text="Detecting format and fields…" />}
+            {reading && <Loading text={t('Detecting format and fields…')} />}
             {info && (
               <>
                 <div className="network-detected">
                   <MapPinned size={20} />
                   <div>
-                    <h3>{formats[info.format]}</h3>
+                    <h3>{t(formats[info.format])}</h3>
                     <p>
                       {tables ? info.node_table + ' · ' + info.edge_table : info.name}
-                      {info.node_count && ' · ' + info.node_count.toLocaleString() + ' nodes'}
-                      {info.feature_count && ' · ' + info.feature_count.toLocaleString() + ' features'}
+                      {info.node_count && ' · ' + info.node_count.toLocaleString() + t(' nodes')}
+                      {info.feature_count && ' · ' + info.feature_count.toLocaleString() + t(' features')}
                     </p>
                   </div>
                   <span className="tag good">
                     {lines && mapping.oneway
-                      ? 'Per edge'
+                      ? t('Per edge')
                       : options.directed && !styleNative
-                        ? 'Directed'
-                        : 'Undirected'}
+                        ? t('Directed')
+                        : t('Undirected')}
                   </span>
                 </div>
                 <div className="form-grid">
                   <label>
-                    Asset name
+                    {t('Asset name')}
                     <input
                       placeholder={info.name}
                       value={meta.name}
@@ -270,7 +272,7 @@ export function NetworkImport({ close, done, report }: Props) {
                   </label>
                   {(xml || lines) && (
                     <label>
-                      Source CRS
+                      {t('Source CRS')}
                       <input
                         required
                         placeholder="EPSG:4326"
@@ -284,7 +286,7 @@ export function NetworkImport({ close, done, report }: Props) {
                 {tables && (
                   <div className="between">
                     <label>
-                      Table headers
+                      {t('Table headers')}
                       <select
                         value={inputs.header == null ? 'auto' : String(inputs.header)}
                         onChange={(e) =>
@@ -294,9 +296,9 @@ export function NetworkImport({ close, done, report }: Props) {
                           })
                         }
                       >
-                        <option value="auto">Detect automatically</option>
-                        <option value="true">Use header row</option>
-                        <option value="false">Number columns</option>
+                        <option value="auto">{t('Detect automatically')}</option>
+                        <option value="true">{t('Use header row')}</option>
+                        <option value="false">{t('Number columns')}</option>
                       </select>
                     </label>
                     <Button
@@ -306,7 +308,7 @@ export function NetworkImport({ close, done, report }: Props) {
                       onClick={() => setInputs({ ...inputs, node_table: 1 - options.node_table })}
                     >
                       <ArrowLeftRight />
-                      Swap tables
+                      {t('Swap tables')}
                     </Button>
                   </div>
                 )}
@@ -316,75 +318,80 @@ export function NetworkImport({ close, done, report }: Props) {
                   info.mapping.y === 'y' &&
                   ['length', 'length_m'].includes(info.mapping.length_m) && (
                     <label>
-                      Routing semantics
+                      {t('Routing semantics')}
                       <select value={options.format} onChange={(e) => patch({ format: e.target.value })}>
-                        <option value="graphml">Preserve GraphML direction</option>
-                        <option value="osm-shanghai-v1">MPCS Shanghai preset · simplify as undirected</option>
+                        <option value="graphml">{t('Preserve GraphML direction')}</option>
+                        <option value="osm-shanghai-v1">
+                          {t('MPCS Shanghai preset · simplify as undirected')}
+                        </option>
                       </select>
                     </label>
                   )}
                 {!styleNative && (tables || xml) && (
                   <div className="network-fields">
-                    <h3>{tables ? 'Nodes · ' + info.node_table : 'Node coordinates'}</h3>
+                    <h3>{tables ? t('Nodes · ') + info.node_table : t('Node coordinates')}</h3>
                     <div className="form-grid import-settings">
-                      {tables && nodeSelect('node_id', 'Node ID')}
-                      {nodeSelect('x', 'Longitude / X')}
-                      {nodeSelect('y', 'Latitude / Y')}
+                      {tables && nodeSelect('node_id', t('Node ID'))}
+                      {nodeSelect('x', t('Longitude / X'))}
+                      {nodeSelect('y', t('Latitude / Y'))}
                     </div>
                   </div>
                 )}
                 {!styleNative && (lines || xml) && (
                   <div className="network-fields">
-                    <h3>{tables ? 'Edges · ' + info.edge_table : 'Edge attributes'}</h3>
+                    <h3>{tables ? t('Edges · ') + info.edge_table : t('Edge attributes')}</h3>
                     <div className="form-grid import-settings">
                       {tables && (
                         <>
-                          {edgeSelect('source', 'From node')}
-                          {edgeSelect('target', 'To node')}
+                          {edgeSelect('source', t('From node'))}
+                          {edgeSelect('target', t('To node'))}
                         </>
                       )}
-                      {edgeSelect('length_m', 'Length', 'Measure from geometry')}
-                      {measureEdges && edgeSelect('geometry', 'WKT LINESTRING', 'No line geometry')}
+                      {edgeSelect('length_m', t('Length'), t('Measure from geometry'))}
+                      {measureEdges && edgeSelect('geometry', 'WKT LINESTRING', t('No line geometry'))}
                       {mapping.length_m && (
                         <label>
-                          Length units
+                          {t('Length units')}
                           <select
                             value={options.length_unit}
                             onChange={(e) => patch({ length_unit: e.target.value })}
                           >
-                            <option value="m">Metres</option>
-                            <option value="km">Kilometres</option>
+                            <option value="m">{t('Metres')}</option>
+                            <option value="km">{t('Kilometres')}</option>
                           </select>
                         </label>
                       )}
-                      {lines && edgeSelect('oneway', 'One-way field', 'Use fixed direction')}
+                      {lines && edgeSelect('oneway', t('One-way field'), t('Use fixed direction'))}
                       {lines && !mapping.oneway && (
                         <label>
-                          Direction
+                          {t('Direction')}
                           <select
                             value={options.directed ? 'yes' : 'no'}
                             onChange={(e) => patch({ directed: e.target.value === 'yes' })}
                           >
-                            <option value="no">Both ways</option>
-                            <option value="yes">From → To</option>
+                            <option value="no">{t('Both ways')}</option>
+                            <option value="yes">{t('From → To')}</option>
                           </select>
                         </label>
                       )}
                     </div>
                     {measureEdges && (
                       <div className="network-estimate">
-                        {mapping.geometry && <p>Measure distance along each WKT LINESTRING in metres.</p>}
+                        {mapping.geometry && (
+                          <p>{t('Measure distance along each WKT LINESTRING in metres.')}</p>
+                        )}
                         <label>
                           <input
                             type="checkbox"
                             checked={!!options.allow_straight_line}
                             onChange={(e) => patch({ allow_straight_line: e.target.checked })}
                           />
-                          Allow straight-line estimates for edges without geometry
+                          {t('Allow straight-line estimates for edges without geometry')}
                         </label>
                         <p>
-                          Endpoint distances can underestimate road travel. Map lengths or geometry, or
-                          explicitly allow these estimates before continuing.
+                          {t(
+                            'Endpoint distances can underestimate road travel. Map lengths or geometry, or explicitly allow these estimates before continuing.',
+                          )}
                         </p>
                       </div>
                     )}
@@ -392,32 +399,32 @@ export function NetworkImport({ close, done, report }: Props) {
                 )}
                 <div className="network-notes">
                   {info.format === 'geojson' && !mapping.length_m && (
-                    <p>Lengths will be measured along the GeoJSON lines in metres.</p>
+                    <p>{t('Lengths will be measured along the GeoJSON lines in metres.')}</p>
                   )}
                   {lines && mapping.oneway && (
-                    <p>Use 1 or yes for forward, −1 for reverse, and 0 or no for both ways.</p>
+                    <p>{t('Use 1 or yes for forward, −1 for reverse, and 0 or no for both ways.')}</p>
                   )}
                   {info.warnings.map((w: string) => (
-                    <p key={w}>{w}</p>
+                    <p key={w}>{t(w)}</p>
                   ))}
                   <p>
                     {styleNative
-                      ? 'MPCS merges reverse and parallel roads for this preset.'
-                      : 'Routing uses metres and the largest mutually reachable group of nodes.'}
+                      ? t('MPCS merges reverse and parallel roads for this preset.')
+                      : t('Routing uses metres and the largest mutually reachable group of nodes.')}
                   </p>
                 </div>
                 <details>
-                  <summary>Source and description</summary>
+                  <summary>{t('Source and description')}</summary>
                   <div className="form-grid">
                     <label>
-                      Source
+                      {t('Source')}
                       <input
                         value={meta.source}
                         onChange={(e) => setMeta({ ...meta, source: e.target.value })}
                       />
                     </label>
                     <label>
-                      Description
+                      {t('Description')}
                       <input
                         value={meta.description}
                         onChange={(e) => setMeta({ ...meta, description: e.target.value })}
@@ -433,12 +440,12 @@ export function NetworkImport({ close, done, report }: Props) {
           <ErrorNotice error={problem || preview.error || save.error || cancel.error} />
           <div className="between">
             <Button variant="outline" disabled={pending} onClick={() => cancel.mutate(Boolean(preview.data))}>
-              {preview.data ? 'Edit inputs' : 'Cancel'}
+              {preview.data ? t('Edit inputs') : t('Cancel')}
             </Button>
             {preview.data ? (
               <Button disabled={pending} onClick={() => save.mutate(preview.data.id)}>
                 <Check />
-                {preview.data.registered ? 'Use existing network' : 'Confirm import'}
+                {preview.data.registered ? t('Use existing network') : t('Confirm import')}
               </Button>
             ) : (
               <Button
@@ -447,7 +454,7 @@ export function NetworkImport({ close, done, report }: Props) {
                 disabled={pending || reading || !info || needsConsent}
               >
                 <FileCheck2 />
-                {preview.isPending ? 'Compiling road network…' : 'Validate & preview'}
+                {preview.isPending ? t('Compiling road network…') : t('Validate & preview')}
               </Button>
             )}
           </div>

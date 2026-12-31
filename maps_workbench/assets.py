@@ -118,7 +118,7 @@ def get_asset(root: Path, kind: str, key: str) -> dict:
 def read_parcel_day(path: Path):
     """Read a headerless MPCS parcel-v2 day as an Arrow table, retaining text order IDs."""
     import pyarrow as pa
-    import pyarrow.csv as csv
+    from pyarrow import csv
 
     return csv.read_csv(
         path,
@@ -135,17 +135,23 @@ def _preset_orders(item: dict) -> dict:
 
     from mpcs.core.Domain import GeoPoint
     from mpcs.core.TaskUtils import _gcj02_to_wgs84
-    from .allocation import unique_order_rows
+
+    from .allocation import _local_time, unique_order_rows
+    from .order_review import AcceptedProfile
     from .roads import preview_indices
 
     days, points, samples = [], [], []
+    profile = AcceptedProfile()
     for source in item["sources"]:
         raw = read_parcel_day(Path(item["path"]) / source)
         table = raw.take(unique_order_rows(raw))
         tags = table["parcel_type"].to_numpy()
+        profile.add_columns(_local_time(table["start_epoch_s"].to_numpy()), tags == 0,
+                            fare_amount=table["fare_amount"].to_numpy(),
+                            capacity_units=table["capacity_units"].to_numpy())
         pickup, dropoff = int(np.count_nonzero(tags == 0)), int(np.count_nonzero(tags == 1))
-        days.append(dict(date=source, raw_rows=len(raw), valid_rows=len(table),
-                         pickup=pickup, dropoff=dropoff))
+        days.append({"date": source, "raw_rows": len(raw), "valid_rows": len(table),
+                         "pickup": pickup, "dropoff": dropoff})
         samples.extend(table.slice(0, 6 - len(samples)).to_pylist())
         indexes = preview_indices(len(table), max(1, 400 // len(item["sources"])))
         for row in table.take(indexes).to_pylist():
@@ -157,6 +163,7 @@ def _preset_orders(item: dict) -> dict:
     stats = {field: sum(day[field] for day in days) for field in ("raw_rows", "valid_rows", "pickup", "dropoff")}
     stats["duplicate_rows"] = stats["raw_rows"] - stats["valid_rows"]
     return {**stats, "stats": stats, "days": days, "fields": PARCEL_COLUMNS, "preview": samples,
+            "profile": profile.summary(stats["valid_rows"], {}),
             "spatial_preview": points, "normalized_crs": "EPSG:4326", "timezone": "Asia/Shanghai"}
 
 
@@ -174,12 +181,14 @@ def _detail(root: Path, kind: str, key: str) -> dict:
         if "stats" in item and report.is_file() and (
             kind == "datasets" or (Path(item["path"]) / "manifest.json").is_file()
         ):
-            return json.loads(report.read_text(encoding="utf-8"))
+            cached = json.loads(report.read_text(encoding="utf-8"))
+            if item["format"] != "parcel-v2" or "profile" in cached:
+                return cached
         from .roads import prepare_builtin
 
         data = {**item, **(prepare_builtin(item) if kind == "networks" else _preset_orders(item))}
         report.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        summary = {k: v for k, v in data.items() if k not in ("segments", "spatial_preview", "preview")}
+        summary = {k: v for k, v in data.items() if k not in ("segments", "spatial_preview", "preview", "profile")}
         with database(root) as db:
             db.execute("UPDATE assets SET data=? WHERE id=?", (json.dumps(summary), f"builtin:{kind}:{key}"))
         return data
@@ -191,6 +200,25 @@ def network_detail(root: Path, key: str) -> dict:
 
 def dataset_detail(root: Path, key: str) -> dict:
     return _detail(root, "datasets", key)
+
+
+def dataset_profile(root: Path, key: str) -> dict:
+    """Read a saved profile or summarize an older import from its frozen orders."""
+    from mpcs.core.BuildLock import ExclusiveBuildLock
+
+    data = dataset_detail(root, key)
+    metadata = {field: data.get(field) for field in ("stats", "days", "fields", "mapping", "generated", "bounds")}
+    if data["builtin"]:
+        return {**metadata, **data.get("profile", {})}
+    path = root / "assets" / key / "profile.json"
+    with ExclusiveBuildLock(path):
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+        from .order_review import stored_profile
+
+        report = {**metadata, **stored_profile(data)}
+        path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+        return report
 
 
 def quality_file(root: Path, key: str, kind: str | None = None) -> Path:

@@ -62,6 +62,60 @@
 .asset-details h2 {
   overflow-wrap: anywhere;
 }
+.dataset-details {
+  min-width: 0;
+}
+.dataset-details > summary {
+  color: var(--blue);
+  font-weight: 560;
+}
+.dataset-details[open] > summary {
+  margin-bottom: 10px;
+}
+.dataset-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.dataset-tabs button {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 570;
+  padding: 5px 10px 8px;
+  border-bottom: 2px solid transparent;
+}
+.dataset-tabs button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.quality-report figure {
+  margin: 0;
+  min-width: 0;
+}
+.quality-report figcaption {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.quality-report figure .map-preview {
+  height: 178px;
+}
+.quality-report > .between select {
+  width: auto;
+  min-height: 32px;
+}
+.quality-report > details,
+.quality-report .scroll {
+  min-width: 0;
+}
+.order-profile .grid-table :is(th, td):not(:first-child) {
+  text-align: right;
+}
+.quality-report .summary-list dt {
+  text-transform: none;
+}
 .quality-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -140,6 +194,17 @@
   .quality-overview {
     grid-template-columns: 1fr;
     gap: 8px;
+  }
+  .dataset-tabs button {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
+  .quality-metrics dd {
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+  .order-profile {
+    padding: 10px;
   }
 }
 @media (max-width: 650px) {

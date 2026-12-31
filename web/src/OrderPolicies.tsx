@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Download, Save, Trash2, Upload } from 'lucide-react'
@@ -61,7 +62,7 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
   const pct = Math.round(100 * selected.pickup_probability)
   function range(key: string, title: string) {
     const units = key === 'capacity_units'
-    return ['min', 'max'].map((side, i) => (
+    return [t('min'), t('max')].map((side, i) => (
       <label key={side}>
         {title} {side}
         <input
@@ -85,12 +86,12 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
     <section className="oi-stack">
       <div className="between">
         <div>
-          <h3>Parcel attributes</h3>
-          <p>Rules apply across included groups. Generated values are frozen on import.</p>
+          <h3>{t('Parcel attributes')}</h3>
+          <p>{t('Rules apply across included groups. Generated values are frozen on import.')}</p>
         </div>
         <div className="row wrap">
           <Button type="button" variant="ghost" size="sm" onClick={() => patch({ adaptation: {} })}>
-            Use suggested rules
+            {t('Use suggested rules')}
           </Button>
           <Button
             type="button"
@@ -99,7 +100,7 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
             disabled={attributes.some((k) => groups.some((g) => !g.mapping[k]))}
             onClick={() => patch({ adaptation: Object.fromEntries(attributes.map((k) => [k, 'source'])) })}
           >
-            Use source values only
+            {t('Use source values only')}
           </Button>
         </div>
       </div>
@@ -113,27 +114,27 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
           return (
             <div className="oi-block" key={k}>
               <label>
-                {fields[k]}
+                {t(fields[k])}
                 <select
-                  aria-label={fields[k] + ' rule'}
+                  aria-label={t(fields[k]) + t(' rule')}
                   value={modes[k]}
                   onChange={(e) => patch({ adaptation: { ...options.adaptation, [k]: e.target.value } })}
                 >
                   {Object.entries({
-                    source: 'Source only',
-                    fill: 'Fill missing values',
-                    generate: 'Generate all',
+                    source: t('Source only'),
+                    fill: t('Fill missing values'),
+                    generate: t('Generate all'),
                   }).map(([v, label]) => (
                     <option key={v} value={v} disabled={v === 'source' && present < groups.length}>
                       {label}
-                      {v === rules[k] ? ' · Suggested' : ''}
+                      {v === rules[k] ? t(' · Suggested') : ''}
                     </option>
                   ))}
                 </select>
               </label>
               <small>
-                {present}/{groups.length} {groups.length === 1 ? 'group' : 'groups'} mapped ·{' '}
-                {missing.toLocaleString()} missing
+                {present}/{groups.length} {groups.length === 1 ? t('group') : t('groups')} {t('mapped ·')}{' '}
+                {missing.toLocaleString()} {t('missing')}
               </small>
             </div>
           )
@@ -141,11 +142,13 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
       </div>
       {'pickup_value' in labels && (
         <div className="oi-stack">
-          <h3>Source labels · {groupLabel(group)}</h3>
+          <h3>
+            {t('Source labels ·')} {groupLabel(group)}
+          </h3>
           <div className="form-grid">
             {['pickup', 'dropoff'].map((kind, i) => (
               <label key={kind}>
-                {i === 0 ? 'Pickup label' : 'Dropoff label'}
+                {i === 0 ? t('Pickup label') : t('Dropoff label')}
                 <input
                   required
                   list="oi-types"
@@ -162,7 +165,8 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
           </div>
           {!!types.length && (
             <small>
-              Observed codes · {types.slice(0, 10).join(', ')}. These labels apply to this group only.
+              {t('Observed codes ·')} {types.slice(0, 10).join(', ')}
+              {t('. These labels apply to this group only.')}
             </small>
           )}
         </div>
@@ -170,30 +174,32 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
       {modes.parcel_type !== 'source' && (
         <label className="oi-block">
           <div className="between">
-            <strong>Generated labels</strong>
+            <strong>{t('Generated labels')}</strong>
             <b>
-              {pct}% pickup · {100 - pct}% dropoff
+              {pct}
+              {t('% pickup ·')} {100 - pct}
+              {t('% dropoff')}
             </b>
           </div>
           <input
             type="range"
-            aria-label="Pickup probability"
+            aria-label={t('Pickup probability')}
             min="0"
             max="100"
             value={pct}
             onChange={(e) => patch({ pickup_probability: +e.target.value / 100 })}
           />
           <small>
-            Probability per generated parcel. The observed mix can vary after matching and filtering.
+            {t('Probability per generated parcel. The observed mix can vary after matching and filtering.')}
           </small>
         </label>
       )}
       <div className="oi-grid">
         {modes.fare_amount !== 'source' && (
           <>
-            {range('pickup_fare', 'Pickup fare')}
+            {range('pickup_fare', t('Pickup fare'))}
             <label>
-              Dropoff fare
+              {t('Dropoff fare')}
               <input
                 type="number"
                 required
@@ -205,10 +211,10 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
             </label>
           </>
         )}
-        {modes.capacity_units !== 'source' && range('capacity_units', 'Capacity')}
+        {modes.capacity_units !== 'source' && range('capacity_units', t('Capacity'))}
         {'seed' in selected && (
           <label>
-            Generation seed
+            {t('Generation seed')}
             <input
               type="number"
               required
@@ -221,8 +227,9 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
         )}
       </div>
       <small>
-        Source only follows your invalid row policy for empty or unknown values. Time and location must come
-        from the files.
+        {t(
+          'Source only follows your invalid row policy for empty or unknown values. Time and location must come from the files.',
+        )}
       </small>
     </section>
   )
@@ -304,7 +311,7 @@ export function Templates({
     onSuccess: async (item) => {
       await client.invalidateQueries({ queryKey: ['mapping-templates'] })
       choose(item)
-      notify(item ? 'Template saved.' : 'Template deleted.')
+      notify(item ? t('Template saved.') : t('Template deleted.'))
     },
   })
   function download() {
@@ -321,24 +328,25 @@ export function Templates({
   return (
     <details className="oi-block oi-templates">
       <summary>
-        <BookOpen size={16} /> Mapping templates · {match.length} compatible
+        <BookOpen size={16} /> {t('Mapping templates ·')} {match.length} {t('compatible')}
       </summary>
       <p>
-        Templates store column layouts, mapping and adaptation rules. Applying one updates this group and the
-        shared attribute rules.
+        {t(
+          'Templates store column layouts, mapping and adaptation rules. Applying one updates this group and the shared attribute rules.',
+        )}
       </p>
       <div className="row wrap">
         <select
           className="oi-flex"
-          aria-label="Mapping template"
+          aria-label={t('Mapping template')}
           value={id}
           onChange={(e) => choose(templates.find((t) => t.id === e.target.value))}
         >
-          <option value="">Select a saved template</option>
-          {templates.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-              {matches(t) ? ' · Recommended' : ' · Different layout'}
+          <option value="">{t('Select a saved template')}</option>
+          {templates.map((template) => (
+            <option key={template.id} value={template.id}>
+              {template.name}
+              {matches(template) ? t(' · Recommended') : t(' · Different layout')}
             </option>
           ))}
         </select>
@@ -358,18 +366,18 @@ export function Templates({
               },
               pick(source, policyKeys),
             )
-            notify('Template applied. Reinspect to check the mapped columns.')
+            notify(t('Template applied. Reinspect to check the mapped columns.'))
           }}
         >
-          Apply template
+          {t('Apply template')}
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={!selected} onClick={download}>
           <Download />
-          Export JSON
+          {t('Export JSON')}
         </Button>
         <Button type="button" size="sm" variant="outline" onClick={() => file.current?.click()}>
           <Upload />
-          Import JSON
+          {t('Import JSON')}
         </Button>
         <input
           hidden
@@ -386,8 +394,8 @@ export function Templates({
       <div className="row wrap">
         <input
           className="oi-flex"
-          aria-label="Template name"
-          placeholder="Template name"
+          aria-label={t('Template name')}
+          placeholder={t('Template name')}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -399,7 +407,7 @@ export function Templates({
           onClick={() => save.mutate('create')}
         >
           <Save />
-          Save as new
+          {t('Save as new')}
         </Button>
         <Button
           size="sm"
@@ -408,7 +416,7 @@ export function Templates({
           disabled={!selected || !name.trim() || save.isPending}
           onClick={() => save.mutate('update')}
         >
-          Update template
+          {t('Update template')}
         </Button>
         <Button
           size="sm"
@@ -416,11 +424,11 @@ export function Templates({
           variant="destructive"
           disabled={!selected || save.isPending}
           onClick={() => {
-            if (confirm('Delete template “' + selected?.name + '”?')) save.mutate('delete')
+            if (confirm(t('Delete template “') + selected?.name + '”?')) save.mutate('delete')
           }}
         >
           <Trash2 />
-          Delete
+          {t('Delete')}
         </Button>
       </div>
       <ErrorNotice error={save.error ?? query.error} />

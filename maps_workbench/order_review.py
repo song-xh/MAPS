@@ -1,6 +1,7 @@
 """Reviewed order identity, location and accepted-order statistics."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from pathlib import Path
 
 import numpy as np
 
@@ -84,13 +85,25 @@ class AcceptedProfile:
         self.groups = Counter()
 
     def add_day(self, rows):
-        for row in rows:
-            hour = self.hourly[row["arrival_time_s"] // 3600]
-            hour[row["parcel_type"]] += 1
-            hour["total"] += 1
-            self.groups[row["source_group"]] += 1
-        for key in ("fare_amount", "capacity_units", "map_distance_m"):
-            values = np.array([r[key] for r in rows])
+        self.groups.update(row["source_group"] for row in rows)
+        self.add_columns(
+            np.array([row["arrival_time_s"] for row in rows]),
+            np.array([row["parcel_type"] == "pickup" for row in rows]),
+            **{
+                key: np.array([row[key] for row in rows])
+                for key in ("fare_amount", "capacity_units", "map_distance_m")
+            },
+        )
+
+    def add_columns(self, seconds, pickups, **attributes):
+        if not len(seconds):
+            return
+        hours = seconds.astype(np.int64) // 3600
+        for kind, mask in (("pickup", pickups), ("dropoff", ~pickups)):
+            for hour, count in enumerate(np.bincount(hours[mask], minlength=24)):
+                self.hourly[hour][kind] += int(count)
+                self.hourly[hour]["total"] += int(count)
+        for key, values in attributes.items():
             if key == "map_distance_m":
                 hist, _ = np.histogram(values, [0, 50, 100, 250, 500, 1000, np.inf])
                 self.distances.update(
@@ -122,10 +135,51 @@ class AcceptedProfile:
     def summary(self, total, generated):
         for key, metrics in self.attributes.items():
             metrics["mean"] = round(metrics.pop("sum") / total, 4)
-            metrics["generated"] = generated[key]
+            metrics["generated"] = generated.get(key)
         return {
             "hourly": [{"hour": i, **v} for i, v in enumerate(self.hourly)],
             "attributes": self.attributes,
             "distance_bins_m": dict(self.distances),
             "accepted_by_group": dict(self.groups),
         }
+
+
+def stored_profile(data):
+    """Summarize the stored window or daily partitions without reimporting."""
+    import pyarrow.parquet as pq
+
+    path = Path(data["path"])
+    fixed = data["schema"] == "mapped-parcel-v1"
+    files = [path] if fixed else [path / f"{day}.parquet" for day in data["sources"]]
+    metrics = ("fare_amount", "capacity_units", "map_distance_m")
+    columns = ["arrival_time_s", "parcel_type", *metrics]
+    if fixed:
+        columns.append("source_date")
+    profile = AcceptedProfile()
+    days = defaultdict(lambda: Counter(pickup=0, dropoff=0, valid_rows=0))
+    total = 0
+    for file in files:
+        with pq.ParquetFile(file) as orders:
+            for batch in orders.iter_batches(columns=columns):
+                total += len(batch)
+                kinds = batch["parcel_type"].to_numpy(zero_copy_only=False)
+                profile.add_columns(
+                    batch["arrival_time_s"].to_numpy(),
+                    kinds == "pickup",
+                    **{key: batch[key].to_numpy() for key in metrics},
+                )
+                if fixed:
+                    for date, kind in zip(batch["source_date"].to_pylist(), kinds, strict=True):
+                        day = days[date or "undated"]
+                        day[kind] += 1
+                        day["valid_rows"] += 1
+    if total != data["stats"]["valid_rows"]:
+        raise ValueError("Stored orders do not match the registered order count.")
+    generated = data.get("generated", {})
+    if fixed and data.get("derivation"):
+        generated = dict.fromkeys(("parcel_type", "fare_amount", "capacity_units"), total)
+    result = profile.summary(total, generated)
+    if fixed:
+        result["days"] = [{"date": date, **values} for date, values in sorted(days.items())]
+        result["generated"] = generated
+    return result

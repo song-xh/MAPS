@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { MapPinned, Plus, Check } from 'lucide-react'
@@ -54,20 +55,22 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
     <section className="oi-stack">
       <div className="between">
         <div>
-          <h3>Road network</h3>
-          <p>Compare sample coverage before matching all orders. Select a network or import another one.</p>
+          <h3>{t('Road network')}</h3>
+          <p>
+            {t('Compare sample coverage before matching all orders. Select a network or import another one.')}
+          </p>
         </div>
         <Button variant="outline" size="sm" type="button" onClick={add}>
           <Plus />
-          Import network
+          {t('Import network')}
         </Button>
       </div>
       <div className="oi-grid oi-three">
         <label>
-          Order coordinates
+          {t('Order coordinates')}
           <input
             list="oi-crs"
-            aria-label="Order coordinates"
+            aria-label={t('Order coordinates')}
             value={crs}
             required
             pattern="EPSG:[0-9]+|GCJ-02"
@@ -81,7 +84,7 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
           </datalist>
         </label>
         <label>
-          Snap distance (m)
+          {t('Snap distance (m)')}
           <input
             type="number"
             min="0.01"
@@ -92,13 +95,18 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
           />
         </label>
         <label>
-          Road network
-          <select aria-label="Road network" value={network} required onChange={(e) => select(e.target.value)}>
-            <option value="">Auto · unique match only</option>
+          {t('Road network')}
+          <select
+            aria-label={t('Road network')}
+            value={network}
+            required
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">{t('Auto · unique match only')}</option>
             {networks.map((n) => (
               <option key={n.id} value={n.id} disabled={!n.available}>
-                {n.name} · {n.builtin ? 'Built-in' : 'v' + n.version}
-                {!n.available && ' · Missing'}
+                {n.name} · {n.builtin ? t('Built-in') : 'v' + n.version}
+                {!n.available && t(' · Missing')}
               </option>
             ))}
           </select>
@@ -106,24 +114,25 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
       </div>
       {!!points.length && (
         <small>
-          Verify the source CRS. Geographic coordinates alone cannot distinguish WGS 84 and GCJ-02. Enter an
-          EPSG code for projected coordinates.
+          {t(
+            'Verify the source CRS. Geographic coordinates alone cannot distinguish WGS 84 and GCJ-02. Enter an EPSG code for projected coordinates.',
+          )}
         </small>
       )}
-      {candidates.isFetching && <p role="status">Checking network coverage…</p>}
+      {candidates.isFetching && <p role="status">{t('Checking network coverage…')}</p>}
       <ErrorNotice error={candidates.error} />
       {candidates.data && (
         <>
           <div className="between">
-            <b>{recommended ? 'Recommended network' : 'Network candidates'}</b>
+            <b>{recommended ? t('Recommended network') : t('Network candidates')}</b>
             <small>
               {[
-                candidates.data.sampled?.node_ids && candidates.data.sampled.node_ids + ' node IDs',
-                candidates.data.sampled?.points && candidates.data.sampled.points + ' points',
+                candidates.data.sampled?.node_ids && candidates.data.sampled.node_ids + t(' node IDs'),
+                candidates.data.sampled?.points && candidates.data.sampled.points + t(' points'),
               ]
                 .filter(Boolean)
                 .join(' · ')}{' '}
-              sampled
+              {t('sampled')}
             </small>
           </div>
           <div className="oi-networks">
@@ -137,19 +146,19 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
                 <div className="between">
                   <b>
                     <MapPinned size={15} /> {candidate.name} ·{' '}
-                    {candidate.builtin ? 'Built-in' : 'v' + candidate.version}
+                    {candidate.builtin ? t('Built-in') : 'v' + candidate.version}
                   </b>
                   {network === candidate.id && <Check size={16} />}
                 </div>
                 <div className="between">
                   <small>
                     {candidate.method === 'mixed'
-                      ? 'Node IDs + nearest nodes'
+                      ? t('Node IDs + nearest nodes')
                       : candidate.method === 'nearest'
-                        ? 'Nearest node'
+                        ? t('Nearest node')
                         : candidate.method === 'bounds'
-                          ? 'Within bounds'
-                          : 'Node IDs'}
+                          ? t('Within bounds')
+                          : t('Node IDs')}
                   </small>
                   <strong>{(100 * candidate.coverage).toFixed(1)}%</strong>
                 </div>
@@ -158,42 +167,42 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
                 </div>
                 {candidate.method === 'mixed' && (
                   <small>
-                    Node IDs {candidate.matched_nodes}/{candidates.data.sampled.node_ids} · Points{' '}
-                    {candidate.matched_points}/{candidates.data.sampled.points}
+                    {t('Node IDs')} {candidate.matched_nodes}/{candidates.data.sampled.node_ids}{' '}
+                    {t('· Points')} {candidate.matched_points}/{candidates.data.sampled.points}
                   </small>
                 )}
                 <div className="between">
                   <small>
-                    {candidate.matched} of {candidate.total}
+                    {candidate.matched} {t('of')} {candidate.total}
                     {candidate.median_distance_m != null &&
-                      ' · Median ' + candidate.median_distance_m.toFixed(1) + ' m'}
+                      t(' · Median ') + candidate.median_distance_m.toFixed(1) + ' m'}
                   </small>
-                  {candidate.id === recommended && <span className="tag good">Recommended</span>}
+                  {candidate.id === recommended && <span className="tag good">{t('Recommended')}</span>}
                 </div>
               </button>
             ))}
           </div>
           {candidates.data.warnings.map((message: string) => (
-            <p className="oi-notice" key={message}>
-              {message}
+            <p className="oi-notice" key={t(message)}>
+              {t(message)}
             </p>
           ))}
         </>
       )}
       {selected && (
         <small>
-          {networkExplicit ? 'Selected' : 'Automatically selected'} · {selected.name}. The saved dataset will
-          use this network version.
+          {networkExplicit ? t('Selected') : t('Automatically selected')} · {selected.name}
+          {t('. The saved dataset will use this network version.')}
         </small>
       )}
       <div className="form-grid">
         {['invalid_rows', 'unmatched'].map((key, i) => (
           <label key={key}>
-            {i ? 'Beyond snap distance' : 'Invalid rows'}
+            {i ? t('Beyond snap distance') : t('Invalid rows')}
             <select value={options[key]} onChange={(e) => patch({ [key]: e.target.value })}>
-              <option value="filter">Filter and report</option>
-              <option value="reject">Reject import</option>
-              {i === 1 && <option value="snap">Snap to nearest node</option>}
+              <option value="filter">{t('Filter and report')}</option>
+              <option value="reject">{t('Reject import')}</option>
+              {i === 1 && <option value="snap">{t('Snap to nearest node')}</option>}
             </select>
           </label>
         ))}
