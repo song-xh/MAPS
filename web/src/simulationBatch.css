@@ -1,0 +1,652 @@
+.sim-view.sim-compare {
+  gap: 9px;
+  --sim-radius: 11px;
+}
+.sim-compare .sim-body {
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 30%, 440px);
+  gap: 10px;
+  min-height: 330px;
+  flex-basis: 330px;
+}
+.sim-method,
+.sim-method label,
+.sim-method button,
+.pool-toolbar,
+.pool-jumps,
+.pool-action,
+.pool-grid button,
+.pool-grid label,
+.pool-evidence header,
+.pool-evidence header button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sim-method {
+  min-height: 44px;
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+  font-size: 12px;
+}
+.sim-method select,
+.pool-toolbar select {
+  width: auto;
+  min-height: 30px;
+  max-width: 230px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 7px;
+}
+.sim-method span {
+  color: #51627b;
+}
+.sim-method button {
+  margin-left: auto;
+  color: var(--blue);
+}
+.sim-method button:hover,
+.pool-evidence header button:hover {
+  text-decoration: underline;
+}
+.sim-compare .sim-stats {
+  padding: 5px 0;
+  grid-template-columns: auto auto auto auto minmax(72px, 1fr);
+}
+.sim-compare .sim-stats > div {
+  flex-direction: row;
+  align-items: center;
+  padding-inline: clamp(10px, 1vw, 18px);
+  gap: 7px;
+}
+.sim-compare .sim-stats b {
+  font-size: 15px;
+}
+.sim-compare .sim-stats span,
+.sim-compare .sim-stats small {
+  font-size: 11px;
+}
+.sim-compare .sim-stats .sim-chart {
+  grid-column: auto;
+  margin-top: 0;
+  border-left: 1px solid var(--line);
+}
+.sim-compare .sim-chart svg {
+  min-width: 0;
+  height: 24px;
+  flex: 1;
+}
+.sim-compare .sim-inspector-head {
+  padding: 10px 14px;
+}
+.sim-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  justify-content: center;
+  text-align: center;
+  background: #f8fafd;
+  color: var(--muted);
+  padding: 18px;
+  overflow-wrap: anywhere;
+}
+.sim-compare .sim-controls {
+  padding: 7px 12px;
+}
+.sim-compare .sim-stages button:not(.btn) {
+  min-height: 28px;
+  padding-block: 3px;
+}
+.sim-compare .sim-progress {
+  position: relative;
+  margin: 2px 0;
+}
+.sim-compare .sim-progress input[type='range'] {
+  height: 19px;
+}
+.sim-compare .sim-progress .sim-marks {
+  position: absolute;
+  top: 1px;
+  left: 8px;
+  right: 8px;
+  pointer-events: none;
+}
+.sim-marks i {
+  position: absolute;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: #dda951;
+}
+.sim-marks i[data-divergent='true'] {
+  min-width: 4px;
+  max-width: 12px;
+  background: #8242b5;
+}
+.sim-compare .sim-transport .sim-play:not(.btn) {
+  width: 35px;
+  height: 35px;
+}
+.pool-matrix {
+  position: relative;
+  border-radius: var(--sim-radius);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  min-width: 0;
+  flex: none;
+  box-shadow: 0 2px 5px #0c1d3706;
+}
+.pool-resize {
+  position: absolute;
+  top: -9px;
+  left: 0;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 14px;
+  border-radius: var(--sim-radius);
+  cursor: row-resize;
+  color: #8c9bb0;
+  touch-action: none;
+  z-index: 4;
+}
+.pool-resize:hover {
+  color: var(--blue);
+}
+.pool-resize svg {
+  background: white;
+  border-radius: 6px;
+}
+.pool-toolbar {
+  padding: 7px 12px;
+  min-height: 46px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: #51627b;
+  gap: 6px 11px;
+}
+.pool-toolbar strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.pool-summary b {
+  color: #7136a8;
+}
+.pool-coverage summary {
+  list-style: none;
+  cursor: pointer;
+  color: #0b715d;
+  font-weight: 600;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.pool-coverage summary[data-warn='true'],
+.pool-jumps [role='status'] {
+  color: #975a08;
+}
+.pool-coverage > div {
+  position: absolute;
+  padding: 14px;
+  max-height: min(330px, 50vh);
+  overflow: auto;
+  background: white;
+  box-shadow: 0 4px 18px #23326325;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  bottom: calc(100% + 4px);
+  left: 10px;
+  width: min(490px, 95%);
+  z-index: 6;
+}
+.pool-coverage p {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+.pool-coverage span {
+  display: block;
+  color: #69788e;
+  font-size: 11px;
+}
+.pool-jumps,
+.pool-reason {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.pool-jumps .btn {
+  min-height: 30px;
+  font-size: 12px;
+}
+.pool-toolbar > button,
+.pool-jumps button:not(.btn) {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+}
+.pool-toolbar > button:hover,
+.pool-jumps button:not(.btn):enabled:hover {
+  background: #ebf1fe;
+  color: var(--blue);
+}
+.pool-grid {
+  height: clamp(117px, calc(50dvh - 268px), 252px);
+  overflow: auto;
+  scrollbar-width: thin;
+  position: relative;
+  border-radius: 0 0 var(--sim-radius) var(--sim-radius);
+  border-top: 1px solid var(--line);
+  scroll-padding: 44px 0 0 204px;
+}
+.pool-grid table {
+  width: 100%;
+  text-align: left;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.pool-grid th,
+.pool-grid td {
+  padding: 0;
+  border-bottom: 1px solid #e8edf3;
+  background: var(--row-fill, white);
+}
+.pool-grid th + th,
+.pool-grid td {
+  border-left: 1px solid #ebeff5;
+  min-width: 175px;
+}
+.pool-grid th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 204px;
+  width: 204px;
+  box-shadow: 1px 0 #e6ebf2;
+}
+.pool-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f5f8fc;
+}
+.pool-grid thead th:first-child {
+  z-index: 3;
+  padding: 0 9px;
+}
+.pool-grid thead th[data-map='true'] {
+  box-shadow: inset 0 2px var(--blue);
+  background: #edf4ff;
+}
+.pool-grid thead button {
+  flex-wrap: wrap;
+  padding: 5px 13px;
+  gap: 1px 6px;
+}
+.pool-grid thead button b {
+  font-weight: 650;
+  font-size: 13px;
+}
+.pool-grid thead button svg {
+  color: var(--blue);
+  width: 13px;
+}
+.pool-grid thead button em {
+  padding: 1px 4px;
+  background: #e0eaf6;
+  color: #425a76;
+  border-radius: 3px;
+  font-style: normal;
+  font-size: 10px;
+}
+.pool-grid thead button span {
+  flex-basis: 100%;
+  color: #586981;
+  font-size: 11px;
+  font-weight: 500;
+}
+.pool-grid label {
+  display: inline-flex;
+  width: 49%;
+  gap: 3px;
+  color: #5a6e88;
+}
+.pool-grid input[type='search'] {
+  min-height: 27px;
+  padding: 2px 5px;
+  font-size: 12px;
+}
+.pool-grid thead select {
+  font-size: 11px;
+  padding: 3px;
+  width: 47%;
+  margin-left: 4%;
+  min-height: 27px;
+}
+.pool-grid button {
+  width: 100%;
+  padding: 6px 13px;
+  min-height: 32px;
+  text-align: left;
+  scroll-margin-top: 42px;
+  overflow-wrap: anywhere;
+}
+.pool-grid button:focus-visible {
+  outline-offset: -3px;
+}
+.pool-grid button:hover {
+  background: #2f6edd0b;
+}
+.pool-grid tr[data-different='true'] {
+  --row-fill: #fcf9ff;
+}
+.pool-grid tr[aria-selected='true'] {
+  --row-fill: #eef5ff;
+}
+.pool-grid tr[aria-selected='true'] th {
+  box-shadow: inset 3px 0 var(--blue);
+}
+.pool-grid tr[data-different='true'] .pool-action {
+  text-decoration: underline;
+  text-decoration-color: #9460c4;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 2px;
+}
+.pool-grid tbody th svg {
+  color: #8144b6;
+  width: 14px;
+}
+.pool-grid tbody small {
+  font-size: 10px;
+  font-weight: 550;
+  color: #675184;
+  margin-left: auto;
+}
+.pool-action {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+  letter-spacing: 0.025em;
+  gap: 5px;
+  color: #153955;
+}
+.pool-action svg {
+  width: 14px;
+  height: 14px;
+}
+.pool-action[data-action='RELEASE'] {
+  color: #6e3b9c;
+}
+.pool-action[data-action='WAIT'] {
+  color: #865716;
+}
+.pool-state,
+.pool-empty {
+  color: #596982;
+}
+.pool-received {
+  color: #08785b;
+  font-weight: 600;
+}
+.pool-empty {
+  padding: 15px;
+  text-align: center;
+}
+.pool-warning {
+  padding: 6px 12px;
+  color: #85500b;
+  background: #fff8e9;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pool-evidence .sim-inspector-head button:not(.btn) {
+  margin-left: 0;
+}
+.pool-evidence .sim-inspector-head p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.pool-evidence .sim-scroll {
+  padding: 2px 14px 14px;
+}
+.pool-evidence .sim-scroll p {
+  font-size: 12px;
+  margin: 5px 0;
+}
+.pool-evidence .sim-scroll .pool-opening {
+  color: #614884;
+  font-weight: 550;
+}
+.pool-evidence section {
+  padding: 9px 0;
+  border-top: 1px solid #e2e8f0;
+  overflow-wrap: anywhere;
+}
+.pool-evidence header {
+  justify-content: space-between;
+  font-size: 12px;
+  color: #5c6d83;
+}
+.pool-evidence header button {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.pool-evidence header button[aria-pressed='true'] {
+  color: var(--blue);
+}
+.pool-evidence .sim-scroll details {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.pool-evidence .sim-facts > div {
+  padding: 4px 0;
+  font-size: 12px;
+  border-bottom: 0;
+}
+.pool-evidence dt {
+  flex: 0 0 auto;
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
+.pool-evidence dt:first-letter,
+.pool-rule > b:first-letter {
+  text-transform: uppercase;
+}
+.pool-courier,
+.pool-rule {
+  padding-top: 6px;
+  font-size: 12px;
+}
+.pool-rule b {
+  display: block;
+  color: #475971;
+}
+.pool-evidence pre {
+  white-space: pre-wrap;
+  font-size: 11px;
+  background: #f6f8fc;
+  padding: 6px;
+  border-radius: 6px;
+}
+.pool-evidence .pool-trace summary {
+  color: #2659ad;
+}
+.pool-trace button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 5px;
+  color: #385575;
+  text-align: left;
+}
+.pool-trace button:hover {
+  background: #f2f6fc;
+}
+.pool-trace button b {
+  min-width: 28px;
+}
+.pool-trace button svg {
+  margin-left: auto;
+}
+.pool-trace em {
+  display: block;
+  font-style: normal;
+  color: #93570c;
+  margin-top: 4px;
+}
+@media (min-width: 891px) and (max-width: 1240px) {
+  .page-runs:has(.sim-compare) .run-head select {
+    max-width: 200px;
+  }
+  .page-runs:has(.sim-compare) .run-head > .row {
+    gap: 6px;
+  }
+  .page-runs:has(.sim-compare) .run-head .btn:not(.icon) {
+    padding-inline: 9px;
+  }
+  .pool-toolbar {
+    gap: 5px 8px;
+  }
+  .pool-jumps,
+  .pool-summary,
+  .pool-coverage {
+    font-size: 11px;
+  }
+}
+@media (max-width: 1180px) {
+  .sim-compare .sim-stats .sim-chart span,
+  .sim-compare .sim-stats svg.lucide {
+    display: none;
+  }
+  .sim-compare .sim-stats > div {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .sim-compare .sim-stats b {
+    font-size: 14px;
+  }
+  .sim-method {
+    padding-inline: 9px;
+    gap: 5px 10px;
+  }
+  .sim-method select {
+    max-width: 152px;
+  }
+}
+@media (min-width: 891px) and (max-height: 850px) {
+  .sim-compare .sim-body {
+    min-height: 286px;
+    flex-basis: 286px;
+  }
+  .sim-compare .sim-controls {
+    padding-block: 4px;
+  }
+  .sim-compare .sim-method {
+    min-height: 37px;
+    padding-block: 3px;
+  }
+  .sim-compare .sim-zoom {
+    top: 8px;
+    right: 8px;
+  }
+  .sim-compare .sim-zoom button:not(.btn) {
+    height: 28px;
+  }
+  .sim-compare .sim-map-key {
+    bottom: 6px;
+    padding-block: 2px;
+    max-width: calc(100% - 58px);
+  }
+  .sim-compare .sim-map-tools {
+    left: 9px;
+    top: 8px;
+  }
+  .sim-compare .sim-layer-list {
+    max-height: 156px;
+  }
+  .pool-toolbar {
+    min-height: 40px;
+    padding-block: 5px;
+  }
+}
+@media (max-width: 890px) {
+  .pool-grid {
+    height: 184px;
+  }
+  .pool-jumps,
+  .pool-reason {
+    margin-left: 0;
+  }
+  .sim-compare .sim-inspector {
+    order: 2;
+    height: 380px;
+  }
+  .sim-compare .sim-controls {
+    order: 1;
+  }
+  .pool-coverage > div {
+    bottom: auto;
+    top: 46px;
+  }
+}
+@media (max-width: 600px) {
+  .sim-method {
+    font-size: 11px;
+  }
+  .sim-method select {
+    max-width: 132px;
+  }
+  .sim-compare .sim-stats {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .sim-compare .sim-stats > div {
+    flex-direction: column;
+  }
+  .sim-compare .sim-stats .sim-chart {
+    grid-column: 1/-1;
+    flex-direction: row;
+    margin-top: 6px;
+    border-left: none;
+  }
+  .pool-grid {
+    scroll-padding-left: 136px;
+  }
+  .pool-grid th:first-child {
+    min-width: 136px;
+    width: 136px;
+  }
+  .pool-grid thead th:first-child {
+    padding: 4px;
+  }
+  .pool-grid label svg {
+    display: none;
+  }
+  .pool-grid button {
+    padding-inline: 7px;
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+  .pool-grid td,
+  .pool-grid th + th {
+    min-width: 150px;
+  }
+  .pool-toolbar {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .pool-summary {
+    flex-basis: 100%;
+    order: 1;
+  }
+}

@@ -95,7 +95,14 @@ export function parcelCourier(frame: Dict, stage: number, id: string): string | 
   const detail = frame.details[id]
   if (state?.vehicle_id) return state.vehicle_id
   if (stage >= 3 && detail?.awards?.length) return frame.after.parcels[id]?.vehicle_id
-  if (stage >= 2) return detail?.local_matches?.[0]?.vehicle_id
+  if (stage >= 2) return localCourier(detail)
+}
+
+function localCourier(detail?: Dict) {
+  if (!detail?.local_matches?.length) return
+  const validation = detail.evidence?.find((e: Dict) => e.kind === 'local_validation')
+  if (validation?.rejected || (detail.outcome && detail.outcome !== 'local_committed')) return
+  return validation?.vehicle_id ?? detail.local_matches[0].vehicle_id
 }
 
 function buildScene(
@@ -156,7 +163,7 @@ function buildScene(
     for (const [pid, d] of Object.entries<Dict>(frame.details)) {
       if (!catalog[pid] || (platform && catalog[pid].origin !== platform)) continue
       const cross = stage >= 3 && d.awards?.length
-      const vid = cross ? frame.after.parcels[pid]?.vehicle_id : d.local_matches?.[0]?.vehicle_id
+      const vid = cross ? frame.after.parcels[pid]?.vehicle_id : localCourier(d)
       if (vid && world.vehicles[vid]) {
         const picked = selection?.id === pid || selection?.id === vid
         const tint: Color = cross ? [255, 175, 78] : [132, 238, 181]
@@ -215,10 +222,12 @@ function MapSurface({
   scene,
   activity,
   pause,
+  viewKey,
 }: {
   scene: Scene
   activity: Scene['bounds']
   pause: () => void
+  viewKey: string
 }) {
   const host = useRef<HTMLDivElement>(null)
   const camera = useRef<Camera | null>(null)
@@ -246,11 +255,12 @@ function MapSurface({
       setFallback(true)
       return
     }
+    const saved = JSON.parse(sessionStorage.getItem(viewKey) ?? 'null')
     const map = new maplibregl.Map({
       container: node,
       style: { version: 8, sources: {}, layers: [] },
       attributionControl: false,
-      bounds,
+      ...(saved?.center ? { center: saved.center, zoom: saved.zoom } : { bounds }),
       fitBoundsOptions: { padding: 55, maxZoom: 19 },
       dragRotate: false,
       pitchWithRotate: false,
@@ -271,6 +281,9 @@ function MapSurface({
       })
     }
     map.on('move', moved)
+    map.on('moveend', () => {
+      sessionStorage.setItem(viewKey, JSON.stringify({ center: map.getCenter(), zoom: map.getZoom() }))
+    })
     moved()
     camera.current = {
       fit: (target) => map.fitBounds(target, { padding: 55, maxZoom: 19, duration: 300 }),
@@ -284,14 +297,14 @@ function MapSurface({
       overlay.current = null
       map.remove()
     }
-  }, [bounds, fallback])
+  }, [bounds, fallback, viewKey])
   useEffect(() => {
     overlay.current?.setProps({ layers: deckLayers(scene) })
   }, [scene])
   return (
     <>
       {fallback ? (
-        <CanvasSurface scene={scene} camera={camera} setView={setView} />
+        <CanvasSurface scene={scene} camera={camera} setView={setView} viewKey={viewKey} />
       ) : (
         <div ref={host} className="sim-surface" />
       )}
@@ -337,22 +350,28 @@ function CanvasSurface({
   scene,
   camera,
   setView,
+  viewKey,
 }: {
   scene: Scene
   camera: React.RefObject<Camera | null>
   setView: SetView
+  viewKey: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const view = useRef({ x: 0, y: 0, z: 1 })
+  const [view] = useState<{ x: number; y: number; z: number }>(() => {
+    const saved = JSON.parse(sessionStorage.getItem(viewKey) ?? 'null')
+    return saved?.z ? saved : { x: 0, y: 0, z: 1 }
+  })
   useEffect(() => {
     const canvas = ref.current!,
       ctx = canvas.getContext('2d')!,
-      v = view.current
+      v = view
     const [[left, bottom], [right, top]] = scene.bounds
     const lonScale = Math.cos(((top + bottom) * Math.PI) / 360)
     const fitScale = (width: number, height: number) =>
       Math.min((canvas.clientWidth - 110) / (lonScale * width), (canvas.clientHeight - 110) / height)
     function draw() {
+      sessionStorage.setItem(viewKey, JSON.stringify(v))
       const w = canvas.clientWidth,
         h = canvas.clientHeight,
         dpr = window.devicePixelRatio
@@ -428,11 +447,12 @@ function CanvasSurface({
     observer.observe(canvas)
     draw()
     return () => observer.disconnect()
-  }, [scene, camera, setView])
+  }, [scene, camera, setView, viewKey, view])
   return <canvas ref={ref} className="sim-surface" aria-label="Network map" />
 }
 
 type MapProps = {
+  viewKey: string
   shared: Dict
   frame: Dict
   stage: number
@@ -440,10 +460,14 @@ type MapProps = {
   select: Scene['select']
   pause: () => void
 }
-export default function SimulationMap({ shared, frame, stage, selection, select, pause }: MapProps) {
-  const [layers, setLayers] = useState(layerDefaults)
+export default function SimulationMap({ shared, frame, stage, selection, select, pause, viewKey }: MapProps) {
+  const [saved] = useState(() => JSON.parse(sessionStorage.getItem(viewKey + '/layers') ?? 'null'))
+  const [layers, setLayers] = useState<typeof layerDefaults>(saved?.layers ?? layerDefaults)
   const [open, setOpen] = useState(false)
-  const [platform, setPlatform] = useState('')
+  const [platform, setPlatform] = useState<string>(saved?.platform ?? '')
+  useEffect(() => {
+    sessionStorage.setItem(viewKey + '/layers', JSON.stringify({ layers, platform }))
+  }, [layers, platform, viewKey])
   const tools = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
@@ -471,7 +495,7 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
   )
   return (
     <div className="sim-map">
-      <MapSurface scene={scene} activity={activity} pause={pause} />
+      <MapSurface scene={scene} activity={activity} pause={pause} viewKey={viewKey} />
       <div className="sim-map-tools" ref={tools}>
         <button onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? <X /> : <Layers />}Layers

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
   Building2,
@@ -9,6 +9,7 @@ import {
   ChevronsRight,
   Clock3,
   Hourglass,
+  Map,
   Package,
   PackageCheck,
   PackageOpen,
@@ -22,130 +23,152 @@ import {
   Warehouse,
   X,
 } from 'lucide-react'
-import { active, api, paymentName, type Dict, type Experiment, type Run } from './api'
+import { active, label, api, paymentName, type Dict, type Experiment, type Run } from './api'
 import { platformColor } from './platforms'
 import { Button, ErrorNotice, Loading } from './ui'
 import SimulationMap, { parcelCourier, type Entity } from './simulationMap'
 import './simulation.css'
 
-const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
-const stageKeys = ['workload', 'parcel', 'local', 'auction', 'settlement']
+import {
+  Matrix,
+  clock,
+  stageKeys,
+  stages,
+  status,
+  words,
+  type Moment,
+  type Trajectory,
+} from './simulationBatch'
+import ParcelEvidence from './simulationEvidence'
+import { openProfit, stored, viewQuery } from './study'
+
 const chunkSize = 10
 const number = (n: number) => n?.toLocaleString('en-US', { maximumFractionDigits: 3 }) ?? '—'
 const money = (n: number, precision = 2) =>
   n?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: precision }) ?? '—'
-const pad = (value: number) => String(Math.floor(value)).padStart(2, '0')
-const clock = (n: number) => [pad(n / 3600), pad((n / 60) % 60), pad(n % 60)].join(':')
-const words = (s?: string) => s?.replaceAll('_', ' ') ?? '—'
-
-function useLive(run: Run, path: string) {
-  const enabled = active(run)
-  const [live, setLive] = useState<Run>()
-  const [reconnecting, setReconnecting] = useState(false)
-  useEffect(() => {
-    if (!enabled) return
-    let socket: WebSocket,
-      timer: number,
-      stopped = false
-    function connect() {
-      socket = new WebSocket(
-        (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + path + '/live',
-      )
-      socket.onmessage = (e) => {
-        const state = JSON.parse(e.data)
-        setReconnecting(false)
-        setLive(state)
-        if (!active(state)) stopped = true
-      }
-      socket.onclose = () => {
-        if (!stopped) {
-          setReconnecting(true)
-          timer = window.setTimeout(connect, 1500)
-        }
-      }
-    }
-    connect()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      socket.close()
-    }
-  }, [enabled, path])
-  return {
-    count: Math.max(live?.frames ?? 0, run.frames),
-    running: enabled && (!live || active(live)),
-    reconnecting: enabled && reconnecting,
-  }
-}
-
 type Props = { experiment: Experiment; run: Run; onSelect: (id: string) => void }
 type ProfitPoint = { batch: number; decision_time_s: number; time_s: number; profit: number }
-export default function Simulation({ run }: Props) {
+export default function Simulation({ experiment, run, onSelect }: Props) {
   const path = '/api/runs/' + run.id
-  const { count, running, reconnecting } = useLive(run, path)
+  const params = viewQuery()
+  const archive = experiment.preset
   const saveKey = 'replay/' + run.id
-  const [saved] = useState(() => JSON.parse(sessionStorage.getItem(saveKey) ?? 'null'))
-  const [follow, setFollow] = useState<boolean>(saved?.follow ?? active(run))
-  const [position, setPosition] = useState<number>(saved?.position ?? 0)
+  const viewKey = 'map/' + experiment.id + '/' + run.seed
+  const [saved] = useState(() => stored(saveKey))
+  const [compare, setCompare] = useState(!archive || saved.compare === true || params.has('view'))
+  const [follow, setFollow] = useState<boolean>(saved.follow ?? active(run))
+  const [position, setPosition] = useState<number>(saved.position ?? 0)
+  const [time, setTime] = useState<number | undefined>(saved.decision_time_s)
   const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState<number>(saved?.speed ?? 1)
-  const [selection, setSelection] = useState<Entity | undefined>(saved?.selection)
-  const last = Math.max(0, count * 5 - 1)
-  const cursor = follow ? last : Math.min(position, last)
+  const [speed, setSpeed] = useState<number>(saved.speed ?? 1)
+  const [selection, setSelection] = useState<Entity | undefined>(saved.selection)
+  const [baselines] = useState(() => stored('profit/' + experiment.id).baselines)
+  const url = path + '/trajectory'
+  const publishing = experiment.runs.some((r) => r.seed === run.seed && active(r))
+  const query = params.toString()
+  const trajectory = useQuery({
+    queryKey: ['trajectory', url, query],
+    enabled: compare,
+    queryFn: ({ signal }) => api<Trajectory>(url + '?' + query, { signal }),
+    refetchInterval: (q) => (publishing || q.state.data?.provisional || q.state.error ? 1300 : false),
+    staleTime: archive ? Infinity : 0,
+  })
+  const comparison = compare ? trajectory.data : undefined
+  const points = comparison?.timeline
+  const mapIndex = comparison?.methods.findIndex((m) => m.id === run.id) ?? -1
+  const mapMethod = comparison?.methods[mapIndex]
+  const published = mapMethod?.frames ?? run.frames
+  const running = mapMethod ? ['running', 'queued'].includes(mapMethod.status) : active(run)
+  const aligning = compare && trajectory.isPending && !archive
+  const count = points?.length ?? (aligning ? 0 : published)
+  const last = Math.max(0, count * stages.length - 1)
+  const liveIndex =
+    points?.reduce((last, p, i) => (p.cells[mapIndex]?.batch != null ? i : last), -1) ?? published - 1
+  const liveCursor = liveIndex < 0 ? 0 : (liveIndex + 1) * stages.length - 1
+  const byTime = time == null ? -1 : (points?.findIndex((p) => p.decision_time_s === time) ?? -1)
+  const unresolved = points && !follow && (time == null ? position > last : byTime < 0)
+  const cursor = follow ? liveCursor : byTime >= 0 ? byTime * 5 + (position % 5) : Math.min(position, last)
   const batch = 1 + Math.floor(cursor / 5),
     stage = cursor % 5
-  const block = Math.floor((batch - 1) / chunkSize)
-  const available = Math.min(chunkSize, count - block * chunkSize)
+  const point = unresolved ? undefined : points?.[batch - 1]
+  const mapCell = point?.cells[mapIndex]
+  const frameNo = !count || unresolved ? null : point ? mapCell?.batch : batch
+  const block = Math.floor(((frameNo ?? 1) - 1) / chunkSize)
+  const available = Math.min(chunkSize, published - block * chunkSize)
   const shared = useQuery({
     queryKey: ['shared', run.id],
-    enabled: count > 0,
+    enabled: published > 0,
     queryFn: ({ signal }) => api<Dict>(path + '/shared', { signal }),
     staleTime: Infinity,
     structuralSharing: false,
   })
   const timeline = useQuery({
     queryKey: ['timeline', run.id, running],
-    enabled: count > 0,
+    enabled: published > 0 && (!compare || !!trajectory.error),
     queryFn: ({ signal }) => api<ProfitPoint[]>(path + '/timeline', { signal }),
-    placeholderData: keepPreviousData,
     refetchInterval: running ? 2500 : false,
     staleTime: running ? 0 : Infinity,
   })
   const frames = useQuery({
     queryKey: ['frames', run.id, block, available],
-    enabled: count > 0,
+    enabled: !!frameNo && frameNo <= published && count > 0,
     queryFn: ({ signal }) => api<Dict[]>(path + '/chunks/' + block, { signal }),
-    placeholderData: keepPreviousData,
     staleTime: Infinity,
     gcTime: 0,
     structuralSharing: false,
   })
   const data = frames.data
-  const frame = data?.find((f) => f.batch === batch)
-  const visible = frame ?? data?.at(-1)
+  const frame = data?.find(
+    (f) => f.batch === frameNo && (!point || f.decision_time_s === point.decision_time_s),
+  )
+  const decisionTime = point?.decision_time_s ?? frame?.decision_time_s
   const watching = follow && running
+  const reconnecting = trajectory.isPaused || trajectory.isRefetchError
   useEffect(() => {
-    if (count && (follow || position <= last || !running))
+    if (count && decisionTime != null && (!compare || comparison || trajectory.error))
       sessionStorage.setItem(
         saveKey,
-        JSON.stringify({ position: cursor, follow: watching, selection, speed }),
+        JSON.stringify({
+          position: cursor,
+          decision_time_s: decisionTime,
+          follow: watching,
+          selection,
+          speed,
+          compare,
+        }),
       )
-  }, [saveKey, cursor, count, watching, selection, speed, follow, position, last, running])
+  }, [
+    saveKey,
+    cursor,
+    decisionTime,
+    count,
+    watching,
+    selection,
+    speed,
+    compare,
+    comparison,
+    trajectory.error,
+  ])
+  function move(index: number) {
+    setTime(points?.[Math.floor(index / 5)]?.decision_time_s)
+    setPosition(index)
+  }
   useEffect(() => {
-    if (!playing || !frame) return
+    if (!playing || (!frame && frameNo)) return
     if (cursor === last) {
       setPlaying(false)
       setFollow(running)
       return
     }
-    const t = window.setTimeout(() => setPosition(cursor + 1), 850 / speed)
+    const t = window.setTimeout(() => move(cursor + 1), 850 / speed)
     return () => clearTimeout(t)
-  }, [playing, cursor, last, running, frame, speed])
+  }, [playing, cursor, last, running, frame, frameNo, speed])
   const pause = useCallback(() => {
     setPosition(cursor)
+    setTime(decisionTime)
     setFollow(false)
     setPlaying(false)
-  }, [cursor])
+  }, [cursor, decisionTime])
   const select = useCallback(
     (entity: Entity) => {
       pause()
@@ -156,7 +179,7 @@ export default function Simulation({ run }: Props) {
   function seek(index: number) {
     setPlaying(false)
     setFollow(false)
-    setPosition(Math.max(0, Math.min(last, index)))
+    move(Math.max(0, Math.min(last, index)))
   }
   function toggle() {
     if (playing || watching) {
@@ -164,280 +187,389 @@ export default function Simulation({ run }: Props) {
       return
     }
     setFollow(false)
-    setPosition(cursor === last ? 0 : cursor)
+    move(cursor === last ? 0 : cursor)
     setPlaying(true)
   }
   function jump(n: number, toStage: number) {
     seek((Math.min(count, Math.max(1, n)) - 1) * 5 + toStage)
   }
-  const error = shared.error || frames.error
-  if (error)
-    return (
-      <div className="sim-empty">
-        <ErrorNotice error={error} />
-        <Button
-          onClick={() => {
-            if (shared.error) void shared.refetch()
-            if (frames.error) void frames.refetch()
-          }}
-        >
-          Retry
-        </Button>
-      </div>
-    )
-  if (!count)
-    return running ? (
-      <Loading text={reconnecting ? 'Reconnecting to simulation…' : 'Waiting for the first frame…'} />
-    ) : (
-      <p>{run.message}</p>
-    )
-  if (!shared.data || !visible || !data) return <Loading text="Loading network and replay…" />
-  const { meta } = shared.data
-  const metrics = stage === 4 ? visible.record : visible.prior_metrics
-  const waiting = stage < 4 && visible.batch === 1 ? visible.batch_parcels.length : metrics.waiting
-  const currentTime = stage === 4 ? visible.time_s : visible.decision_time_s
-  const step = meta.settings.step_size_s ?? visible.time_s - visible.decision_time_s
-  const start = visible.decision_time_s - step * (visible.batch - 1)
-  const end = start + step * count
+  function go(at: number, toStage: number, parcel?: string) {
+    const target = points?.findIndex((p) => p.decision_time_s === at) ?? -1
+    if (target < 0) return
+    jump(target + 1, toStage)
+    if (parcel) setSelection({ kind: 'parcel', id: parcel })
+  }
+  function onMap(id: string) {
+    if (id !== run.id) onSelect(id)
+  }
+  const errors = [shared, frames].filter((q) => q.error)
+  const meta = shared.data?.meta
+  const metrics = stage === 4 ? frame?.record : frame?.prior_metrics
+  const waiting = stage < 4 && frame?.batch === 1 ? frame.batch_parcels.length : metrics?.waiting
+  const currentTime =
+    stage === 4
+      ? (frame?.time_s ?? point?.cells.find((c) => c.batch != null)?.time_s ?? decisionTime)
+      : decisionTime
+  const step = meta?.settings.step_size_s ?? (frame ? frame.time_s - frame.decision_time_s : 0)
+  const start = points?.[0]?.decision_time_s ?? decisionTime - step * (batch - 1)
+  const end = points?.at(-1)?.cells.find((c) => c.batch != null)?.time_s ?? start + step * count
+  const parcel = selection?.kind === 'parcel' ? selection.id : undefined
+  if (point) params.set('decision_time_s', String(point.decision_time_s))
+  const profit = points?.flatMap((p) => {
+    const c = p.cells[mapIndex]
+    return c?.batch != null && c.profit != null
+      ? [{ batch: c.batch, decision_time_s: p.decision_time_s, time_s: c.time_s, profit: c.profit }]
+      : []
+  })
   return (
-    <div className="sim-view">
-      <div className="sim-body" aria-busy={!frame}>
+    <div className={'sim-view' + (comparison ? ' sim-compare' : '')}>
+      {compare && trajectory.error && <ErrorNotice error={trajectory.error} />}
+      {archive && compare && trajectory.isPending && <Loading text="Reading archived decisions…" />}
+      <div className="sim-body">
         <div className="sim-field">
-          <div className="sim-stats">
-            <div>
+          <div className="sim-method">
+            <label>
+              <Map />
+              Map method
+              <select aria-label="Map method" value={run.id} onChange={(e) => onMap(e.target.value)}>
+                {(comparison?.methods ?? experiment.runs.filter((r) => r.seed === run.seed)).map((m) => (
+                  <option key={m.id || m.algorithm} value={m.id ?? ''} disabled={!m.id}>
+                    {label(m.algorithm)}
+                    {m.status === 'succeeded' ? '' : ' · ' + m.status}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {archive && (
+              <button onClick={() => setCompare(!compare)}>
+                {compare ? 'Single replay' : 'Compare archived decisions'}
+              </button>
+            )}
+            {decisionTime != null && (
               <span>
-                <PackageCheck />
-                Assigned
+                Batch {batch} · {clock(decisionTime)}
+                {currentTime !== decisionTime && ' → ' + clock(currentTime)}
               </span>
-              <b>
-                {number(metrics.assigned)}
-                <small> / {number(metrics.total)}</small>
-              </b>
-            </div>
-            <div>
-              <span>
-                <Hourglass />
-                Waiting
-              </span>
-              <b>{number(waiting)}</b>
-            </div>
-            <div>
-              <span>
-                <PackageOpen />
-                Collected
-              </span>
-              <b>{number(metrics.collected)}</b>
-            </div>
-            <div>
-              <span>
-                <TrendingUp />
-                Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}
-              </span>
-              <b>{money(metrics.profit)}</b>
-            </div>
-            {timeline.error && !timeline.data ? (
-              <Button size="sm" variant="outline" onClick={() => void timeline.refetch()}>
-                Retry profit chart
-              </Button>
-            ) : (
-              <ProfitChart
-                timeline={timeline.data ?? []}
-                chunk={data}
-                count={count}
-                currentTime={currentTime}
-                profit={metrics.profit}
-                jump={jump}
-              />
+            )}
+            {frameNo && (!archive || comparison) && (
+              <button onClick={() => openProfit(run.id, frameNo, parcel)}>
+                Explain OP gap <ArrowRight />
+              </button>
             )}
           </div>
-          <SimulationMap
-            shared={shared.data}
-            frame={visible}
-            stage={stage}
-            selection={selection}
-            select={select}
-            pause={pause}
-          />
-          {!frame && (
-            <div className="sim-busy">
-              <Loading text={'Loading frame ' + batch + '…'} />
+          {errors.length > 0 ? (
+            <div className="sim-placeholder">
+              <ErrorNotice error={errors[0].error} />
+              <Button onClick={() => errors.forEach((q) => void q.refetch())}>Retry map</Button>
             </div>
+          ) : aligning ? (
+            <Loading text="Aligning published frames…" />
+          ) : unresolved ? (
+            <div className="sim-placeholder">
+              <b>The requested batch is unavailable.</b>
+              {!!count && <Button onClick={() => seek(0)}>First published batch</Button>}
+            </div>
+          ) : !frameNo || !published || !count ? (
+            <div className="sim-placeholder">
+              <b>
+                {label(run.algorithm)} · {status(mapCell?.state ?? run.status)}
+              </b>
+              <p>
+                {!count && published ? 'No replay blocks are available.' : mapMethod?.message || run.message}
+              </p>
+            </div>
+          ) : !shared.data || !frame || !data ? (
+            <div className="sim-placeholder">
+              {data && !frame ? (
+                <p>No replay frame at this decision time.</p>
+              ) : (
+                <Loading text="Loading network and replay…" />
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="sim-stats">
+                <div>
+                  <span>
+                    <PackageCheck />
+                    Assigned
+                  </span>
+                  <b>
+                    {number(metrics.assigned)}
+                    <small> / {number(metrics.total)}</small>
+                  </b>
+                </div>
+                <div>
+                  <span>
+                    <Hourglass />
+                    Waiting
+                  </span>
+                  <b>{number(waiting)}</b>
+                </div>
+                <div>
+                  <span>
+                    <PackageOpen />
+                    Collected
+                  </span>
+                  <b>{number(metrics.collected)}</b>
+                </div>
+                <div>
+                  <span>
+                    <TrendingUp />
+                    Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}
+                  </span>
+                  <b>{money(metrics.profit)}</b>
+                </div>
+                {timeline.error && !profit ? (
+                  <Button size="sm" variant="outline" onClick={() => void timeline.refetch()}>
+                    Retry profit chart
+                  </Button>
+                ) : (
+                  <ProfitChart
+                    timeline={profit ?? timeline.data ?? []}
+                    chunk={data}
+                    count={published}
+                    currentTime={currentTime}
+                    profit={metrics.profit}
+                    jump={(n, s) => {
+                      const match = points?.find((p) => p.cells[mapIndex]?.batch === n)
+                      if (match) go(match.decision_time_s, s)
+                      else jump(n, s)
+                    }}
+                  />
+                )}
+              </div>
+              <SimulationMap
+                viewKey={viewKey}
+                shared={shared.data}
+                frame={frame}
+                stage={stage}
+                selection={selection}
+                select={select}
+                pause={pause}
+              />
+            </>
           )}
         </div>
-        <Inspector
-          path={path}
-          shared={shared.data}
-          frame={visible}
-          count={count}
-          stage={stage}
-          selected={selection}
-          select={select}
-          clear={() => setSelection(undefined)}
-          jump={jump}
-          running={running}
-        />
+        {parcel && comparison && point ? (
+          <ParcelEvidence
+            url={url + '/evidence?' + params + '&parcel=' + encodeURIComponent(parcel)}
+            methods={comparison.methods}
+            id={parcel}
+            runId={run.id}
+            stage={stage}
+            go={go}
+            clear={() => setSelection(undefined)}
+            onMap={onMap}
+            onCourier={(id) => select({ kind: 'courier', id })}
+          />
+        ) : frame && shared.data ? (
+          <Inspector
+            path={path}
+            shared={shared.data}
+            frame={frame}
+            count={published}
+            stage={stage}
+            selected={selection}
+            select={select}
+            clear={() => setSelection(undefined)}
+            jump={jump}
+            running={running}
+          />
+        ) : (
+          <aside className="sim-inspector sim-placeholder">
+            {point && !frameNo
+              ? 'Select a parcel below to inspect the available methods.'
+              : 'Frame inspector'}
+          </aside>
+        )}
       </div>
-      <div className="sim-controls">
-        <div className="sim-stages" role="group" aria-label="Decision stages">
-          {stages.map((s, i) => (
-            <button
-              key={s}
-              aria-label={s}
-              className={i < stage ? 'sim-past' : ''}
-              aria-pressed={i === stage}
-              onClick={() => jump(batch, i)}
-            >
-              <span>{i + 1}</span>
-              {s}
-            </button>
-          ))}
-        </div>
-        <Timeline start={start} step={step} count={count} cursor={cursor} seek={seek} />
-        <div className="sim-transport">
-          <div className="sim-steps">
-            <button
-              title="Reset"
-              aria-label="Reset"
-              onClick={() => {
-                seek(0)
-                setSelection(undefined)
-              }}
-            >
-              <RotateCcw />
-            </button>
-            <button
-              title="Previous frame"
-              aria-label="Previous frame"
-              disabled={batch <= 1}
-              onClick={() => jump(batch - 1, stage)}
-            >
-              <ChevronsLeft />
-            </button>
-            <button
-              title="Previous stage"
-              aria-label="Previous stage"
-              disabled={!cursor}
-              onClick={() => seek(cursor - 1)}
-            >
-              <ChevronLeft />
-            </button>
-            <button
-              className="sim-play"
-              title={playing || watching ? 'Pause playback' : 'Play'}
-              aria-label={playing || watching ? 'Pause playback' : 'Play'}
-              onClick={toggle}
-            >
-              {playing || watching ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-            </button>
-            <button
-              title="Next stage"
-              aria-label="Next stage"
-              disabled={cursor === last}
-              onClick={() => seek(cursor + 1)}
-            >
-              <ChevronRight />
-            </button>
-            <button
-              title="Next frame"
-              aria-label="Next frame"
-              disabled={batch >= count}
-              onClick={() => jump(batch + 1, stage)}
-            >
-              <ChevronsRight />
-            </button>
-            <select aria-label="Playback speed" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
-              {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
-                <option key={n} value={n}>
-                  {n}×
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="sim-playback">
-            {reconnecting ? (
-              <span role="status">Reconnecting…</span>
-            ) : running ? (
+      {comparison && (
+        <Matrix
+          runId={run.id}
+          data={comparison}
+          url={point ? url + '/batch?' + params : ''}
+          moment={point}
+          selected={parcel}
+          stage={stage}
+          onMap={onMap}
+          onPick={(id) => select({ kind: 'parcel', id })}
+          go={go}
+          baselines={baselines}
+          storageKey={viewKey + '/matrix'}
+        />
+      )}
+      {count > 0 && decisionTime != null && (
+        <div className="sim-controls">
+          <div className="sim-stages" role="group" aria-label="Decision stages">
+            {stages.map((s, i) => (
               <button
-                className="sim-live"
-                disabled={watching}
+                key={s}
+                aria-label={s}
+                className={i < stage ? 'sim-past' : ''}
+                aria-pressed={i === stage}
+                onClick={() => jump(batch, i)}
+              >
+                <span>{i + 1}</span>
+                {s}
+              </button>
+            ))}
+          </div>
+          <Timeline points={points} start={start} step={step} count={count} cursor={cursor} seek={seek} />
+          <div className="sim-transport">
+            <div className="sim-steps">
+              <button
+                title="Reset"
+                aria-label="Reset"
                 onClick={() => {
-                  setPlaying(false)
-                  setFollow(true)
+                  seek(0)
+                  setSelection(undefined)
                 }}
               >
-                <Radio />
-                {watching ? 'Live' : 'Go live'}
+                <RotateCcw />
               </button>
-            ) : (
-              <span className={playing ? 'sim-playing' : ''}>
-                {playing ? 'Playing' : cursor === last ? 'End of replay' : 'Paused'}
-              </span>
-            )}
-          </div>
-          <div className="sim-seek">
-            <label>
-              Frame{' '}
-              <input
-                type="number"
-                aria-label="Frame"
-                min={1}
-                max={count}
-                key={batch}
-                defaultValue={batch}
-                onFocus={(e) => {
-                  pause()
-                  e.target.select()
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
-                }}
-                onBlur={(e) => {
-                  const n = Math.round(+e.target.value) || batch
-                  jump(n, stage)
-                  e.target.value = String(Math.min(count, Math.max(1, n)))
-                }}
-              />
-              / {count}
-            </label>
-            <label>
-              <Clock3 />{' '}
-              <input
-                type="text"
-                aria-label="Simulation time"
-                key={currentTime}
-                title="Jump to HH:MM:SS"
-                defaultValue={clock(currentTime)}
-                onFocus={(e) => {
-                  pause()
-                  e.target.select()
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
-                }}
-                onBlur={(e) => {
-                  const [h, m, s = 0] = e.target.value.split(':').map(Number)
-                  const t = h * 3600 + m * 60 + s
-                  e.target.value = clock(currentTime)
-                  if (Number.isFinite(t) && t !== currentTime)
-                    seek(t >= end ? last : Math.floor((t - start) / step) * 5)
-                }}
-              />
-            </label>
+              <button
+                title="Previous frame"
+                aria-label="Previous frame"
+                disabled={batch <= 1}
+                onClick={() => jump(batch - 1, stage)}
+              >
+                <ChevronsLeft />
+              </button>
+              <button
+                title="Previous stage"
+                aria-label="Previous stage"
+                disabled={!cursor}
+                onClick={() => seek(cursor - 1)}
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                className="sim-play"
+                title={playing || watching ? 'Pause playback' : 'Play'}
+                aria-label={playing || watching ? 'Pause playback' : 'Play'}
+                onClick={toggle}
+              >
+                {playing || watching ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
+              </button>
+              <button
+                title="Next stage"
+                aria-label="Next stage"
+                disabled={cursor === last}
+                onClick={() => seek(cursor + 1)}
+              >
+                <ChevronRight />
+              </button>
+              <button
+                title="Next frame"
+                aria-label="Next frame"
+                disabled={batch >= count}
+                onClick={() => jump(batch + 1, stage)}
+              >
+                <ChevronsRight />
+              </button>
+              <select aria-label="Playback speed" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
+                {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n}×
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sim-playback">
+              {reconnecting ? (
+                <span role="status">Reconnecting…</span>
+              ) : running ? (
+                <button
+                  className="sim-live"
+                  disabled={watching}
+                  onClick={() => {
+                    setPlaying(false)
+                    setFollow(true)
+                  }}
+                >
+                  <Radio />
+                  {watching ? 'Live' : 'Go live'}
+                </button>
+              ) : (
+                <span className={playing ? 'sim-playing' : ''}>
+                  {playing ? 'Playing' : cursor === last ? 'End of replay' : 'Paused'}
+                </span>
+              )}
+            </div>
+            <div className="sim-seek">
+              <label>
+                Batch{' '}
+                <input
+                  type="number"
+                  aria-label="Frame"
+                  min={1}
+                  max={count}
+                  key={batch}
+                  defaultValue={batch}
+                  onFocus={(e) => {
+                    pause()
+                    e.target.select()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                  onBlur={(e) => {
+                    const n = Math.round(+e.target.value) || batch
+                    jump(n, stage)
+                    e.target.value = String(Math.min(count, Math.max(1, n)))
+                  }}
+                />
+                / {count}
+              </label>
+              <label>
+                <Clock3 />{' '}
+                <input
+                  type="text"
+                  aria-label="Simulation time"
+                  key={currentTime}
+                  title="Jump to HH:MM:SS"
+                  defaultValue={clock(currentTime)}
+                  onFocus={(e) => {
+                    pause()
+                    e.target.select()
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                  onBlur={(e) => {
+                    const [h, m, s = 0] = e.target.value.split(':').map(Number)
+                    const t = h * 3600 + m * 60 + s
+                    e.target.value = clock(currentTime)
+                    if (Number.isFinite(t) && t !== currentTime)
+                      seek(
+                        t >= end
+                          ? last
+                          : (points?.length
+                              ? points.reduce((at, p, i) => (p.decision_time_s <= t ? i : at), 0)
+                              : Math.floor((t - start) / step)) * 5,
+                      )
+                  }}
+                />
+              </label>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }
 
 type Jump = (batch: number, stage: number) => void
 function Timeline({
+  points,
   start,
   step,
   count,
   cursor,
   seek,
 }: {
+  points?: Moment[]
   start: number
   step: number
   count: number
@@ -446,11 +578,34 @@ function Timeline({
 }) {
   const [hover, setHover] = useState<number>()
   const last = count * stages.length - 1
-  const at = (position: number) => clock(start + step * Math.floor((position + 1) / stages.length))
+  const at = (position: number) => {
+    const point = points?.[Math.floor(position / stages.length)]
+    if (!point) return clock(start + step * Math.floor((position + 1) / stages.length))
+    const end = point.cells.find((c) => c.batch != null)?.time_s
+    return clock(position % 5 === 4 && end != null ? end : point.decision_time_s)
+  }
   const describe = (position: number) =>
-    'Frame ' + (1 + Math.floor(position / stages.length)) + ' · ' + stages[position % stages.length]
+    'Batch ' +
+    (1 + Math.floor(position / stages.length)) +
+    ' · ' +
+    stages[position % stages.length] +
+    (points?.length ? ' · ' + points[Math.floor(position / 5)].divergences.length + ' divergent' : '')
   return (
     <div className="sim-progress">
+      {points && (
+        <div className="sim-marks" aria-hidden="true">
+          {points.map(
+            (p, i) =>
+              (p.divergences.length > 0 || !p.complete) && (
+                <i
+                  key={i}
+                  data-divergent={p.divergences.length > 0}
+                  style={{ left: ((i * 5 + 2) / last) * 100 + '%', width: 100 / points.length + '%' }}
+                />
+              ),
+          )}
+        </div>
+      )}
       <input
         aria-label="Replay timeline"
         aria-valuetext={describe(cursor) + ' · ' + at(cursor)}
