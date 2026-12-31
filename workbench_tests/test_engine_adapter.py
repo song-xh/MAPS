@@ -35,6 +35,14 @@ def test_joint_frames_reconcile_pickup_count_and_ledger():
     assert {e["origin_platform_id"] for e in assignments} == set(meta["platforms"])
     assert any(e["type"] == "local_options" for e in events)
     assert any(e["type"] == "awards" for e in events)
+    award = next(e for e in events if e["type"] == "awards" and e["valid_bidder_count"] >= 2)
+    details = frames[award["frame"] - 1]["details"][award["parcel_id"]]
+    verified = {e["platform_id"] for e in details["evidence"]
+                if e["kind"] == "bid_validation" and e.get("feasible")}
+    assert award["winner"] in verified
+    assert {e["platform"] for e in details["valid_bids"]} <= verified
+    assert any(e["type"] == "decision_evidence" and e["kind"] == "pool_rule"
+               and e["fare_rank"] == 1 for e in events)
     assert any(e["type"] == "distance" and e["distance_km"] > 0 for e in events)
     for platform, profit in summary["profit_by_platform"].items():
         assert profit == pytest.approx(fsum(
@@ -59,6 +67,10 @@ def test_observation_preserves_single_random_cross_selection(method):
     assignments = [e for f in frames for e in f["events"] if e["type"] == "assignment" and e["cross_economic_terms"]]
     assert {e["economics_contract_version"] for e in assignments} == {"fixed-share-v1"}
     for item in assignments:
+        evidence = frames[item["frame"] - 1]["details"][item["parcel_id"]]["evidence"]
+        draw, = [e for e in evidence if e["kind"] == "candidate_draw"]
+        assert draw["vehicle_id"] == item["vehicle_id"]
+        assert draw["platform_id"] == item["serving_platform_id"]
         terms = item["cross_economic_terms"]
         assert terms["payment_amount"] == pytest.approx(terms["fare_amount"] * selected["sharing_rate"])
     for field in ("profit_by_platform", "local_assignments", "cross_assignments", "assignment_rate"):
@@ -92,6 +104,8 @@ def test_receipt_after_assignment_in_empty_batch():
     finally:
         road.close()
     assignment, = [e for e in frames[5]["events"] if e["type"] == "assignment"]
+    assert any(e["kind"] == "pool_rule" and e["stage"] == "parcel"
+               for e in frames[5]["details"][assignment["parcel_id"]]["evidence"])
     later = frames[9]
     assert not later["batch_parcels"]
     receipts = [e for e in later["events"] if e["type"] in {"origin_receipt", "serving_receipt"}]

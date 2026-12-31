@@ -98,6 +98,7 @@ from mpcs.core.LocalMatching import build_local_matchers
 from mpcs.core.SettlementUtils import (
     CrossReleaseBinding,
     SettlementEngine,
+    SettlementRejection,
     SettlementResult,
     SettlementWorldState,
 )
@@ -142,6 +143,16 @@ _PlatformTaskResult = TypeVar("_PlatformTaskResult")
 
 
 @dataclass(frozen=True, slots=True)
+class CrossCheck:
+    """Private execution facts after a draw, never exposed to a bidder."""
+
+    parcel_id: str
+    platform_id: str | None
+    drawn_vehicle_id: str | None
+    feasible: bool
+
+
+@dataclass(frozen=True, slots=True)
 class FrameEvents:
     """Committed physical facts for the most recent reset or step."""
 
@@ -149,6 +160,8 @@ class FrameEvents:
     lifecycle: tuple[ParcelLifecycleEvent, ...]
     dynamics: tuple[DynamicsEvent, ...]
     distance_km_by_vehicle: Mapping[str, float]
+    local_rejections: tuple[SettlementRejection, ...] = ()
+    cross_checks: tuple[CrossCheck, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1846,6 +1859,7 @@ class Environment:
             binding.parcel_token for binding in bindings
         )
         random_single_attempt = self._cross_selection_mode() == "random-single"
+        cross_checks = []
         for parcel_token in ordered_tokens:
             binding = binding_by_token[parcel_token]
             candidate_bundles_for_lot = tuple(
@@ -1867,6 +1881,7 @@ class Environment:
                     candidate_bundles=candidate_bundles_for_lot,
                 )
                 if selected_bundle is None:
+                    cross_checks.append(CrossCheck(binding.parcel_id, None, None, False))
                     continue
                 # A random fixed-payment strategy makes exactly one opaque
                 # handle choice before private feasibility validation.  A
@@ -1879,6 +1894,15 @@ class Environment:
                 candidate_bundles=candidate_bundles_for_lot,
                 serving_quality=self._serving_quality,
             )
+            verified = {item.server_payload.intent_token for item in verification.verified_server_intents}
+            if not candidate_bundles_for_lot:
+                cross_checks.append(CrossCheck(binding.parcel_id, None, None, False))
+            for bundle in candidate_bundles_for_lot:
+                cross_checks.append(CrossCheck(
+                    binding.parcel_id, bundle.server_payload.bidder_platform_id,
+                    bundle.private_receipt.private_candidate_vehicle_ids[0] if random_single_attempt else None,
+                    bundle.server_payload.intent_token in verified,
+                ))
             if not verification.verified_server_intents:
                 if candidate_bundles_for_lot:
                     # One selected/verified lot with no feasible intent is a
@@ -2141,6 +2165,7 @@ class Environment:
         self._last_events = FrameEvents(
             tuple(all_assignments), tuple(all_lifecycle_events),
             tuple(all_dynamics_events), MappingProxyType(distance_km_by_vehicle),
+            local_result.rejections, tuple(cross_checks),
         )
         self._metric_aggregator.consume(
             dynamics_events=self._last_events.dynamics,

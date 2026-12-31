@@ -11,6 +11,7 @@ from time import perf_counter
 from typing import Any
 
 from maps_demo.geography import prepared_geography
+from maps_demo.evidence import collect as collect_evidence
 from maps_demo.capa import CAPAAuctioneer, CAPABidder, FIRST_LAYER_SHARE
 from maps_demo.ramcom import RamCOMAuctioneer, RamCOMBidder, RamCOMLocalMatcher, RamCOMPolicy
 from mpcs.algorithms.baseline.Framework import BaselineLocalMatcher, build_baseline_components
@@ -299,6 +300,7 @@ def _world_snapshot(environment: Environment, road: Any, path_cache: dict,
                 "status": vehicle.status.value,
                 "load": vehicle.load_count,
                 "capacity": vehicle.max_capacity,
+                "route_version": vehicle.route_version,
                 "route": [stop.road_node_id for stop in vehicle.route_stops],
             }
             for vehicle_id, vehicle in world.vehicles_by_id.items()
@@ -343,6 +345,7 @@ class _RecordingMatcher:
         if self.trace["primary"] in (None, self.platform_id):
             self.trace["timing_s"]["local"] += perf_counter() - started
             for proposal in proposals:
+                self.trace["proposal_tokens"][proposal.proposal_token] = (proposal.parcel_id, proposal.vehicle_id)
                 self.trace["local_matches"].append({
                     "parcel_id": proposal.parcel_id,
                     "platform": proposal.platform_id,
@@ -438,7 +441,7 @@ class _RecordingAuctioneer:
 def _empty_trace() -> dict[str, Any]:
     return {
         "local_options": [], "local_matches": [], "auction_attempts": [],
-        "courier_bids": [], "tokens": {},
+        "courier_bids": [], "tokens": {}, "proposal_tokens": {},
         "intent_candidates": [], "platform_bids": [], "valid_bids": [], "awards": [],
         "timing_s": {"local": 0.0, "auction": 0.0}, "primary": "",
     }
@@ -631,15 +634,15 @@ class _TargetSession:
         return action
 
 
-def _frame_events(frame, initial, facts, actions, result, assignments):
+def _frame_events(frame, initial, facts, actions, result, assignments, dropoff_utility):
     """Keep engine times and ledger deltas separate from the display stages."""
     events = []
     batch = frame["batch"]
     decision_time = frame["decision_time_s"]
     end_time = frame["time_s"]
 
-    def emit(kind, stage, sim_time_s, **fields):
-        events.append(dict(type=kind, stage=stage, frame=batch, sim_time_s=sim_time_s, **fields))
+    def emit(event_type, stage, sim_time_s, /, **fields):
+        events.append(dict(type=event_type, stage=stage, frame=batch, sim_time_s=sim_time_s, **fields))
 
     def transitions(source, stage):
         for event in source.lifecycle:
@@ -650,6 +653,8 @@ def _frame_events(frame, initial, facts, actions, result, assignments):
         for event in source.dynamics:
             value = asdict(event)
             value["platform_id"] = frame["after"]["vehicles"][event.vehicle_id]["platform"]
+            if event.event_type.value == "dropoff_delivered":
+                value["dropoff_operational_utility_amount"] = dropoff_utility
             if event.parcel_id in assignments:
                 value["assignment_id"] = assignments[event.parcel_id][0]
             emit("dynamics", stage, event.event_time_s, **value)
@@ -661,6 +666,10 @@ def _frame_events(frame, initial, facts, actions, result, assignments):
             emit("decision", "parcel", decision_time, origin_platform_id=platform,
                  parcel_id=decision.parcel_id, action=decision.action.name)
     for parcel_id, values in frame["details"].items():
+        for fact in values.get("evidence", ()):
+            stage = fact["stage"]
+            emit("decision_evidence", stage, decision_time, parcel_id=parcel_id,
+                 **{k: v for k, v in fact.items() if k != "stage"})
         for key in ("local_options", "local_matches", "auction_attempts", "intent_candidates",
                     "courier_bids", "platform_bids", "valid_bids", "awards"):
             for entry in values.get(key, ()):
@@ -826,6 +835,9 @@ class _ReplayObserver:
                    if pid in self.catalog}
         for parcel_id, count in checks.items():
             details.setdefault(parcel_id, {})["no_local_checks"] = count
+        collect_evidence(details, environment.last_events, actions, self.matchers, thresholds,
+                         self.catalog, self.trace["proposal_tokens"], self.meta["algorithm"] == "ramcom",
+                         getattr(self.session, "decision_evidence", {}))
         current = self._record(after, environment.metrics, actions, batch, decision_time,
                                environment.current_time_s, record["mean_bpt_s"])
         frame = {
@@ -840,7 +852,8 @@ class _ReplayObserver:
             "prior_metrics": self.batches[-1] if self.batches else _initial_record(current, self.before),
         }
         frame["events"] = _frame_events(frame, self.initial, environment.last_events,
-                                        actions, result, self.assignments)
+                                        actions, result, self.assignments,
+                                        self.config.reward.dropoff_operational_utility_amount)
         self.initial = None
         self.batches.append(current)
         if self.batch_sink:
@@ -911,7 +924,7 @@ def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_
         "platforms": list(config.platform_ids), "algorithm": policy, "matcher": matcher,
         "mechanism": mechanism, "primary_platform": primary,
         "mode": "target_platform_demo" if target else settings["mode"],
-        "settings": settings, "source": "computed",
+        "settings": settings, "source": "computed", "evidence_version": 1,
     }
     catalog = _catalog(prepared, primary)
     observer = _ReplayObserver(config, prepared, primary, meta, catalog, prepared_geography(prepared),
