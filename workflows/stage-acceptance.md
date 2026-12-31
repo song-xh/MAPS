@@ -39,6 +39,12 @@ Run the HTTP checks in `test_catalog.py`, `test_daily_imports.py`, `test_allocat
 
 Follow the [full Haikou procedure](../docs/workbench.md#haikou-full-dataset). May 8 has 55,274 accepted orders. With partition seed 42 and a 60/40 split, the 09:00–10:00 window yields 1,276 pickups and 553 dropoffs for P1, 863 and 383 for P2. For separate dates from 16:00–17:00, expect 2,417 and 1,009 for P1 and 2,670 and 1,178 for P2. Check the 50 sampled orders in each replay and reconcile the run ledger.
 
+## Review external sources
+
+Run `python -m pytest -q workbench_tests/test_order_sources.py workbench_tests/test_network_sources.py workbench_tests/test_import_review.py workbench_tests/test_zero_fare.py`. Inspect an unfamiliar sheet and an extensionless file together. Check distinct mappings after reinspection. Save and reload a template. Confirm that an explicit network survives navigation, an ambiguous sample requires selection and a new road network can be added from the order wizard.
+
+Follow the [New York procedure](../docs/workbench.md#new-york-trips). Check 4,574 distinct first-column values and 15,514 repeated occurrences with zero exact repeats. Confirm that both the accepted count and source day survive a reload. Switch a weighted three-platform draft back to two source platforms on a dataset with two known owners. Only P1 and P2 should remain. For the New York short run, verify 50 distinct orders, 216 frames, entry into the second replay chunk and a matched reconciliation. Reuse the exported design with the CLI in the same test workspace.
+
 ## Archived Haikou sample
 
 1. Open the previously saved 514-order sample. Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
