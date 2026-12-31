@@ -57,7 +57,7 @@ def _method(name, versions, run=None, *, proposed=False):
         "version": settings.get("algorithm_version", versions[name] if proposed else None),
         "supported": not reason, "reason": reason,
         "history": _HISTORY.get(name, "Current observation and fixed scenario inputs."),
-        "future_orders": bool(settings.get("future_orders") or name in {"impgta", "ramcom"}),
+        "future_orders": bool(settings.get("future_orders") or name in algorithms.FUTURE_ORDER_METHODS),
         "model": settings.get("model"), "model_version": settings.get("model_version"),
         "parameters": settings.get("params", {}),
     }

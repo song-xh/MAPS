@@ -5,6 +5,8 @@ from pathlib import Path
 from . import assets
 from .spec import ALL, MIXED, TARGET
 
+FUTURE_ORDER_METHODS = {"impgta", "ramcom"}
+
 _POLICY_EVIDENCE = {
     "greedy": "Fare rank and feasible courier options",
     "rl-capa": "Revenue score, threshold and local checks",
@@ -18,7 +20,7 @@ def _builtins() -> list[dict]:
         return {
             "id": key, "name": label, "version": "1", "modes": modes, "category": category,
             "mechanism": mechanism, "description": description, "builtin": True,
-            "needs_model": key == "ppo", "future_orders": key == "impgta",
+            "needs_model": key == "ppo", "future_orders": key in FUTURE_ORDER_METHODS,
             "evidence": _POLICY_EVIDENCE.get(key, "Local plan selection and execution"),
             "schema": {"type": "object", "properties": schema or {}, "additionalProperties": False},
         }
@@ -36,7 +38,7 @@ def _builtins() -> list[dict]:
         method("impgta", "ImpGTA", [ALL, TARGET, MIXED], "pool-random-fixed",
                "Samples future orders to estimate demand before matching."),
         method("ramcom", "RamCOM", [TARGET], "ramcom",
-               "Sampled value thresholds and partner acceptance."),
+               "Threshold sampled using the maximum fare across the target workload, including future orders."),
         method("localsum", "LocalSum", [ALL, MIXED], "regional-fixed",
                "Select feasible local insertions and wait on unassigned pickups."),
         method("fed-ltd", "Fed-LTD", [ALL, MIXED], "residual-random",

@@ -36,6 +36,8 @@ def test_modes_parameters_and_mixed_pool_rules(root):
     }
     with pytest.raises(ValueError, match="ramcom"):
         resolve(root, ExperimentSpec(algorithms=["ramcom"]))
+    ramcom, = resolve(root, ExperimentSpec(algorithms=["ramcom"], profile={"mode": TARGET}))
+    assert ramcom["future_orders"]
     with pytest.raises(ValueError, match="greedy.cross_mechanism"):
         resolve(root, ExperimentSpec(parameters={"greedy": {"cross_mechanism": "bad"}}))
     with pytest.raises(ValueError, match="greedy"):
