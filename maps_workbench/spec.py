@@ -23,6 +23,9 @@ class ScenarioConfig(BaseModel):
     split: Literal["train", "validation", "test"] = "test"
     platforms: int = Field(default=4, ge=2, le=16)
     sources: dict[str, str] = {}
+    allocation: Literal["original", "weighted"] | None = None
+    partition_seed: int = Field(default=42, ge=0)
+    weights: dict[str, Annotated[float, Field(gt=0, le=100)]] = {}
     pickups_per_platform: Quota = 10
     dropoffs_per_platform: Quota = 0
     vehicles_per_platform: int = Field(default=2, gt=0)
@@ -109,28 +112,22 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
     network = assets.get_asset(root, "networks", scenario.network)
     if not (dataset["available"] and network["available"]):
         raise ValueError("Dataset or network is unavailable. Check local files.")
-    if scenario.dataset != "synthetic" and scenario.platforms != dataset["platforms"]:
+    if scenario.dataset != "synthetic" and not scenario.allocation and scenario.platforms != dataset["platforms"]:
         raise ValueError(f"This dataset requires {dataset['platforms']} platforms")
     settings = {**scenario.model_dump(), **spec.profile.model_dump(),
                 "dataset_name": dataset["name"], "network_name": network["name"],
                 "speed_km_per_s": scenario.speed_kmh / 3600,
                 "dataset_version": dataset["version"], "network_version": network["version"]}
     if not dataset["builtin"]:
-        from .external import available_orders
+        from .allocation import counts, plan
 
-        counts = available_orders(dataset, scenario.window_start, scenario.window_end)
-        sampled = {}
-        for platform, amounts in counts.items():
-            chosen = {}
-            for kind, count in amounts.items():
-                quota = getattr(scenario, kind + "s_per_platform")
-                chosen[kind] = count if quota == "all" else min(quota, count)
-            if not sum(chosen.values()):
-                raise ValueError(f"{platform} has no tasks. Check the arrival window and pickup or dropoff limits.")
-            sampled[platform] = chosen
-        settings.update(dataset_path=dataset["path"], network_path=network["path"],
-                        sample_counts=sampled, platform_sources=dataset["platform_map"],
+        settings.update(plan(dataset, scenario), network_path=network["path"],
+                        platform_sources=dataset["platform_map"],
                         timezone=dataset["timezone"], order_crs=dataset["crs"])
+        preview = counts(settings)
+        if preview["errors"]:
+            raise ValueError(" ".join(preview["errors"]))
+        settings.update(sample_counts=preview["sampled"])
         if dataset.get("derivation"):
             settings.update(import_seed=dataset["seed"], derivation=dataset["derivation"])
     elif scenario.dataset != "synthetic":

@@ -130,17 +130,14 @@ def prepare_external(settings: dict):
         raise ValueError("Orders were matched to a different network. Reimport them for this network.")
     if settings.get("split", "test") != "test":
         raise ValueError("Imported orders are available for the test split only")
-    platforms = metadata["platforms"]
-    if int(settings.get("platforms", platforms)) != platforms:
+    platforms = int(settings.get("platforms", metadata["platforms"]))
+    if not settings.get("allocation") and platforms != metadata["platforms"]:
         raise ValueError(f"These orders require {platforms} platforms")
     first, last = window(metadata["window_start"], metadata["window_end"])
     start, end = window(settings.get("window_start", metadata["window_start"]),
                         settings.get("window_end", metadata["window_end"]))
     if start < first or end > last:
         raise ValueError("The selected time range exceeds the imported order window")
-    rows = pq.read_table(path, filters=[
-        ("arrival_time_s", ">=", start), ("arrival_time_s", "<", end),
-    ]).to_pylist()
     config = ExperimentConfig(master_seed=int(settings.get("seed", metadata["seed"])))
     step = int(settings.get("step_size_s", config.simulation.step_size_s))
     deadline = int(settings.get("deadline_s", config.parcel.pickup_deadline_min_s))
@@ -152,7 +149,18 @@ def prepare_external(settings: dict):
         simulation=replace(config.simulation, platform_num=platforms, step_size_s=step,
                            start_time_s=start, end_time_s=end + deadline, cpu_workers=1),
     )
-    selected, counts = _select(rows, config, settings)
+    if settings.get("allocation"):
+        from .allocation import allocated_orders
+
+        selected = allocated_orders(settings)
+        rows = [row for group in selected.values() for row in group]
+        counts = {kind: [settings["sample_counts"][p][kind] for p in config.platform_ids]
+                  for kind in ("pickup", "dropoff")}
+    else:
+        rows = pq.read_table(path, filters=[
+            ("arrival_time_s", ">=", start), ("arrival_time_s", "<", end),
+        ]).to_pylist()
+        selected, counts = _select(rows, config, settings)
     capacity = int(settings.get("vehicle_capacity", config.ev.vehicle_capacity))
     road = load_road_network_artifact(network, source_cache_size=config.graph.shortest_path_source_cache_size)
     try:
