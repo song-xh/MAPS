@@ -6,11 +6,13 @@ from dataclasses import replace
 from math import isfinite
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
+from xml.sax import SAXParseException
 
 import networkx as nx
 import numpy as np
 from scipy.sparse.csgraph import connected_components
 
+from mpcs.core.Domain import GeoPoint
 from mpcs.core.RoadArtifact import (
     RoadArtifactManifest,
     _read_manifest,
@@ -20,6 +22,9 @@ from mpcs.core.RoadArtifact import (
     road_artifact_fingerprint,
 )
 from mpcs.core.RoadNetwork import RoadNetwork
+from mpcs.utils.Economics import haversine_distance
+from .coordinates import to_wgs84
+from .road_sources import edge_distance, inspect_network, line_graph, road_paths
 
 
 def bounds(points: np.ndarray) -> list[float]:
@@ -30,35 +35,117 @@ def preview_indices(count: int, limit: int) -> np.ndarray:
     return np.linspace(0, count - 1, min(count, limit), dtype=int)
 
 
+# Extents of the bundled operating graphs. Use the actual graph once it has been compiled.
+_PRESET_EXTENTS = {
+    "synthetic": [104, 30.7, 104.001, 30.7],
+    "chengdu": [103.6230238, 30.2452138, 104.5369248, 31.113566],
+    "shanghai": [120.8576024, 30.6974858, 121.972304, 31.8572955],
+    "new_york": [-74.2549337, 40.4983853, -73.7004728, 40.9126478],
+}
+
+
+def network_candidates(root: Path, options: dict) -> dict:
+    """Compare a bounded sample against available networks without compiling the catalog."""
+    from .assets import list_assets, network_detail
+
+    selected = options.get("network")
+    nodes = [str(n).strip() for n in options.get("node_ids", []) if n is not None and str(n).strip()]
+    coords = options.get("points", []) if not nodes else []
+    if not nodes and not coords:
+        return {"candidates": [], "selected": selected, "recommended": None,
+                "warnings": ["Map coordinates or road node IDs to compare networks."]}
+    radius = float(options.get("max_distance_m", 1000))
+    if not isfinite(radius) or radius <= 0:
+        raise ValueError("The matching distance must be a positive number of metres.")
+    sample = preview_indices(len(nodes or coords), 400)
+    if nodes:
+        nodes = [nodes[i] for i in sample]
+    points = []
+    if coords:
+        for i in sample:
+            x, y = coords[i]
+            lon, lat = to_wgs84(x, y, options.get("crs") or "EPSG:4326")
+            points.append(GeoPoint(longitude_deg=lon, latitude_deg=lat))
+    candidates, warnings = [], []
+    for item in list_assets(root, "networks"):
+        if not item["available"]:
+            continue
+        key = item["id"]
+        compiled = (Path(item["path"]) / "manifest.json").is_file()
+        if key == selected and not compiled:
+            item = network_detail(root, key)
+            compiled = True
+        extent = item.get("bounds") or _PRESET_EXTENTS.get(key)
+        if not compiled and nodes:
+            continue
+        result = {k: item[k] for k in ("id", "name", "version", "builtin")}
+        if compiled:
+            with load_road_network_artifact(Path(item["path"]), source_cache_size=1) as road:
+                if nodes:
+                    matched = sum(n in road.node_id_set for n in nodes)
+                    result["method"] = "node_ids"
+                else:
+                    distances = [haversine_distance(p, road.location(n), 6371008.8)
+                                 for p, n in zip(points, road.nearest_node_ids(points))]
+                    matched = sum(d <= radius for d in distances)
+                    result.update(method="nearest", median_distance_m=round(float(np.median(distances)), 2))
+        else:
+            west, south, east, north = extent
+            matched = sum(west <= p.longitude_deg <= east and south <= p.latitude_deg <= north for p in points)
+            result["method"] = "bounds"
+        candidates.append({**result, "bounds": extent, "matched": matched, "total": len(sample),
+                           "coverage": matched / len(sample)})
+    candidates.sort(key=lambda c: (-c["matched"], c["method"] == "bounds", c.get("median_distance_m", 0)))
+    likely = [c for c in candidates if c["coverage"] >= 0.90]
+    recommended = likely[0]["id"] if len(likely) == 1 else None
+    if selected:
+        choice = next((c for c in candidates if c["id"] == selected), None)
+        if not choice:
+            warnings.append("The selected network is unavailable.")
+        elif choice["matched"] < choice["total"]:
+            warnings.append("Some sample locations do not match the selected network.")
+    elif len(likely) > 1:
+        warnings.append("Several networks cover the sample. Choose the intended network and version.")
+    elif not likely:
+        warnings.append("No close sample match. Check the CRS or select a network to verify it.")
+    elif likely[0]["coverage"] < 1:
+        warnings.append(f"Only {likely[0]['matched']} of {len(sample)} sample locations match. "
+                        "Confirm the network and check unmatched orders before importing.")
+    return dict(candidates=candidates, recommended=recommended, selected=selected, warnings=warnings)
+
+
 def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifactManifest]:
     try:
         graph = nx.read_graphml(source)
     except (ParseError, nx.NetworkXError, KeyError) as error:
         raise ValueError(f"{source.name}: invalid GraphML ({error})") from error
-    crs = str(graph.graph.get("crs") or options.get("crs", "")).upper()
-    if crs != "EPSG:4326":
-        raise ValueError("GraphML needs EPSG:4326 coordinates. Set the CRS if the file omits it.")
+    declared = str(graph.graph.get("crs") or "").strip().upper()
+    crs = str(options.get("crs") or declared).strip().upper()
+    if crs != "EPSG:4326" and not options.get("crs"):
+        raise ValueError("GraphML needs EPSG:4326 coordinates. Confirm a source CRS for conversion.")
+    if declared and declared != crs:
+        raise ValueError(f"GraphML declares {declared}. Confirm the declared CRS for EPSG:4326 conversion.")
     mapping = options.get("mapping", {})
     x, y = (mapping.get(key, key) for key in ("x", "y"))
+    if x == y:
+        raise ValueError("Use different source fields for longitude and latitude.")
     for node, attrs in graph.nodes(data=True):
         try:
-            lon, lat = float(attrs[x]), float(attrs[y])
-            if not (-180 <= lon <= 180 and -90 <= lat <= 90):
-                raise ValueError
+            lon, lat = to_wgs84(attrs[x], attrs[y], crs)
             attrs.update(x=lon, y=lat)
         except (KeyError, ValueError, TypeError) as error:
             raise ValueError(f"Node {node}: invalid longitude/latitude in {x}, {y}") from error
     for start, end, attrs in graph.edges(data=True):
         field = mapping.get("length_m", "length_m" if "length_m" in attrs else "length")
         try:
-            distance = float(attrs[field])
-            if not isfinite(distance) or distance <= 0:
-                raise ValueError
-            attrs["length_m"] = distance
+            attrs["length_m"] = edge_distance(attrs[field], options)
         except (KeyError, ValueError, TypeError) as error:
             raise ValueError(f"Edge {start} to {end}: {field} must be a positive distance in metres") from error
+    return _routing_graph(source, graph, "graphml-distance-v1")
+
+
+def _routing_graph(source, graph, parser, **audit):
     road = RoadNetwork(graph, source_cache_size=1)
-    parser = "graphml-distance-v1"
     stat = source.stat()
     manifest = RoadArtifactManifest(
         fingerprint=road_artifact_fingerprint(source, parser),
@@ -69,27 +156,40 @@ def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifac
         directed=road.graph_is_directed,
         node_count=len(road.node_ids),
         edge_count=road.edge_count,
-        audit={"source_edges": graph.number_of_edges(), "source_nodes": len(graph)},
+        audit={"source_edges": graph.number_of_edges(), "source_nodes": len(graph), **audit},
     )
     return road, manifest
 
 
 def import_network(options: dict, directory: Path) -> dict:
     """Retain the largest mutually reachable component for station round trips."""
-    if len(options.get("paths", [])) != 1:
-        raise ValueError("Select one GraphML file or compiled road directory")
-    source = Path(options["paths"][0]).resolve()
+    if options.get("format", "auto") == "auto" or (
+        options.get("format") in ("geojson", "tables") and "mapping" not in options
+    ):
+        detected = inspect_network(options)["options"]
+        options = {**detected, **options, "format": detected["format"]}
+    paths = road_paths(options)
+    source = paths[0]
     kind = options["format"]
-    if str(options.get("crs") or "EPSG:4326").upper() != "EPSG:4326":
-        raise ValueError("Road CRS must be EPSG:4326. Convert projected coordinates before import.")
+    if kind != "tables" and len(paths) != 1:
+        raise ValueError("Select one GraphML file or compiled road directory")
+    if kind in ("legacy-chengdu-v1", "osm-shanghai-v1"):
+        return prepare_builtin({"source_path": str(source), "path": str(directory.resolve() / "network"), "format": kind})
     if kind == "graphml":
         road, manifest = _read_graphml(source, options)
+    elif kind in ("tables", "geojson"):
+        graph, generated = line_graph(paths, options)
+        road, manifest = _routing_graph(source, graph, f"{kind}-distance-v1", generated_lengths=generated)
     elif kind == "compiled":
         manifest = _read_manifest(source)
         road = load_road_network_artifact(source, source_cache_size=1)
     else:
-        raise ValueError("Network format must be graphml or compiled")
-    return _store_network(road, manifest, directory.resolve() / "network", kind)
+        raise ValueError("Choose GraphML, OSM, GeoJSON, node and edge tables or an MPCS directory.")
+    report = _store_network(road, manifest, directory.resolve() / "network", kind)
+    report.update(source_crs=options.get("crs") or "EPSG:4326", mapping=options.get("mapping", {}))
+    if report["stats"].get("generated_lengths"):
+        report["warnings"].append(f"Calculated {report['stats']['generated_lengths']} segment lengths from coordinates.")
+    return report
 
 
 def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Path, kind: str) -> dict:
@@ -122,8 +222,8 @@ def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Pa
             "retained_nodes": len(ids),
             "retained_arcs": int(csr.nnz),
         }
-        if kind == "graphml":
-            stats["source_edges"] = manifest.audit["source_edges"]
+        if kind in ("graphml", "geojson", "tables"):
+            stats.update(manifest.audit)
         output.mkdir(parents=True, exist_ok=True)
         _write_artifact(
             output,
@@ -183,7 +283,11 @@ def prepare_builtin(item: dict) -> dict:
     if kind == "graphml":
         return import_network({"format": kind, "paths": [item["source_path"]], "crs": item["crs"]}, output.parent)
 
-    manifest = compile_road_artifact(Path(item["source_path"]), output, parser_version=kind)
+    source = Path(item["source_path"])
+    try:
+        manifest = compile_road_artifact(source, output, parser_version=kind)
+    except (SAXParseException, ParseError, nx.NetworkXError, KeyError) as exc:
+        raise ValueError(f"{source.name}: invalid road XML ({exc})") from exc
     audit = dict(manifest.audit)
     with load_road_network_artifact(output, source_cache_size=1) as road:
         # Both native parsers normalize the raw streets to an undirected component.

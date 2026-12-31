@@ -259,6 +259,8 @@ def preview_asset(root: Path, kind: str, options: dict) -> dict:
         report = importer(options, directory)
         if kind == "datasets":
             report.update(network=network["id"], splits=["test"])
+        else:
+            report.update({field: options[field] for field in ("source", "description", "url") if options.get(field)})
         return register(root, kind, name, {**report, "options": options}, key=key,
                         preview=True, reuse_key=reuse)
     except Exception as exc:
