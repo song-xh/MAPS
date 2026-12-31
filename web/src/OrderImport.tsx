@@ -1,23 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, Upload, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Database, RefreshCw, Upload, X } from 'lucide-react'
 import { api, post, type Dict } from './api'
 import { Button, ErrorNotice } from './ui'
-
-const fields = {
-  arrival_time: 'Arrival time',
-  longitude: 'Longitude',
-  latitude: 'Latitude',
-  order_id: 'Order ID',
-  platform_id: 'Source platform',
-  end_time: 'End time',
-  destination_lon: 'Destination longitude',
-  destination_lat: 'Destination latitude',
-  parcel_type: 'Parcel type',
-  fare_amount: 'Fare',
-  capacity_units: 'Capacity demand',
-}
-const required = ['arrival_time', 'longitude', 'latitude']
-const attributes = ['parcel_type', 'fare_amount', 'capacity_units'] as const
+import { NetworkImport } from './NetworkImport'
+import { OrderNetwork } from './OrderNetwork'
+import {
+  DuplicateRules,
+  FieldMapping,
+  GroupSettings,
+  ReadSettings,
+  TimeRules,
+  groupLabel,
+  quantity,
+} from './OrderMapping'
+import { Adaptation, Templates, attributePolicy } from './OrderPolicies'
+import './order-import.css'
 
 export function DailyCounts({ days }: { days: Dict[] }) {
   const [filter, set] = useState('')
@@ -28,9 +25,7 @@ export function DailyCounts({ days }: { days: Dict[] }) {
   return (
     <section className="day-counts">
       <div className="between">
-        <h3>
-          {days[0].date === 'undated' ? 'Time of day only' : days.length.toLocaleString() + ' source days'}
-        </h3>
+        <h3>{days[0].date === 'undated' ? 'Time of day only' : quantity(days.length, 'source day')}</h3>
         {days.length > 8 && (
           <input
             type="search"
@@ -88,59 +83,191 @@ type Props = {
   report: (data: Dict) => ReactNode
 }
 
+const steps = ['Sources', 'Inspect', 'Field mapping', 'Adaptation', 'Network', 'Review & save']
+const nextLabel = [
+  'Inspect sources',
+  'Map fields',
+  'Set adaptation',
+  'Choose network',
+  'Validate & preview',
+  'Confirm import',
+]
+
+function SourceStats({ data }: { data: Dict }) {
+  return (
+    <div className="oi-summary">
+      {[
+        [data.files, 'Files'],
+        [data.groups.length, 'Layouts'],
+        [data.raw_rows, 'Rows'],
+        [data.days.length, 'Source days'],
+      ].map(([value, label]) => (
+        <div key={label}>
+          <b>{value.toLocaleString()}</b>
+          <small>{value === 1 ? label.slice(0, -1) : label}</small>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function GroupStats({ group: g }: { group: Dict }) {
+  const s = g.stats
+  const owners = Object.entries<number>(s.platforms ?? {})
+  return (
+    <>
+      <div className="oi-summary">
+        {[
+          [g.raw_rows, 'Source rows'],
+          [g.invalid_rows, 'Invalid rows'],
+          [s.distinct_ids, 'Distinct IDs'],
+          [s.missing_ids, 'Missing IDs'],
+        ].map(([v, label]) => (
+          <div key={label}>
+            <b>{v?.toLocaleString() ?? '—'}</b>
+            <small>{v === 1 ? label.slice(0, -1) : label}</small>
+          </div>
+        ))}
+      </div>
+      <div className="oi-block">
+        <div className="between">
+          <b>Source platforms · {owners.length}</b>
+          <small>{quantity(s.missing_platforms ?? 0, 'row')} without a platform</small>
+        </div>
+        {owners.length ? (
+          <div className="row wrap oi-owners">
+            {owners.map(([name, n]) => (
+              <span className="tag" key={name}>
+                {name} · {n.toLocaleString()}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <p>
+            No source platform detected. You can map a column or split daily orders between platforms when
+            creating an experiment.
+          </p>
+        )}
+      </div>
+      {g.mapping.arrival_time ? (
+        <>
+          <div className="between">
+            <b>Arrivals · {g.timezone}</b>
+            <small>{[s.min_time, s.max_time].filter((v) => v != null).join(' – ')}</small>
+          </div>
+          <DailyCounts days={g.days} />
+        </>
+      ) : (
+        <p className="oi-notice">Choose an arrival column in Field mapping to calculate daily counts.</p>
+      )}
+      {(!!s.invalid_end_times || !!s.reversed_timestamps) && (
+        <small>
+          {quantity(s.invalid_end_times, 'invalid end time')} · {quantity(s.reversed_timestamps, 'end time')}{' '}
+          before arrival
+        </small>
+      )}
+      {!!g.errors.length && (
+        <details>
+          <summary>Invalid row examples</summary>
+          <pre>{g.errors.join('\n')}</pre>
+        </details>
+      )}
+      {g.warnings?.map((w: string) => (
+        <p className="oi-notice" key={w}>
+          {w}
+        </p>
+      ))}
+    </>
+  )
+}
+
+function mappingIssue(groups: Dict[]) {
+  for (const g of groups) {
+    const m = g.mapping
+    const missing = !m.arrival_time
+      ? 'Map arrival time.'
+      : !m.road_node_id && !(m.longitude && m.latitude)
+        ? 'Map a road node or both origin coordinates.'
+        : Boolean(m.destination_lon) !== Boolean(m.destination_lat)
+          ? 'Map both destination coordinates or neither.'
+          : ''
+    if (missing) return groupLabel(g) + ' · ' + missing
+  }
+  return ''
+}
+
 export function OrderImport({ networks, networkId, close, done, report }: Props) {
-  const [options, set] = useState<Dict>({
-    schema: 'mapped-parcel-v2',
+  const [step, go] = useState(0)
+  const [local, setLocal] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [read, setRead] = useState<Dict>({ format: 'auto' })
+  const [options, setOptions] = useState<Dict>({
     name: '',
     source: '',
     description: '',
     url: '',
-    format: 'csv',
     network: networkId,
+    networkExplicit: !!networkId,
     crs: 'EPSG:4326',
-    timezone: 'Asia/Shanghai',
-    seed: 42,
     max_distance_m: 1000,
     invalid_rows: 'filter',
     unmatched: 'filter',
-    adaptation: { parcel_type: 'fill', fare_amount: 'fill', capacity_units: 'fill' },
-    pickup_probability: 0.7,
-    pickup_fare: [10, 15],
-    dropoff_fare: 0,
-    capacity_units: [2, 10],
-    pickup_value: 'pickup',
-    dropoff_value: 'dropoff',
   })
-  const [local, setLocal] = useState('')
-  const [files, setFiles] = useState<File[]>([])
   const [inspection, inspect] = useState<Dict>()
-  const [mapping, map] = useState<Dict>({})
-  const [step, change] = useState(0)
   const [preview, show] = useState<Dict>()
+  const [edits, setEdits] = useState<Record<string, Dict>>({})
+  const [active, focus] = useState('')
+  const [dirty, mark] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [progress, track] = useState<Dict>()
   const [error, fail] = useState<unknown>()
-  const [retry, refresh] = useState(0)
   const [saving, save] = useState(false)
-  const job = useRef('')
-  const draft = useRef('')
-  const paths = useRef<string[]>([])
+  const [retry, refresh] = useState(0)
   const fileInput = useRef<HTMLInputElement>(null)
-  const timeColumn = mapping.arrival_time
-  const update = (key: string, value: unknown) => set((prev) => ({ ...prev, [key]: value }))
-  const cancelJob = () => {
-    if (job.current)
-      void api('/api/imports/' + job.current + '/progress', { method: 'DELETE', keepalive: true }).catch(
-        console.error,
-      )
-    job.current = ''
+  const paths = useRef<string[]>([])
+  const draft = useRef('')
+  const task = useRef<AbortController | undefined>(undefined)
+  const delay = useRef<number | undefined>(undefined)
+  const patch = (values: Dict) => {
+    fail(undefined)
+    setOptions((old) => ({ ...old, ...values }))
+  }
+  const groups: Dict[] = (inspection?.groups ?? []).map((g: Dict) => {
+    const edit = edits[g.id]
+    return { ...g, enabled: edit?.enabled ?? g.enabled, mapping: { ...g.mapping, ...edit?.mapping } }
+  })
+  const selected = groups.filter((g) => g.enabled)
+  const visible = step === 1 ? groups : selected
+  const group = visible.find((g) => g.id === active) ?? visible[0]
+  const edit = edits[group?.id] ?? {}
+  const policy = attributePolicy(selected, options).selected
+  const mappings: Dict[] = groups.map((g) => {
+    const change = edits[g.id]
+    return {
+      id: g.id,
+      ...change,
+      enabled: g.enabled,
+      deduplication: change?.deduplication ?? g.recommended?.deduplication,
+    }
+  })
+  function change(values: Dict, id = group.id) {
+    setEdits((previous) => ({ ...previous, [id]: { ...previous[id], ...values } }))
+    if (Object.keys(values).some((k) => !['deduplication', 'dedup_fields'].includes(k))) mark(true)
+    fail(undefined)
   }
   const discard = async () => {
     if (draft.current) await api('/api/imports/' + draft.current, { method: 'DELETE', keepalive: true })
     draft.current = ''
   }
+  function cancel() {
+    window.clearTimeout(delay.current)
+    task.current?.abort()
+    task.current = undefined
+    track(undefined)
+  }
   useEffect(() => {
     const leave = () => {
-      cancelJob()
+      cancel()
       void discard().catch(console.error)
     }
     window.addEventListener('pagehide', leave)
@@ -149,171 +276,158 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
       leave()
     }
   }, [])
-  async function run(endpoint: string, input: Dict, current = () => true) {
-    const { job: id } = await post('/api/imports/' + endpoint + '?background=true', input)
-    const url = '/api/imports/' + id + '/progress'
-    if (!current()) {
-      await api(url, { method: 'DELETE' })
+  async function run(endpoint: string, input: Dict, signal: AbortSignal) {
+    const { job } = await post('/api/imports/' + endpoint + '?background=true', input)
+    const url = '/api/imports/' + job + '/progress'
+    const stop = () => void api(url, { method: 'DELETE', keepalive: true }).catch(console.error)
+    if (signal.aborted) {
+      stop()
       return
     }
-    job.current = id
-    while (job.current === id) {
-      const result = await api(url)
-      if (job.current !== id || !current()) return
-      if (result.status !== 'running') {
-        job.current = ''
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      while (!signal.aborted) {
+        const result = await api(url, { signal })
         if (result.status === 'completed') return result.result
-        throw new Error(result.error || 'Import cancelled')
+        if (result.status !== 'running') throw new Error(result.error || 'Import cancelled')
+        track(result)
+        await new Promise((resolve) => setTimeout(resolve, 350))
       }
-      track(result)
-      await new Promise((resolve) => setTimeout(resolve, 350))
+    } finally {
+      signal.removeEventListener('abort', stop)
+    }
+  }
+  async function process(kind: 'inspect' | 'validate', next?: number) {
+    cancel()
+    const controller = new AbortController()
+    task.current = controller
+    const signal = controller.signal
+    fail(undefined)
+    track({ stage: kind === 'validate' ? 'Validating orders' : 'Inspecting sources' })
+    try {
+      if (!paths.current.length && files.length) {
+        const body = new FormData()
+        files.forEach((f) => body.append('files', f))
+        const uploaded = await api<string[]>('/api/uploads', { method: 'POST', body, signal })
+        if (signal.aborted) return
+        paths.current = uploaded
+      }
+      const source = {
+        ...read,
+        paths: files.length
+          ? paths.current
+          : local
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean),
+      }
+      if (kind === 'inspect') {
+        const result = await run('inspect', { ...source, groups: step === 0 ? [] : mappings }, signal)
+        if (!result || signal.aborted) return
+        // Keep automatic suggestions separate from the edits used to compute fresh counts.
+        const refreshed = result.groups.map((g: Dict) => {
+          const first = inspection?.groups.find((p: Dict) => p.id === g.id)
+          return first &&
+            first.header === g.header &&
+            first.columns.length === g.columns.length &&
+            first.columns.every((c: string, i: number) => c === g.columns[i])
+            ? { ...g, mapping: first.mapping, fields: first.fields }
+            : g
+        })
+        inspect({ ...result, groups: refreshed })
+        mark(false)
+        if (next === 3 || next === 4) {
+          const reason = mappingIssue(result.groups.filter((g: Dict) => g.enabled))
+          if (reason) throw new Error(reason)
+        }
+      } else {
+        const {
+          name,
+          source: origin,
+          url,
+          description,
+          network,
+          crs,
+          max_distance_m,
+          invalid_rows,
+          unmatched,
+        } = options
+        const zones = new Set(selected.map((g) => g.timezone))
+        const result = await run(
+          'datasets/preview',
+          {
+            ...source,
+            name,
+            source: origin,
+            url,
+            description,
+            network,
+            crs,
+            max_distance_m,
+            invalid_rows,
+            unmatched,
+            ...policy,
+            schema: 'mapped-parcel-v2',
+            timezone: zones.size === 1 ? selected[0].timezone : undefined,
+            groups: mappings.map((m, i) => ({ ...m, mapping: groups[i].mapping })),
+          },
+          signal,
+        )
+        if (!result || signal.aborted) return
+        draft.current = result.registered ? '' : result.id
+        show(result)
+      }
+      if (next !== undefined) go(next)
+    } catch (exc) {
+      if (!signal.aborted) fail(exc)
+    } finally {
+      if (!signal.aborted) {
+        track(undefined)
+        task.current = undefined
+      }
     }
   }
   useEffect(() => {
-    let current = true
-    if (!local.trim() && !files.length) {
-      inspect(undefined)
-      track(undefined)
-      return
-    }
+    inspect(undefined)
+    setEdits({})
+    focus('')
+    mark(false)
     fail(undefined)
-    track({ stage: 'Inspecting source' })
-    const timer = setTimeout(async () => {
-      try {
-        let selected = local
-          .split('\n')
-          .map((s) => s.trim())
-          .filter(Boolean)
-        if (files.length) {
-          if (!paths.current.length) {
-            const data = new FormData()
-            files.forEach((f) => data.append('files', f))
-            const uploaded = await api<string[]>('/api/uploads', { method: 'POST', body: data })
-            if (!current) return
-            paths.current = uploaded
-          }
-          selected = paths.current
-        }
-        paths.current = selected
-        const data = await run(
-          'inspect',
-          {
-            paths: selected,
-            format: options.format,
-            header: options.header,
-            timezone: options.timezone,
-            mapping: timeColumn === undefined ? {} : { arrival_time: timeColumn },
-          },
-          () => current,
-        )
-        if (data && current) inspect(data)
-      } catch (e) {
-        if (current) {
-          fail(e)
-          inspect(undefined)
-        }
-      } finally {
-        if (current) track(undefined)
-      }
-    }, 450)
-    return () => {
-      current = false
-      clearTimeout(timer)
-      cancelJob()
-    }
-  }, [local, files, options.format, options.header, options.timezone, timeColumn, retry])
-
-  const columns: string[] = inspection?.columns ?? []
-  const mapped = { ...inspection?.mapping, ...mapping }
-  const incomplete =
-    required.some((k) => !mapped[k]) ||
-    attributes.some((k) => options.adaptation[k] === 'source' && !mapped[k])
-  function selectColumn(k: keyof typeof fields) {
-    return (
-      <label key={k}>
-        {fields[k]}
-        <select
-          aria-label={fields[k]}
-          value={mapped[k] ?? ''}
-          required={required.includes(k)}
-          disabled={options.adaptation[k] === 'generate'}
-          onChange={(e) => map({ ...mapping, [k]: e.target.value })}
-        >
-          <option value="">{required.includes(k) ? 'Select a column' : 'Unmapped'}</option>
-          {columns.map((c, i) => (
-            <option value={c} key={c}>
-              {inspection?.header ? c : 'Column ' + c} · {inspection?.example[i] || '(empty)'}
-            </option>
-          ))}
-        </select>
-      </label>
-    )
-  }
-  function input(k: string, label: string, type = 'text', min?: number) {
-    return (
-      <label>
-        {label}
-        <input
-          aria-label={label}
-          type={type}
-          min={min}
-          step={type === 'number' ? (k === 'seed' ? 1 : 'any') : undefined}
-          required={type === 'number' || k === 'timezone'}
-          value={options[k]}
-          onChange={(e) =>
-            update(k, type === 'number' && e.target.value !== '' ? e.target.valueAsNumber : e.target.value)
-          }
-        />
-      </label>
-    )
-  }
-  function range(k: string, label: string) {
-    return ['min', 'max'].map((side, i) => (
-      <label key={side}>
-        {label} {side}
-        <input
-          required
-          type="number"
-          min={k === 'capacity_units' ? 1 : 0}
-          step={k === 'capacity_units' ? 1 : 0.01}
-          value={options[k][i]}
-          onChange={(e) =>
-            update(
-              k,
-              options[k].map((v: number, j: number) =>
-                i === j ? (e.target.value ? e.target.valueAsNumber : '') : v,
-              ),
+    if (!local.trim() && !files.length) return
+    track({ stage: 'Inspecting sources' })
+    delay.current = window.setTimeout(() => void process('inspect'), 450)
+    return cancel
+  }, [local, files, read, retry])
+  const issue =
+    step === 1 && !selected.length
+      ? 'Include at least one source group.'
+      : step === 2
+        ? mappingIssue(selected)
+        : step === 3
+          ? mappings.some(
+              (m, i) =>
+                m.enabled &&
+                m.deduplication === 'custom' &&
+                (!m.dedup_fields?.length || m.dedup_fields.some((f: string) => !groups[i].mapping[f])),
             )
-          }
-        />
-      </label>
-    ))
-  }
+            ? 'Choose fields for custom deduplication in each included group.'
+            : mappings.some(
+                  (m, i) => m.enabled && m.deduplication === 'order_id' && !groups[i].mapping.order_id,
+                )
+              ? 'Map the order ID or choose a different duplicate rule.'
+              : Object.entries(policy.adaptation).some(
+                    ([key, rule]) => rule === 'source' && selected.some((g) => !g.mapping[key]),
+                  )
+                ? 'Map source-only attributes for every group or choose a generation rule.'
+                : ''
+          : step === 4 && !networks.some((n) => n.available && n.id === options.network)
+            ? 'Select a road network to validate all orders.'
+            : ''
   async function advance() {
+    if (progress || saving || issue) return
     fail(undefined)
-    if (step === 0) {
-      change(1)
-      return
-    }
-    if (step === 1) {
-      track({ stage: 'Validating orders' })
-      try {
-        const result = await run('datasets/preview', {
-          ...options,
-          paths: paths.current,
-          header: inspection?.header,
-          mapping: mapped,
-        })
-        if (!result) return
-        draft.current = result.registered ? '' : result.id
-        show(result)
-        change(2)
-      } catch (e) {
-        fail(e)
-      } finally {
-        track(undefined)
-      }
-    } else {
+    if (step === 4) return process('validate', 5)
+    if (step === 5) {
       save(true)
       try {
         const saved = await post('/api/imports/' + preview!.id + '/confirm')
@@ -324,46 +438,78 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
       } finally {
         save(false)
       }
-    }
+    } else if (dirty && (step === 1 || step === 2 || step === 3)) await process('inspect', step + 1)
+    else go(step + 1)
   }
-  async function back() {
+  async function back(index: number) {
     fail(undefined)
     try {
-      await discard()
-      show(undefined)
-      change(step - 1)
+      if (step === 5) {
+        await discard()
+        show(undefined)
+      }
+      go(index)
     } catch (e) {
       fail(e)
     }
   }
-  const sourceReady = inspection && inspection.raw_rows > inspection.invalid_rows
+  if (adding)
+    return (
+      <NetworkImport
+        close={() => setAdding(false)}
+        done={(n) => {
+          patch({ network: n.id, networkExplicit: true })
+          setAdding(false)
+        }}
+        report={report}
+      />
+    )
+  const busy = !!progress || saving
   return (
-    <div className="scrim">
+    <div className="scrim oi-scrim">
       <section
-        className="panel dialog import-dialog orders-dialog"
+        className="panel dialog import-dialog orders-dialog oi-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Import dataset"
       >
-        <header className="between">
-          <div>
-            <h2>Import order dataset</h2>
-            <div className="import-steps">
-              {['Source & inspection', 'Field mapping', 'Review'].map((title, i) => (
-                <span key={title} aria-current={i === step ? 'step' : undefined}>
-                  {i + 1} · {title}
-                </span>
-              ))}
+        <header>
+          <div className="between">
+            <div className="row">
+              <span className="asset-icon">
+                <Database size={18} />
+              </span>
+              <div>
+                <h2>Import order dataset</h2>
+                <small>
+                  {options.name || 'Local workspace'} · Step {step + 1} of 6
+                </small>
+              </div>
             </div>
+            <Button variant="ghost" size="icon" aria-label="Close" disabled={saving} onClick={close}>
+              <X />
+            </Button>
           </div>
-          <Button size="icon" variant="ghost" aria-label="Close" disabled={saving} onClick={close}>
-            <X />
-          </Button>
+          <nav aria-label="Import steps" className="oi-steps">
+            {steps.map((title, i) => (
+              <button
+                type="button"
+                key={title}
+                aria-current={step === i ? 'step' : undefined}
+                disabled={i >= step || busy}
+                onClick={() => void back(i)}
+              >
+                <span>{i < step ? <Check size={14} /> : i + 1}</span>
+                {title}
+              </button>
+            ))}
+          </nav>
         </header>
         <form
-          className="import-body"
           id="import-orders"
+          className="import-body"
           key={step}
+          inert={busy && step !== 0}
           onSubmit={(e) => {
             e.preventDefault()
             void advance()
@@ -371,65 +517,39 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
         >
           {step === 0 && (
             <>
-              <div className="form-grid import-settings">
-                {input('name', 'Asset name')}
-                <label>
-                  File format
-                  <select
-                    value={options.format}
-                    onChange={(e) => {
-                      const format = e.target.value
-                      map({})
-                      inspect(undefined)
-                      const matches = networks.filter((n) => n.available && /haikou|海口/i.test(n.name))
-                      const network =
-                        !options.network && format === 'haikou' && matches.length === 1
-                          ? matches[0].id
-                          : options.network
-                      set({
-                        ...options,
-                        format,
-                        network,
-                        header: format === 'haikou' ? false : undefined,
-                        crs: format === 'haikou' ? 'GCJ-02' : 'EPSG:4326',
-                      })
-                    }}
-                  >
-                    <option value="csv">CSV / CSV.gz</option>
-                    <option value="parquet">Parquet</option>
-                    <option value="haikou">Haikou · 7 columns</option>
-                  </select>
-                </label>
-                <label>
-                  Road network
-                  <select
-                    aria-label="Road network"
-                    required
-                    value={options.network}
-                    onChange={(e) => update('network', e.target.value)}
-                  >
-                    <option value="">Choose a road network</option>
-                    {networks.map((n) => (
-                      <option key={n.id} disabled={!n.available} value={n.id}>
-                        {n.name} · {n.builtin ? 'Built-in' : 'v' + n.version}
-                        {!n.available ? ' · Missing' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="between">
+                <div>
+                  <h3>Choose order files</h3>
+                  <p>
+                    CSV, TSV, TXT, gzip, Parquet or Excel. Files with the same layout are grouped
+                    automatically.
+                  </p>
+                </div>
+                <select
+                  className="oi-inline"
+                  aria-label="File format"
+                  value={read.format}
+                  onChange={(e) => setRead({ ...read, format: e.target.value })}
+                >
+                  <option value="auto">Auto detect format</option>
+                  {['csv', 'tsv', 'txt', 'parquet', 'xlsx', 'xls'].map((v) => (
+                    <option value={v} key={v}>
+                      {v.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="import-source">
+              <div className="oi-source">
                 <label className="file-drop">
-                  <Upload size={18} />
-                  {files.length ? files.length + ' files selected' : 'Choose local files'}
+                  <Upload size={22} />
+                  <b>{files.length ? quantity(files.length, 'file') + ' selected' : 'Choose local files'}</b>
+                  <small>{files[0]?.name || 'Upload a copy to this workspace'}</small>
                   <input
                     ref={fileInput}
                     type="file"
                     multiple
                     onChange={(e) => {
                       paths.current = []
-                      map({})
-                      inspect(undefined)
                       setFiles(Array.from(e.target.files ?? []))
                       setLocal('')
                     }}
@@ -438,209 +558,167 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 <label>
                   Local directory or file paths · one per line
                   <textarea
-                    rows={2}
-                    placeholder="Paste a folder path to inspect all matching files"
+                    rows={3}
+                    aria-label="Local directory or file paths"
+                    placeholder="Paste paths to inspect files in place"
                     value={local}
                     onChange={(e) => {
                       if (fileInput.current) fileInput.current.value = ''
                       paths.current = []
-                      map({})
-                      inspect(undefined)
                       setLocal(e.target.value)
                       setFiles([])
                     }}
                   />
                 </label>
               </div>
-              <div className="form-grid import-settings">
+              <details>
+                <summary>Reading options</summary>
+                <ReadSettings edit={read} patch={(v) => setRead({ ...read, ...v })} />
+              </details>
+              {inspection && (
+                <>
+                  <SourceStats data={inspection} />
+                  <DailyCounts days={inspection.days} />
+                </>
+              )}
+              <div className="form-grid">
                 <label>
-                  Header row
-                  <select
-                    disabled={options.format === 'parquet'}
-                    value={
-                      options.format === 'parquet'
-                        ? 'yes'
-                        : options.header == null
-                          ? 'auto'
-                          : options.header
-                            ? 'yes'
-                            : 'no'
-                    }
-                    onChange={(e) => {
-                      inspect(undefined)
-                      map({})
-                      update('header', e.target.value === 'auto' ? undefined : e.target.value === 'yes')
-                    }}
-                  >
-                    <option value="auto">Auto detect</option>
-                    <option value="yes">First row is a header</option>
-                    <option value="no">No header · column numbers</option>
-                  </select>
+                  Asset name
+                  <input
+                    placeholder="Defaults to the first filename"
+                    value={options.name}
+                    onChange={(e) => patch({ name: e.target.value })}
+                  />
                 </label>
-                {input('timezone', 'Time zone')}
                 <label>
-                  Order coordinates
-                  <select value={options.crs} onChange={(e) => update('crs', e.target.value)}>
-                    <option>EPSG:4326</option>
-                    <option>GCJ-02</option>
-                  </select>
+                  Source
+                  <input
+                    placeholder="Provider or collection"
+                    value={options.source}
+                    onChange={(e) => patch({ source: e.target.value })}
+                  />
                 </label>
               </div>
-              {options.format === 'haikou' && (
-                <small>
-                  GCJ-02 is inferred. Dates follow the arrival timestamp in column 2, including dates outside
-                  the filename.
-                </small>
-              )}
               <details>
-                <summary>Source, description &amp; URL</summary>
-                <div className="form-grid">
-                  {input('source', 'Source')}
-                  {input('url', 'Source URL', 'url')}
-                </div>
+                <summary>Description &amp; URL</summary>
                 <label>
                   Description
                   <textarea
                     rows={2}
                     value={options.description}
-                    onChange={(e) => update('description', e.target.value)}
+                    onChange={(e) => patch({ description: e.target.value })}
                   />
+                </label>
+                <label>
+                  Source URL
+                  <input type="url" value={options.url} onChange={(e) => patch({ url: e.target.value })} />
                 </label>
               </details>
-              {inspection && (
-                <section className="inspection">
-                  <div className="between">
-                    <h3>Data inspection</h3>
-                    <small>
-                      {inspection.files} files · {columns.length} columns ·{' '}
-                      {inspection.header ? 'Header detected' : 'No header'}
-                    </small>
+            </>
+          )}
+          {step >= 1 && step <= 3 && group && (
+            <>
+              <div className="oi-tabs">
+                {visible.map((g, i) => (
+                  <div key={g.id} className={group.id === g.id ? 'oi-active' : ''}>
+                    {step === 1 && (
+                      <input
+                        type="checkbox"
+                        aria-label={'Include group ' + (i + 1)}
+                        checked={g.enabled}
+                        onChange={(e) => change({ enabled: e.target.checked }, g.id)}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={g.id === group.id}
+                      title={groupLabel(g)}
+                      onClick={() => focus(g.id)}
+                    >
+                      <small>
+                        Group {groups.indexOf(g) + 1} · {quantity(g.raw_rows, 'row')}
+                      </small>
+                      <b>{groupLabel(g)}</b>
+                    </button>
                   </div>
-                  <div className="form-grid">
-                    {selectColumn('arrival_time')}
-                    <div className="inspect-summary">
-                      {mapped.arrival_time ? (
-                        <>
-                          <b>{inspection.raw_rows.toLocaleString()} rows</b>
-                          <small>{inspection.invalid_rows.toLocaleString()} invalid times or rows</small>
-                        </>
-                      ) : (
-                        <small>Select the arrival column to count days.</small>
-                      )}
-                    </div>
-                  </div>
-                  {inspection.errors.length > 0 && (
+                ))}
+              </div>
+              {step !== 1 && (
+                <Templates
+                  key={group.id}
+                  group={group}
+                  edit={edit}
+                  settings={{ ...policy, crs: options.crs }}
+                  apply={(values, opts) => {
+                    change(values)
+                    patch(opts)
+                  }}
+                />
+              )}
+              {step === 1 && (
+                <>
+                  <GroupSettings {...{ group, edit, patch: change }} />
+                  {group.enabled ? (
+                    <GroupStats key={group.id} group={group} />
+                  ) : (
+                    <p className="oi-notice">This group is excluded. Select it to include its orders.</p>
+                  )}
+                </>
+              )}
+              {step === 2 && (
+                <>
+                  <TimeRules {...{ group, edit, patch: change }} />
+                  {!dirty && group.days.length > 0 && (
                     <details>
-                      <summary>Invalid row examples</summary>
-                      <pre>{inspection.errors.join('\n')}</pre>
+                      <summary>
+                        Mapped arrivals · {quantity(group.days.length, 'source day')} ·{' '}
+                        {quantity(group.invalid_rows, 'invalid row')}
+                      </summary>
+                      <DailyCounts key={group.id} days={group.days} />
                     </details>
                   )}
-                  <DailyCounts days={inspection.days} />
-                </section>
+                  <FieldMapping {...{ group, edit, patch: change }} />
+                </>
+              )}
+              {step === 3 && (
+                <>
+                  <DuplicateRules {...{ group, edit, patch: change }} />
+                  <Adaptation groups={selected} options={options} patch={patch} />
+                </>
+              )}
+              {dirty && (
+                <small className="oi-notice">
+                  Settings changed. Reinspect to update counts now, or continue to check them automatically.
+                </small>
               )}
             </>
           )}
-          {step === 1 && (
+          {step === 4 && (
+            <OrderNetwork
+              networks={networks}
+              groups={selected}
+              options={options}
+              patch={patch}
+              add={() => setAdding(true)}
+            />
+          )}
+          {step === 5 && preview && (
             <>
               <div className="between">
-                <h3>Field mapping</h3>
-                <small>
-                  {inspection?.header ? 'Select header names' : 'Columns start at 1'} · First row shown
-                </small>
-              </div>
-              <div className="form-grid import-settings">
-                {(Object.keys(fields) as (keyof typeof fields)[]).slice(0, 8).map(selectColumn)}
-              </div>
-              <small>
-                One location serves both types. With destination coordinates, pickups use the origin and
-                dropoffs use the destination. Blank IDs use the source file and row.
-              </small>
-              <div className="between">
-                <h3>Parcel attributes</h3>
-                <button
-                  className="text-link"
-                  type="button"
-                  onClick={() =>
-                    update('adaptation', Object.fromEntries(attributes.map((k) => [k, 'source'])))
-                  }
-                >
-                  Use source values only
-                </button>
-              </div>
-              <div className="form-grid import-settings">
-                {attributes.map((k) => (
-                  <div className="field-rule" key={k}>
-                    {selectColumn(k)}
-                    <select
-                      aria-label={fields[k] + ' rule'}
-                      value={options.adaptation[k]}
-                      onChange={(e) => update('adaptation', { ...options.adaptation, [k]: e.target.value })}
-                    >
-                      <option value="source">Source only</option>
-                      <option value="fill">Fill missing values</option>
-                      <option value="generate">Generate all</option>
-                    </select>
-                  </div>
-                ))}
-              </div>
-              {mapped.parcel_type && options.adaptation.parcel_type !== 'generate' && (
-                <div className="form-grid">
-                  {input('pickup_value', 'Pickup label')}
-                  {input('dropoff_value', 'Dropoff label')}
+                <div>
+                  <h3>
+                    {preview.name} · v{preview.version}
+                    {preview.reused ? ' · Reused' : ''}
+                  </h3>
+                  <small>
+                    {quantity(selected.length, 'source group')} ·{' '}
+                    {networks.find((n) => n.id === preview.network)?.name} · {preview.crs}
+                  </small>
                 </div>
-              )}
-              {options.adaptation.parcel_type !== 'source' && (
-                <label>
-                  Generated labels · {Math.round(options.pickup_probability * 100)}% pickup /{' '}
-                  {100 - Math.round(options.pickup_probability * 100)}% dropoff
-                  <input
-                    type="range"
-                    aria-label="Pickup probability"
-                    min="0"
-                    max="100"
-                    value={Math.round(options.pickup_probability * 100)}
-                    onChange={(e) => update('pickup_probability', +e.target.value / 100)}
-                  />
-                </label>
-              )}
-              <div className="form-grid import-settings">
-                {options.adaptation.fare_amount !== 'source' && (
-                  <>
-                    {range('pickup_fare', 'Pickup fare')}
-                    {input('dropoff_fare', 'Dropoff fare', 'number', 0)}
-                  </>
-                )}
-                {options.adaptation.capacity_units !== 'source' && range('capacity_units', 'Capacity')}
-                {attributes.some((k) => options.adaptation[k] !== 'source') &&
-                  input('seed', 'Generation seed', 'number', 0)}
+                <span className="tag good">
+                  <Check size={14} /> Validation complete
+                </span>
               </div>
-              <h3>Validation &amp; road matching</h3>
-              <div className="form-grid import-settings">
-                {input('max_distance_m', 'Snap distance (m)', 'number', 0.01)}
-                {['invalid_rows', 'unmatched'].map((k, i) => (
-                  <label key={k}>
-                    {i ? 'Beyond snap distance' : 'Invalid rows'}
-                    <select value={options[k]} onChange={(e) => update(k, e.target.value)}>
-                      <option value="filter">Filter and report</option>
-                      <option value="reject">Reject import</option>
-                      {i === 1 && <option value="snap">Snap to nearest node</option>}
-                    </select>
-                  </label>
-                ))}
-              </div>
-              {incomplete && (
-                <small className="field-error">
-                  Map the time, location and every source-only field to continue.
-                </small>
-              )}
-            </>
-          )}
-          {step === 2 && preview && (
-            <>
-              <h3>
-                {preview.name} · v{preview.version}
-                {preview.reused ? ' · Reused' : ''}
-              </h3>
               {report(preview)}
             </>
           )}
@@ -654,30 +732,51 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
                 </b>
                 <small>{progress.file}</small>
               </div>
-              <progress max={progress.total || 1} value={progress.current} />
+              <progress max={progress.total || 1} value={progress.total ? progress.current : undefined} />
             </div>
           )}
           <ErrorNotice error={error} />
           <div className="between">
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={step === 0 ? close : progress ? close : back}
-            >
-              {step === 0 || progress ? 'Cancel' : 'Back'}
-            </Button>
-            {step === 0 && !!error && !inspection && (
-              <Button variant="outline" onClick={() => refresh(retry + 1)}>
-                Retry inspection
+            <div className="row wrap">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={step === 0 ? close : () => void back(step - 1)}
+              >
+                {step === 0 ? (
+                  'Cancel'
+                ) : (
+                  <>
+                    <ArrowLeft />
+                    Back
+                  </>
+                )}
               </Button>
-            )}
-            <Button
-              form="import-orders"
-              type="submit"
-              disabled={!!progress || saving || (step === 0 ? !sourceReady : step === 1 && incomplete)}
-            >
-              {step === 2 ? <Check /> : <ArrowRight />}
-              {step === 0 ? 'Map fields' : step === 1 ? 'Validate & preview' : 'Confirm import'}
+              {!!progress && (
+                <Button variant="destructive" onClick={cancel}>
+                  Cancel task
+                </Button>
+              )}
+              {step === 0 && !busy && !inspection && (local.trim() || files.length > 0) && (
+                <Button variant="outline" onClick={() => refresh(retry + 1)}>
+                  Retry inspection
+                </Button>
+              )}
+              {step > 0 && step < 4 && (
+                <Button
+                  variant="ghost"
+                  disabled={busy || !selected.length}
+                  onClick={() => void process('inspect')}
+                >
+                  <RefreshCw />
+                  Reinspect
+                </Button>
+              )}
+            </div>
+            {issue && <small className="field-error">{issue}</small>}
+            <Button type="submit" form="import-orders" disabled={busy || !inspection || !!issue}>
+              {saving ? 'Saving…' : nextLabel[step]}
+              {step === 5 ? <Check /> : <ArrowRight />}
             </Button>
           </div>
         </footer>
