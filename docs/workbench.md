@@ -18,6 +18,8 @@ maps-workbench start
 
 Open [Experiments](http://127.0.0.1:8060/#experiments). Use `maps-workbench stop` in a second terminal to stop the local service. Set `--port` on both commands to use a different port. The default queue uses one local worker at a time. Use `start --workers 2` to allow two simultaneous runs. Workers continue when the browser closes.
 
+Select **中文** or **EN** in the top bar to change languages. The browser remembers the selection and keeps the current draft, playback position and filters. Names, source fields, event codes and raw logs retain their original text. HTML reports and exported research charts use English.
+
 The production bundle in `maps_workbench/static/` includes the map renderer, charts and fonts. Synthetic and the bundled example work offline after installation. For UI development, keep the API running and use `npm --prefix web run dev`. Set `MAPS_API` to the service URL if it uses another port. Build the web bundle before building a wheel.
 
 The original `python -m maps_demo.app` demo and the research commands under `python -m mpcs --help` remain available. The [baseline](regression-baseline.md) documents the single-target reference run.
@@ -26,7 +28,7 @@ The original `python -m maps_demo.app` demo and the research commands under `pyt
 
 Restart MAPS with the same workspace to revisit saved experiments. The default is `output/workbench/`. For a custom location, use `maps-workbench start --home <directory>` or set `MAPS_HOME`. The SQLite file `maps.sqlite` stores the catalog, file paths, configurations, statuses, summaries, small display previews and recycle bin entries. Order files, road networks and full replays live on disk. To restore a workspace from backup, keep the entire directory and any referenced source files at their recorded paths.
 
-In **Experiments**, search by name, dataset, method, seed or ID and filter by status. Expand a row to inspect individual runs. **Rename experiment** updates the name in history and copied designs while preserving the original run snapshots.
+In **Experiments**, search by name, dataset, method, seed or ID and filter by status. Choose **Card view** or **Compact list**. Cards count distinct method or condition and seed pairs. Reproductions have a separate count. Open the primary action to follow progress or inspect a completed experiment. Expand an experiment to inspect individual attempts. **Rename experiment** updates the name in history and copied designs while preserving the original run snapshots.
 
 - To remove a run, use its bin icon. Removing the last run also moves the experiment to the recycle bin after confirmation. To remove several experiments together, select their checkboxes and choose **Move to recycle bin**. Cancel active runs and wait for them to stop first.
 - **Recycle bin → Restore** returns an item to history. Restoring a run also brings back its experiment if needed. Runs removed separately stay in the bin when you restore an experiment. Comparisons update automatically as runs leave or return.
@@ -196,7 +198,22 @@ A local module exports `register(runner)`. A plugin directory uses `plugin.py` o
 
 A standalone algorithm session can expose an optional `decision_evidence` mapping for the current batch, keyed by runtime parcel ID. For example, set `self.decision_evidence[pid] = {"reason": "Fare meets the minimum.", "minimum_fare": minimum}` when the rule runs. Replace the mapping each batch. Use flat JSON values and leave event identity, kind, timing and stage fields to the recorder. Existing plugins can supply actions alone.
 
-Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** with a local checkpoint path. Registration checks the model structure and platform IDs. Joint inference expects one state per platform. Mixed inference uses one learner checkpoint, one PPO platform, a supported local matcher and selected opponent policies. **Dry run** executes a small CPU inference. Training stays in the research CLI.
+Under **Models**, choose an existing MPCS PPO checkpoint or **Register model** with a local checkpoint path. Registration checks the model structure and platform IDs. Joint inference expects one state per platform. Mixed inference uses one learner checkpoint, one PPO platform, a supported local matcher and selected opponent policies. **Dry run** executes a small CPU inference. Use **Training** for local learning jobs, or continue using the research CLI.
+
+## Train and evaluate a policy
+
+**Algorithm Hub → Algorithms** distinguishes heuristics, including rule-based RL-CAPA, from deep learning. Check the decision points to see which stages the method controls. In mixed mode, platform policies select the pool action, the lineup shares a local matcher and a cooperation mechanism, and MPCS executes and settles assignments. Open **Details** in a run to see the selected versions, decision points and model reference.
+
+1. Choose **Train** for PPO or register the [Tiny Pool learning plugin](learning-plugins.md). Select the training dataset, sources, reserved evaluation sources, arrival window, platform allocation and fleet. Built-in datasets use their available splits. For daily imports use disjoint sets of dates across all platforms or non-overlapping arrival windows. For a single table use disjoint windows. Review the actual samples on each side.
+2. Choose all platforms or a mixed lineup with one learning platform. Start small with CPU and two episodes for two-platform PPO. One job reuses the prepared training orders and opening fleet. Episode seeds vary. Each joint PPO episode updates one platform in turn. The training and evaluation queues share the worker limit.
+3. Return to **Training** to view the learning platform, seed, operating profit, assignment rate, reward and available losses per episode. Download the snapshot, metrics and log from the job. Failed and cancelled jobs retain diagnostics. A successful job registers its validated final checkpoint.
+4. Choose **Open evaluation draft** or **Models → Use in experiment** for the registered training result. Both restore the reserved data, lineup and model. Add baseline methods and evaluation seeds. Only submitted evaluation runs enter comparisons. A model's **Dry run** uses a short synthetic scenario.
+
+The API exposes `POST /api/training/validate`, `GET` and `POST /api/training`, and `GET /api/training/{id}`. The job resource includes `GET metrics`, `GET artifacts/{name}` and `POST cancel`. SQLite stores job metadata and references. The workspace's `training/<id>/` holds the effective snapshot, log, metrics and local checkpoint artifacts. See [training verification](../workflows/train-and-evaluate.md).
+
+## Inspect a dataset
+
+In **Data Center**, open a dataset to inspect its version, source, spatial coverage, daily and hourly counts, parcel properties, sample, field mapping and quality report. Built-in and imported assets share this view. Older imports compute unavailable profiles from their saved orders on first access. Synthetic describes its generator. Preview the selected time window and sample limits in the builder to see how many eligible records the experiment will use.
 
 ## Interpret and retain results
 
