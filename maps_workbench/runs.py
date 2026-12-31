@@ -21,6 +21,10 @@ from .storage import database, timestamp
 logger = logging.getLogger(__name__)
 
 
+class HistoryConflict(Exception):
+    """The requested change no longer matches the saved history."""
+
+
 def initialize(root: Path) -> None:
     with database(root) as db:
         db.executescript("""
@@ -34,6 +38,10 @@ def initialize(root: Path) -> None:
                 cancel_requested INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS run_status ON runs(status);
             CREATE INDEX IF NOT EXISTS run_experiment ON runs(experiment_id);
+            CREATE TABLE IF NOT EXISTS history_trash (
+                run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, item_id TEXT NOT NULL, deleted_at TEXT NOT NULL);
+            CREATE VIEW IF NOT EXISTS visible_runs AS
+                SELECT * FROM runs WHERE id NOT IN (SELECT run_id FROM history_trash);
         """)
 
 
@@ -112,10 +120,10 @@ def _run(row: sqlite3.Row) -> dict:
 
 def get_run(root: Path, key: str) -> dict:
     with database(root) as db:
-        return _run(db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone())
+        return _run(db.execute("SELECT * FROM visible_runs WHERE id=?", (key,)).fetchone())
 
 
-def _experiments(root: Path, key: str | None) -> list[dict]:
+def _experiments(root: Path, key: str | None, include_deleted: bool = False) -> list[dict]:
     with database(root) as db:
         db.execute("BEGIN")
         params = () if key is None else (key,)
@@ -126,15 +134,19 @@ def _experiments(root: Path, key: str | None) -> list[dict]:
         results = {
             row["id"]: {**row, "spec": json.loads(row["spec"]), "runs": []} for row in experiments
         }
-        runs = db.execute("SELECT * FROM runs " + ("" if key is None else "WHERE experiment_id=?")
-                          + " ORDER BY rowid", params)
+        query = "SELECT * FROM runs WHERE 1" if include_deleted else (
+            "SELECT * FROM runs WHERE id NOT IN (SELECT run_id FROM history_trash)"
+        )
+        if key is not None:
+            query += " AND experiment_id=?"
+        runs = db.execute(query + " ORDER BY rowid", params)
         for row in runs:
             results[row["experiment_id"]]["runs"].append(_run(row))
-        return list(results.values())
+        return [item for item in results.values() if item["runs"]]
 
 
-def list_experiments(root: Path) -> list[dict]:
-    return _experiments(root, None)
+def list_experiments(root: Path, *, include_deleted: bool = False) -> list[dict]:
+    return _experiments(root, None, include_deleted)
 
 
 def get_experiment(root: Path, key: str) -> dict:
@@ -144,11 +156,112 @@ def get_experiment(root: Path, key: str) -> dict:
     return result[0]
 
 
+def rename_experiment(root: Path, key: str, name: str) -> dict:
+    with database(root) as db:
+        db.execute("UPDATE experiments SET name=?, spec=json_set(spec,'$.name',?) WHERE id=? "
+                   "AND id IN (SELECT experiment_id FROM visible_runs)",
+                   (name, name, key))
+    return get_experiment(root, key)
+
+
+def trash_run(root: Path, key: str, include_experiment: bool) -> dict:
+    with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = db.execute("SELECT experiment_id, status FROM visible_runs WHERE id=?", (key,)).fetchone()
+        if not run:
+            raise HistoryConflict("Run is no longer available.")
+        if run["status"] in ("queued", "running"):
+            raise HistoryConflict("Cancel this run and wait for it to stop first.")
+        sibling = db.execute("SELECT 1 FROM visible_runs WHERE experiment_id=? AND id<>? LIMIT 1",
+                             (run["experiment_id"], key)).fetchone()
+        if not sibling and not include_experiment:
+            raise HistoryConflict("This is the last run. Confirm moving the experiment to the recycle bin too.")
+        db.execute("INSERT INTO history_trash VALUES (?, 'runs', ?, ?)", (key, key, timestamp()))
+    return {"run_ids": [key]}
+
+
+def trash_experiments(root: Path, ids: list[str]) -> dict:
+    deleted = []
+    with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        now = timestamp()
+        for key in dict.fromkeys(ids):
+            rows = db.execute("SELECT id,status FROM visible_runs WHERE experiment_id=?", (key,)).fetchall()
+            if not rows:
+                raise HistoryConflict("Experiment is no longer available.")
+            if any(row["status"] in ("queued", "running") for row in rows):
+                raise HistoryConflict("Cancel active runs and wait for them to stop first.")
+            db.executemany("INSERT INTO history_trash VALUES (?, 'experiments', ?, ?)",
+                           ((row["id"], key, now) for row in rows))
+            deleted.extend(row["id"] for row in rows)
+    return {"run_ids": deleted}
+
+
+def list_trash(root: Path) -> list[dict]:
+    """Keep individually trashed runs separate even when their parent is removed later."""
+    with database(root) as db:
+        rows = db.execute("""
+            SELECT t.item_id, t.deleted_at, t.kind, e.id AS experiment_id, e.name,
+                   r.id, r.status, json_extract(r.settings, '$.algorithm') AS algorithm,
+                   json_extract(r.settings, '$.seed') AS seed,
+                   NOT EXISTS(SELECT 1 FROM visible_runs WHERE experiment_id=e.id) AS experiment_hidden
+            FROM history_trash t JOIN runs r ON t.run_id=r.id JOIN experiments e ON e.id=r.experiment_id
+            ORDER BY t.deleted_at DESC, r.rowid
+        """)
+        entries = {}
+        for row in rows:
+            item = entries.setdefault(row["item_id"], {
+                "id": row["item_id"], "kind": row["kind"], "experiment_id": row["experiment_id"],
+                "name": row["name"], "deleted_at": row["deleted_at"], "runs": [],
+                "experiment_hidden": bool(row["experiment_hidden"]),
+            })
+            item["runs"].append({key: row[key] for key in ("id", "status", "algorithm", "seed")})
+    return list(entries.values())
+
+
+def restore(root: Path, kind: str, key: str) -> dict:
+    with database(root) as db:
+        rows = db.execute("DELETE FROM history_trash WHERE kind=? AND item_id=? RETURNING run_id",
+                          (kind, key)).fetchall()
+        if not rows:
+            raise HistoryConflict("This item is no longer in the recycle bin.")
+    return {"run_ids": [row["run_id"] for row in rows]}
+
+
+def purge(root: Path, kind: str, key: str, confirm: bool) -> dict:
+    if not confirm:
+        raise HistoryConflict("Confirm permanent deletion of this item and its run files.")
+    with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute("""SELECT r.id, r.experiment_id FROM runs r
+                             JOIN history_trash t ON t.run_id=r.id WHERE t.kind=? AND t.item_id=?""",
+                          (kind, key)).fetchall()
+        if not rows:
+            raise HistoryConflict("This item is no longer in the recycle bin.")
+        experiment = rows[0]["experiment_id"]
+        run_ids = [row["id"] for row in rows]
+        paths = [root / "runs" / run_id for run_id in run_ids]
+        db.executemany("DELETE FROM runs WHERE id=?", ((run_id,) for run_id in run_ids))
+        db.execute("DELETE FROM history_trash WHERE kind=? AND item_id=?", (kind, key))
+        # The frozen checkpoint is shared by live and individually trashed runs.
+        if not db.execute("SELECT 1 FROM runs WHERE experiment_id=?", (experiment,)).fetchone():
+            db.execute("DELETE FROM experiments WHERE id=?", (experiment,))
+            paths.append(root / "experiments" / experiment)
+        for path in paths:
+            if path.exists():
+                try:
+                    shutil.rmtree(path)
+                except OSError as exc:
+                    raise HistoryConflict(f"Cleanup incomplete. Close open run files and retry. {exc}") from exc
+    return {"run_ids": run_ids}
+
+
 def repeat(root: Path, key: str) -> dict:
-    run = get_run(root, key)
-    experiment_id = run["experiment_id"]
     environment = _environment()
     with database(root) as db:
+        db.execute("BEGIN IMMEDIATE")
+        run = _run(db.execute("SELECT * FROM visible_runs WHERE id=?", (key,)).fetchone())
+        experiment_id = run["experiment_id"]
         spec = db.execute("SELECT spec FROM experiments WHERE id=?", (experiment_id,)).fetchone()[0]
         new_id = _enqueue(db, root, experiment_id, json.loads(spec), run["settings"], environment, key)
     return get_run(root, new_id)
@@ -194,7 +307,7 @@ def _finish(db, root, row, status, message, *, summary=None, error=None):
 def cancel(root: Path, key: str) -> dict:
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
-        run = _run(db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone())
+        run = _run(db.execute("SELECT * FROM visible_runs WHERE id=?", (key,)).fetchone())
         if run["status"] == "queued":
             _finish(db, root, run, "cancelled", "Cancelled before execution")
         elif run["status"] == "running":
@@ -223,8 +336,10 @@ class Scheduler:
     def stop(self):
         self._stop.set()
         self._thread.join()
+        with database(self.root) as db:
+            running = {row["id"] for row in db.execute("SELECT id FROM runs WHERE status='running'")}
         for key, child in self._children.items():
-            if get_run(self.root, key)["status"] != "running":
+            if key not in running:
                 child.wait()
 
     def _dispatch(self):
