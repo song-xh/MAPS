@@ -62,6 +62,8 @@ export default function Probe({
   const saved = useQuery({
     ...probeQuery(run.id, id),
     enabled: !!id,
+    refetchOnMount: 'always',
+    retry: false,
   })
   const shared = useQuery({
     queryKey: ['shared', run.id],
@@ -122,11 +124,10 @@ export default function Probe({
       </header>
       <ErrorNotice error={options.error || saved.error} />
       {(id ? saved.isLoading : options.isLoading) && <Loading text={t('Reading probe…')} />}
-      {id && saved.data && (
+      {id && saved.data && !saved.error && (
         <ProbeReport
           data={saved.data}
           records={records}
-          reopen={reopen}
           path={path + '/' + id}
           catalog={shared.data?.catalog}
           experiment={experiment}

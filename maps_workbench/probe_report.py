@@ -78,6 +78,19 @@ def _table(head, rows):
     return f"<section><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table></section>"
 
 
+_STYLE = """<style>
+body{max-width:1180px;margin:42px auto;padding:0 4%;font:14px/1.55 system-ui;color:#142941}
+h1{letter-spacing:-.04em;margin:10px 0}h2{font-size:18px;margin:2em 0 .5em}
+header{border-top:4px solid #7048bf;padding-top:14px}b,summary{color:#6337a6}a{color:#174fae}
+p{max-width:105ch;color:#415675}aside{padding:10px 16px;background:#f4f0fe;border-radius:8px}
+section{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{text-align:left;vertical-align:top;border-bottom:1px solid #dde3ed;padding:9px 10px}
+th{color:#374b69;background:#f2f6fa}td:first-child{font-weight:600}
+td{overflow-wrap:anywhere;min-width:70px}summary{cursor:pointer}details{padding:10px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}@media print{table{font-size:10px}}
+</style>"""
+
+
 def export_html(data, base):
     run = data["run_id"]
     query = {"batch": data["batch"], "platform": data["platform"], "decision_time_s": data["decision_time_s"]}
@@ -105,17 +118,7 @@ def export_html(data, base):
     }[mode]
     html = [f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Probe · {title}</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-body{{max-width:1180px;margin:42px auto;padding:0 4%;font:14px/1.55 system-ui;color:#142941}}
-h1{{letter-spacing:-.04em;margin:10px 0}}h2{{font-size:18px;margin:2em 0 .5em}}
-header{{border-top:4px solid #7048bf;padding-top:14px}}b,summary{{color:#6337a6}}a{{color:#174fae}}
-p{{max-width:105ch;color:#415675}}aside{{padding:10px 16px;background:#f4f0fe;border-radius:8px}}
-section{{overflow:auto}}table{{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}}
-td,th{{text-align:left;vertical-align:top;border-bottom:1px solid #dde3ed;padding:9px 10px}}
-th{{color:#374b69;background:#f2f6fa}}td:first-child{{font-weight:600}}
-td{{overflow-wrap:anywhere;min-width:70px}}summary{{cursor:pointer}}details{{padding:10px 0}}
-pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{table{{font-size:10px}}}}
-</style><body><header><b>ISOLATED PROBE · EXCLUDED FROM RUN STATISTICS</b>
+{_STYLE}<body><header><b>ISOLATED PROBE · EXCLUDED FROM RUN STATISTICS</b>
 <h1>{title} · {_cell(data["platform"])} · Batch {data["batch"]}</h1>
 <p>{_cell(data["experiment"])} · Seed {data["seed"]} · {clock} · {_cell(data["profile"])}</p>
 <p><a href="{reopen}">Reopen this probe</a> · <a href="{recorded}">Open recorded batch</a></p></header>
@@ -190,4 +193,93 @@ pre{{white-space:pre-wrap;overflow-wrap:anywhere}}@media print{{table{{font-size
     ]))
     html.append(f'<details><summary>Full probe record and event details</summary>'
                 f'<pre>{escape(json.dumps(data, indent=2, ensure_ascii=False))}</pre></details></body></html>')
+    return "".join(html)
+
+
+def export_pair_html(pair, view=None):
+    """A standalone report of the comparison selected in the history table."""
+    from .algorithms import _builtins
+
+    names = {method["id"]: method["name"] for method in _builtins()}
+
+    def name(method):
+        return method.get("variant_name") or names.get(method["algorithm"], method["algorithm"])
+
+    a, b = pair["first"], pair["second"]
+    parcel, rows = pair["parcel_id"], pair["rows"]
+    order = next(p for p in a["observation"]["waiting"] if p["parcel_id"] == parcel)
+    question = view["question"] if view else a["question"]
+    title = _cell(view["title"]) if view else "Actions by reference history"
+    policy = ("Only the selected platform’s pool policy changes. The local matcher stays fixed."
+              if pair["scope"] == "pool_policy" else
+              "The selected platform uses each method’s pool policy and its paired local matcher.")
+    action = "differ" if rows[0]["recorded"] != rows[1]["recorded"] else "agree"
+    result = "agree within each history" if pair["agree"] else "differ in at least one history"
+    time = a["decision_time_s"]
+    clock = f"{time // 3600:02}:{time // 60 % 60:02}:{time % 60:02}"
+    html = [f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+{_STYLE}<body><header><b>MAPS · TWO VERIFIED HISTORIES</b>
+<h1>{title}</h1><p>{_cell(a["experiment"])} · Seed {a["seed"]} · Batch {a["batch"]} · {clock}
+· {_cell(a["platform"])} · {_cell(order["label"])} · {_cell(parcel)}</p></header>"""]
+    if question:
+        html.append(f'<p><b>Question</b> · {_cell(question["text"])}</p>')
+    html.append(f"""<aside>{_cell(name(a))} and {_cell(name(b))} {action} on their own runs.
+Their pool actions {result} for this parcel.<br>
+Both histories reproduced {a["verification"]["prefix_frames"]} prior batches and the original batch.</aside>""")
+    if view and view.get("notes"):
+        html.append(f'<p><b>Interpretation</b> · {_cell(view["notes"])}</p>')
+    html.append("<h2>Actions by reference history</h2>")
+    html.append(_table(
+        ["Method", "Own run", f"{name(a)} history", "Batch OP", f"{name(b)} history", "Batch OP"],
+        [[name(r["method"]), r["recorded"], r["first"], f'{r["first_op"]:.4f}',
+          r["second"], f'{r["second_op"]:.4f}'] for r in rows],
+    ))
+    html.append(f"""<p>{policy} Other platforms and the cooperation mechanism stay fixed.
+Future order access is {"allowed for methods that require it" if a["allow_future"] else "disabled"}.
+Each OP value covers the whole batch under one reference history. Later receipts and full-run effects
+are outside this step. Isolated probes are excluded from run statistics.</p>""")
+    html.append("<h2>Reference order and verification</h2>")
+    html.append(_table(["History", "Run ID", "Probe ID", "Mechanism", "Prior batches", "Matched checks"], [
+        [name(p), p["run_id"], p["id"], p["mechanism"], p["verification"]["prefix_frames"],
+         " · ".join(p["verification"]["checks"])] for p in (a, b)
+    ]))
+    html.append(_table(["Pickup", "Node", "Arrival (s)", "Deadline (s)", "Fare", "Capacity units"], [
+        [order[k] for k in ("label", "node", "arrival_s", "deadline_s", "fare", "capacity_units")]
+    ]))
+    html.append("<h2>One-batch ledger</h2>")
+    branches = [(name(p), m) for p in (a, b) for m in p["results"] if m["outcome"]]
+    platforms = list(a["results"][0]["outcome"]["by_platform"])
+    html.append(_table(["History", "Method", "Batch OP", *platforms, "Assigned", "Unfinished"], [
+        [history, name(m), f'{m["outcome"]["delta"]:.4f}',
+         *(f'{m["outcome"]["by_platform"][platform]:.4f}' for platform in platforms),
+         len(m["outcome"]["assignments"]), len(m["outcome"]["unfinished"])]
+        for history, m in branches
+    ]))
+    html.append("<h2>Assignments and payments</h2>")
+    html.append(_table(["History", "Method", "Parcel", "Assignment", "Origin", "Serving", "Courier", "Payment"], [
+        [history, name(m), item["parcel_id"], item["assignment_id"], item["origin"], item["serving"],
+         item["vehicle_id"], None if item["payment"] is None else f'{item["payment"]:.8f}']
+        for history, m in branches for item in m["outcome"]["assignments"]
+    ]))
+    html.append("<h2>Courier inputs before the decision</h2>")
+    fleet = []
+    for probe in (a, b):
+        assigned = {x["vehicle_id"] for x in probe["results"][0]["outcome"]["assignments"]
+                    if x["parcel_id"] == parcel}
+        for v in probe["observation"]["fleet"]:
+            fleet.append([v["id"], name(probe), v["node"], f'{v["remaining"]} / {v["capacity"]}', len(v["route"]),
+                          len(v["onboard"]), v["leg_remaining_km"], "Yes" if v["id"] in assigned else ""])
+    html.append(_table(["Courier", "History", "Node", "Free / capacity", "Stops", "Onboard", "Leg left (km)",
+                        "Assigned this pickup in original trial"], sorted(fleet, key=lambda row: row[0])))
+    html.append("<h2>Methods and decision evidence</h2>")
+    evidence = []
+    for p in (a, b):
+        for method in p["results"]:
+            choice = next((x for x in method["actions"] if x["parcel_id"] == parcel), {})
+            evidence.append([name(p), name(method), method["run_id"], method["version"], method["future_orders"],
+                             choice.get("action"), method["reason"] or choice.get("reason"), choice.get("evidence")])
+    html.append(_table(["History", "Method", "Run ID", "Version", "Future orders required", "Action",
+                        "Reason", "Inputs"], evidence))
+    html.append("</body></html>")
     return "".join(html)

@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from . import replay, runs
+from . import probe_pair, replay, runs
 from .spec import TARGET, ResearchQuestion
 from .storage import database, home, timestamp
 from .variants import SUPPLY_FACTORS, same_orders
@@ -122,17 +122,19 @@ def _experiment(root, key):
     return _preset(key) if key.startswith("preset:") else runs.get_experiment(root, key)
 
 
-def _read_view(row, exp):
+def _read_view(root, db, row, exp):
     if not row or row["experiment_id"] != exp["id"]:
         raise ValueError("Saved evidence is unavailable for this experiment.")
     contents = json.loads(row["contents"])
     visible = {r["id"] for r in exp["runs"]}
+    references = contents.get("probe", {}).get("references", [])
     return {
         "id": row["id"],
         "created_at": row["created_at"],
         "experiment_id": exp["id"],
         **contents,
         "missing_runs": [key for key in contents["run_ids"] if key not in visible],
+        "missing_probes": [ref["probe_id"] for ref in references if not probe_pair.probe_path(root, db, **ref)],
     }
 
 
@@ -147,6 +149,7 @@ def experiment_for(root: Path, run_id: str, view: str | None = None):
     if view:
         with database(root) as db:
             saved = _read_view(
+                root, db,
                 db.execute(
                     "SELECT * FROM research_views WHERE id=?", (view,)
                 ).fetchone(),
@@ -175,11 +178,22 @@ def edit_question(key: str, question: ResearchQuestion):
     return runs.get_experiment(root, key)
 
 
+class ProbeReference(BaseModel):
+    run_id: str
+    probe_id: str
+
+
+class ProbeSelection(BaseModel):
+    references: tuple[ProbeReference, ProbeReference]
+    parcel_id: str
+
+
 class ViewRequest(BaseModel):
     title: str = Field(min_length=1)
     notes: str = ""
     run_id: str
-    tab: Literal["simulation", "analysis", "compare", "profit", "contrasts"] = "simulation"
+    tab: Literal["simulation", "analysis", "compare", "profit", "contrasts", "probe"] = "simulation"
+    probe: ProbeSelection | None = None
     replay: dict = {}
     map_state: dict = {}
     profit: dict = {}
@@ -200,13 +214,40 @@ def save_view(key: str, body: ViewRequest):
             raise ValueError("Some report runs are no longer available.")
         exp["runs"] = [r for r in exp["runs"] if r["id"] in cited]
     pins = {**body.pins, method_id(current): current["id"]}
+    contents = body.model_dump(exclude={"view", "pins", "probe"})
+    if body.tab == "probe":
+        if not body.probe or body.probe.references[0].run_id != body.run_id:
+            raise ValueError("Select two probes with the displayed run as the first reference.")
+        probe = body.probe.model_dump(mode="json")
+        pair = probe_pair.load_pair(root, **probe)
+        first = pair["first"]
+        for row in pair["rows"]:
+            method = row["method"]
+            pins[method.get("variant_id") or method["algorithm"]] = method["run_id"]
+        probe.update(scope=pair["scope"], **{k: first[k] for k in (
+            "batch", "platform", "decision_time_s", "mode", "allow_future",
+        )})
+        contents["probe"] = probe
+        contents["replay"].update(
+            follow=False, physical_batch=first["batch"], position=(first["batch"] - 1) * 5 + 1,
+            platform=first["platform"], decision_time_s=first["decision_time_s"],
+            selection={"kind": "parcel", "id": probe["parcel_id"]},
+        )
+        contents["profit"].update(
+            seed=first["seed"], focus={"batch": first["batch"], "parcel": probe["parcel_id"]}, top=0, page=0,
+        )
     selected = [
         r
         for seed in dict.fromkeys(r["seed"] for r in exp["runs"])
         for r in select_runs(exp, seed, pins if seed == current["seed"] else None)
     ]
-    contents = {
-        **body.model_dump(exclude={"view", "pins"}),
+    if body.tab == "probe":
+        baselines = contents["profit"].setdefault("baselines", {})
+        for run in selected:
+            mode, owner, mechanism = group_key(run)
+            baselines.setdefault(f"{mode}|{owner or ''}|{mechanism}", run["algorithm"])
+        contents["profit"]["selection"] = [run["id"] for run in selected]
+    contents.update({
         "question": exp["question"],
         "seed": current["seed"],
         "run_ids": [r["id"] for r in selected],
@@ -220,7 +261,7 @@ def save_view(key: str, body: ViewRequest):
             }
             for r in selected
         ],
-    }
+    })
     key_id = uuid4().hex
     with database(root) as db:
         db.execute(
@@ -237,9 +278,9 @@ def get_view(view_id: str):
         row = db.execute(
             "SELECT * FROM research_views WHERE id=?", (view_id,)
         ).fetchone()
-    if not row:
-        raise ValueError("Saved evidence not found")
-    return _read_view(row, _experiment(root, row["experiment_id"]))
+        if not row:
+            raise ValueError("Saved evidence not found")
+        return _read_view(root, db, row, _experiment(root, row["experiment_id"]))
 
 
 @router.get("/experiments/{key}/views")
@@ -248,7 +289,7 @@ def views(key: str):
     exp = _experiment(root, key)
     with database(root) as db:
         return [
-            _read_view(row, exp)
+            _read_view(root, db, row, exp)
             for row in db.execute(
                 "SELECT * FROM research_views WHERE experiment_id=? ORDER BY rowid DESC",
                 (key,),

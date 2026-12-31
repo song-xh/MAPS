@@ -70,7 +70,8 @@ function App() {
   const [expanded, setExpanded] = useState(false)
   const [path, search] = route.split('?')
   const [page, id, tab] = path.split('/')
-  const viewId = new URLSearchParams(search).get('view')
+  const query = new URLSearchParams(search)
+  const viewId = query.get('view')
   const refreshing = page === 'runs'
   useEffect(() => {
     if (!refreshing) setExpanded(false)
@@ -294,6 +295,9 @@ function App() {
                 <div className="empty">
                   {t('This run is unavailable.')} <a href="#experiments">{t('View experiments')}</a>
                   <a href="#trash">{t('Check recycle bin')}</a>
+                  {tab === 'probe' && query.has('probe') && (
+                    <p>{t('Missing probes')} · {query.get('probe')}</p>
+                  )}
                 </div>
               )
             ) : (

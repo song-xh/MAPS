@@ -120,10 +120,8 @@
 .research-dialog .finding {
   padding: 13px 0;
   border-top: 1px solid #e5ebf3;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
+  display: grid;
+  gap: 7px;
   overflow-wrap: anywhere;
 }
 .research-dialog h3 {

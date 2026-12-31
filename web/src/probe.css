@@ -184,6 +184,11 @@
 .probe-history > .between {
   padding: 12px 20px;
 }
+.probe-history .probe-tools {
+  flex-wrap: wrap;
+  border-top: 1px solid #e7edf3;
+  background: #f8fafc;
+}
 .probe-history p {
   font-size: 12px;
 }

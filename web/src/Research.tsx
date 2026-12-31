@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { t } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, BookMarked, BookmarkPlus, FlaskConical, Pencil, X } from 'lucide-react'
+import { ArrowUpRight, BookMarked, BookmarkPlus, Download, FlaskConical, Link2, Pencil, X } from 'lucide-react'
 import { api, methodLabel, post, shortDate, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
-import { positionReplay, runLink, stored, viewQuery } from './study'
+import type { HistoryPosition } from './ProbeHistory'
+import { locationParams, positionReplay, runLink, stored, viewQuery } from './study'
 import './research.css'
 
 export const defaultQuestion = {
@@ -78,8 +79,59 @@ export function QuestionPicker({ question, update }: { question?: Dict; update: 
   )
 }
 
-type Props = { exp: Experiment; run: Run; tab: string; view?: Dict }
-function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => void }) {
+export function CopyLink({ route }: { route: string }) {
+  const href = location.href.split('#')[0] + '#' + route
+  const [copied, setCopied] = useState('')
+  const [manual, setManual] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(''), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(href)
+      setCopied(href)
+    } catch {
+      setManual(href)
+    }
+  }
+  return manual === href ? (
+    <input
+      readOnly
+      autoFocus
+      aria-label={t('Select and copy the view link')}
+      value={href}
+      onFocus={(e) => e.target.select()}
+      onBlur={() => setManual('')}
+    />
+  ) : (
+    <Button variant="outline" size="sm" onClick={copy}>
+      <Link2 /> {copied === href ? t('Link copied') : t('Copy view link')}
+    </Button>
+  )
+}
+
+function findingRoute(view: Dict) {
+  const query = new URLSearchParams({ view: view.id })
+  if (view.probe) {
+    const [first, second] = view.probe.references
+    query.set('probe', first.probe_id)
+    query.set('peer', second.probe_id)
+    query.set('batch', String(view.probe.batch))
+    query.set('platform', view.probe.platform)
+    query.set('parcel', view.probe.parcel_id)
+  }
+  return runLink(view.run_id, view.tab, query)
+}
+
+function MissingProbes({ view }: { view: Dict }) {
+  if (!view.missing_probes?.length) return null
+  return <p className="notice">{t('Missing probes')} · {view.missing_probes.join(', ')}</p>
+}
+
+type Props = { exp: Experiment; run: Run; tab: string; view?: Dict; probePosition?: HistoryPosition }
+function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const savedQuestion = view ? view.question : exp.spec?.question
   const [editing, setEditing] = useState(false)
@@ -89,6 +141,9 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
   const client = useQueryClient()
   const path = '/api/experiments/' + exp.id
   const mapKey = 'map/' + exp.id + '/' + run.seed
+  const selection = probePosition?.probe
+  const probe = tab === 'probe' && selection?.references[0].probe_id === locationParams().get('probe')
+    ? selection : undefined
   const views = useQuery({
     queryKey: ['research-views', exp.id],
     queryFn: () => api<Dict[]>(path + '/views'),
@@ -113,6 +168,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
         notes: notes.trim(),
         tab,
         run_id: run.id,
+        probe,
         view: view?.id,
         pins: JSON.parse(viewQuery().get('pins') || '{}'),
         replay: { ...stored('replay/' + run.id), follow: false },
@@ -186,7 +242,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
           </>
         )}
       </div>
-      {!editing && tab !== 'probe' && (
+      {!editing && (tab !== 'probe' || probe) && (
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -200,6 +256,13 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
               ? 'Provisional · active runs may publish more frames'
               : 'Fixed run references')}{' '}
             · {tabLabel(tab)}
+            {probe && (
+              <>
+                <br />
+                {t('Batch')} {probePosition?.batch} · {probePosition?.platform} · {probe.parcel_id} ·{' '}
+                {probe.references.map((r) => '#' + r.probe_id.slice(0, 8)).join(' → ')}
+              </>
+            )}
           </p>
           <label>
             {t('Finding title')}
@@ -235,6 +298,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
       {views.data?.map((v) => {
         const unavailable = v.missing_runs.includes(v.run_id)
         const current = exp.runs.find((r) => r.id === v.run_id)
+        const link = findingRoute(v)
         return (
           <div className="finding" key={v.id}>
             <div>
@@ -244,6 +308,13 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
                 {t(v.run_ids.length === 1 ? '{{n}} run' : '{{n}} runs', { n: v.run_ids.length })}
               </p>
               {v.notes && <p>{v.notes}</p>}
+              {v.probe && (
+                <p>
+                  {t('Batch')} {v.probe.batch} · {v.probe.platform} · {v.probe.parcel_id} ·{' '}
+                  {v.probe.references.map((r: Dict) => '#' + r.probe_id.slice(0, 8)).join(' → ')}
+                </p>
+              )}
+              <MissingProbes view={v} />
               {v.missing_runs.length > 0 && (
                 <p>
                   {t('Missing runs')} · {v.missing_runs.map((id: string) => id.slice(0, 8)).join(', ')}.{' '}
@@ -251,20 +322,29 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
                 </p>
               )}
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={unavailable}
-              onClick={() => {
-                const link = runLink(v.run_id, v.tab, new URLSearchParams({ view: v.id }))
-                if (location.hash === '#' + link) location.reload()
-                else location.hash = link
-                close()
-              }}
-            >
-              {t('Reopen')}
-              <ArrowUpRight />
-            </Button>
+            <div className="row wrap">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={unavailable}
+                onClick={() => {
+                  if (location.hash === '#' + link) location.reload()
+                  else location.hash = link
+                  close()
+                }}
+              >
+                {t(v.probe ? 'View records' : 'Reopen')}
+                <ArrowUpRight />
+              </Button>
+              <CopyLink route={link} />
+              {v.attempts.some((r: Dict) => r.status === 'succeeded') && (
+                <Button size="sm" variant="outline" asChild>
+                  <a href={'/api/views/' + v.id + '/package.zip'} download>
+                    <Download /> {t('Evidence ZIP')}
+                  </a>
+                </Button>
+              )}
+            </div>
           </div>
         )
       })}
@@ -291,6 +371,7 @@ export function ResearchBar(props: Props) {
           {t('Some cited runs are unavailable.')} <a href="#trash">{t('Check recycle bin')}</a>
         </p>
       )}
+      {view && <MissingProbes view={view} />}
       {open && <EvidenceDialog {...props} close={() => setOpen(false)} />}
     </>
   )
@@ -315,7 +396,11 @@ export function SavedEvidence({ id, children }: { id: string; children: (v: Dict
       else sessionStorage.removeItem(key)
     }
     const [route, search] = location.hash.split('?')
-    if (route.endsWith('/simulation')) positionReplay(route.split('/')[1], new URLSearchParams(search))
+    const params = new URLSearchParams(search)
+    if (v.probe && route === '#runs/' + v.run_id + '/probe' && !params.has('probe') && !params.has('batch')) {
+      location.replace('#' + findingRoute(v))
+    }
+    if (route.endsWith('/simulation')) positionReplay(route.split('/')[1], params)
     setReady(true)
   }, [query.data, ready])
   if (query.error) return <ErrorNotice error={query.error} />

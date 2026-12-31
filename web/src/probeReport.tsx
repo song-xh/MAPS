@@ -123,7 +123,6 @@ export function PolicyHistory({ method }: { method: Policy }) {
 export function ProbeReport({
   data,
   records,
-  reopen,
   path,
   catalog,
   experiment,
@@ -131,7 +130,6 @@ export function ProbeReport({
 }: {
   data: ProbeResult
   records: Summary[]
-  reopen: (id: string, parcel: string) => void
   path: string
   catalog?: Dict
   experiment: Experiment
@@ -144,11 +142,11 @@ export function ProbeReport({
     const focus = locationParams().get('parcel')
     return waiting.find((p) => p.parcel_id === focus)?.parcel_id ?? parcel_id ?? waiting[0]?.parcel_id
   })
-  useEffect(
-    () => onPosition({ batch: String(batch), platform, parcel }),
-    [batch, platform, parcel, onPosition],
-  )
   const outside = parcel_id && !waiting.some((p) => p.parcel_id === parcel_id) ? parcel_id : null
+  const history = mode === 'batch' && parcel && parcel !== outside
+  useEffect(() => {
+    if (!history) onPosition({ batch: String(batch), platform, parcel })
+  }, [batch, platform, parcel, history, onPosition])
   const [selected, setSelected] = useState(reference)
   const name = (m: Result) => (mode === 'mechanism' ? paymentName(m.mechanism) : methodLabel(m))
   const policy = label(data.platform_policies[platform] || data.algorithm)
@@ -240,14 +238,13 @@ export function ProbeReport({
         </details>
         <Inputs observation={observation} parcelLink={parcelLink} platform={platform} />
       </section>
-      {mode === 'batch' && parcel && parcel !== outside && (
+      {history && (
         <ProbeHistory
           data={data}
           records={records}
-          experiment={experiment}
           parcel={parcel}
           select={setParcel}
-          reopen={reopen}
+          onPosition={onPosition}
           amount={amount}
         />
       )}

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from . import algorithms, study, trajectory
+from . import algorithms, probe_pair, study, trajectory
 from .probe import probe
 from .spec import MIXED, TARGET
 from .storage import database, home, timestamp
@@ -111,19 +111,22 @@ def _design(root, key, view, pins):
     }
 
 
-@router.get("")
-def options(key: str, view: str | None = None, pins: str | None = None):
-    root = home()
-    exp, _, design = _design(root, key, view, pins)
+def saved_probes(root, exp):
     visible = {r["id"] for r in exp["runs"]}
     with database(root) as db:
-        saved = [
+        return [
             json.loads(row["metadata"])
             for row in db.execute("""SELECT p.run_id,p.metadata FROM probes p JOIN visible_runs r
                                      ON r.id=p.run_id WHERE r.experiment_id=? ORDER BY p.rowid DESC""", (exp["id"],))
             if row["run_id"] in visible
         ]
-    return {**design, "saved": saved}
+
+
+@router.get("")
+def options(key: str, view: str | None = None, pins: str | None = None):
+    root = home()
+    exp, _, design = _design(root, key, view, pins)
+    return {**design, "saved": saved_probes(root, exp)}
 
 
 def _selection(design, trial):
@@ -208,17 +211,54 @@ def create(key: str, trial: Trial, view: str | None = None, pins: str | None = N
     return data
 
 
+@router.get("/{probe_id}/histories")
+def histories(key: str, probe_id: str, parcel: str, peer: str | None = None, view: str | None = None):
+    root = home()
+    exp = study.experiment_for(root, key, view)
+    settings = {r["id"]: r["settings"] for r in exp["runs"]}
+    first = probe_pair.load_probe(root, key, probe_id)
+    methods = {m["run_id"] for m in first["results"] if m["supported"] and m["outcome"] and not m["reference"]}
+    choices = []
+    chosen = None
+    for item in sorted(saved_probes(root, exp), key=lambda p: p["parcel_id"] != parcel):
+        if (item["run_id"] not in methods or item["mode"] != "batch" or item["batch"] != first["batch"]
+                or item["platform"] != first["platform"]):
+            continue
+        try:
+            second = probe_pair.load_probe(root, item["run_id"], item["id"])
+        except FileNotFoundError:
+            if item["id"] == peer:
+                raise
+            continue
+        pair = probe_pair.compare(first, second, parcel, settings)
+        if pair:
+            choices.append(item)
+            if not chosen and (not peer or item["id"] == peer):
+                del pair["first"]
+                chosen = pair
+    if peer and not chosen:
+        raise ValueError("The selected second probe is unavailable or incompatible with this parcel.")
+    return {"choices": choices, "pair": chosen}
+
+
+@router.get("/{probe_id}/pair.html")
+def report_pair(key: str, probe_id: str, peer_run: str, peer: str, parcel: str, view: str | None = None):
+    from .probe_report import export_pair_html
+
+    references = [{"run_id": key, "probe_id": probe_id}, {"run_id": peer_run, "probe_id": peer}]
+    pair = probe_pair.load_pair(home(), references, parcel)
+    saved = study.get_view(view) if view else None
+    if saved and (saved.get("probe", {}).get("references") != references or saved["probe"]["parcel_id"] != parcel):
+        saved = None
+    name = f"maps-histories-{probe_id}-{peer}.html"
+    return Response(export_pair_html(pair, saved), media_type="text/html",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.get("/{probe_id}")
 @router.get("/{probe_id}.{format}")
 def read(request: Request, key: str, probe_id: str, format: Literal["csv", "html", "json", "view"] = "view"):
-    root = home()
-    with database(root) as db:
-        exists = db.execute("""SELECT 1 FROM probes p JOIN visible_runs r ON r.id=p.run_id
-                               WHERE p.id=? AND p.run_id=?""", (probe_id, key)).fetchone()
-    if not exists:
-        raise FileNotFoundError("This probe is unavailable. Check the reference run in the recycle bin.")
-    source = root / "probes" / key / f"{probe_id}.json"
-    data = json.loads(source.read_text(encoding="utf-8"))
+    data = probe_pair.load_probe(home(), key, probe_id)
     if format == "view":
         return data
     from .probe_report import export_csv, export_html
