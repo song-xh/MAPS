@@ -1,0 +1,136 @@
+.ct-page .an-heading > span,
+.ct-page small,
+.ct-source .an-between span,
+.ct-source .an-row span {
+  color: #57697f;
+  font-size: 12px;
+}
+.ct-page small {
+  display: block;
+  font-size: 11px;
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.ct-page .an-card > p {
+  margin-top: 10px;
+}
+.ct-page table td,
+.ct-page table th {
+  padding: 11px 8px;
+}
+.ct-page td:first-child,
+.ct-page td.ct-issue {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.ct-page td.ct-issue {
+  color: #9b4e1a;
+}
+.ct-page td:first-child {
+  min-width: 65px;
+  max-width: 320px;
+}
+.ct-page td:first-child button {
+  text-align: left;
+  font-weight: 640;
+  line-height: 1.35;
+}
+.ct-page tr.ct-active td {
+  background: #f1f6ff;
+}
+.ct-page tr.ct-active td:first-child {
+  box-shadow: inset 3px 0 var(--blue);
+}
+.ct-page .ct-reversal {
+  color: #7741b2;
+}
+.ct-adjusted {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: #f6f8fb;
+  border-radius: 7px;
+}
+.ct-page a:not(.btn):hover,
+.ct-page summary:hover {
+  text-decoration: underline;
+}
+.ct-gap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ct-gap i {
+  width: 72px;
+  height: 7px;
+  background: #e5ebf2;
+  border-radius: 2px;
+  position: relative;
+}
+.ct-gap i::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  height: 11px;
+  border-left: 1px solid #95a5b5;
+}
+.ct-gap b {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #d48644;
+  border-radius: 2px;
+}
+.ct-gap i:has(+ .an-ok) b {
+  background: #169587;
+}
+.ct-gap strong {
+  min-width: 68px;
+}
+.ct-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ct-fact {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid #e7ecf3;
+}
+.ct-fact b {
+  font-weight: 560;
+}
+.ct-source {
+  background: #f7f9fc;
+  padding: 12px 15px;
+  border-radius: 8px;
+}
+.ct-source + .ct-source {
+  margin-top: 8px;
+}
+.ct-source .an-row {
+  margin: 8px 0;
+  gap: 7px 13px;
+}
+.ct-page summary {
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 540;
+}
+.ct-page pre {
+  max-height: 300px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 1050px) {
+  .ct-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
