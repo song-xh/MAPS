@@ -25,7 +25,7 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import { active, api, type Dict, type Experiment } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
-import { Builder, clearDraft } from './Builder'
+import { Builder, clearDraft, useAssetSync } from './Builder'
 import { Assets, Hub } from './Library'
 import { Experiments, RunPage } from './Experiments'
 import { RecycleBin, useHistorySync } from './History'
@@ -57,6 +57,7 @@ const routes = [
 ] as const
 function App() {
   useHistorySync()
+  useAssetSync()
   const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
   const [help, setHelp] = useState(false)
   const [expanded, setExpanded] = useState(false)

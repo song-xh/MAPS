@@ -1,4 +1,5 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { Allocation } from './Allocation'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CirclePlay, Clock3, Copy, Layers, MapPinned, Plus, Truck, X } from 'lucide-react'
 import { api, label, modes, TARGET, type Dict } from './api'
@@ -71,11 +72,13 @@ export function CityPresets({ city, choices, error, datasets, networks, openRepl
             </div>
             <div className="city-preset-info">
               <b>
-                {s.platforms} platforms · {spec.profile.primary_platform} target · Seed {spec.seeds.join(', ')}
+                {s.platforms} platforms · {spec.profile.primary_platform} target · Seed{' '}
+                {spec.seeds.join(', ')}
               </b>
               <span>{spec.algorithms.map(label).join(' · ')}</span>
               <span>
-                {s.vehicles_per_platform} couriers per platform · {s.vehicle_capacity} units each · {s.speed_kmh} km/h
+                {s.vehicles_per_platform} couriers per platform · {s.vehicle_capacity} units each ·{' '}
+                {s.speed_kmh} km/h
               </span>
               <span>
                 {s.step_size_s} s frames · {s.deadline_s} s deadline · {s.service_radius_km} km radius ·{' '}
@@ -114,7 +117,10 @@ export function CityPresets({ city, choices, error, datasets, networks, openRepl
                     : 'The full comparison replay is unavailable on this machine.'}
                 </small>
               </div>
-              <Button disabled={!current.replay_id} onClick={() => current.replay_id && openReplay(current.replay_id)}>
+              <Button
+                disabled={!current.replay_id}
+                onClick={() => current.replay_id && openReplay(current.replay_id)}
+              >
                 <CirclePlay /> Open saved replay
               </Button>
             </div>
@@ -161,7 +167,7 @@ const rules: Record<string, [string, number, number?, boolean?]> = {
   sharing_rate: ['Revenue share (0–1)', 0, 1, true],
 }
 
-export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[], preset?: CityPreset) {
+export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]) {
   const errors: Issues = {}
   const imported = d && !d.builtin
   const start = s.window_start,
@@ -171,7 +177,7 @@ export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]
   if (start && end && start >= end) errors.window_end = 'End must be after start.'
   if (imported && start < d.window_start) errors.window_start = 'Earliest start is ' + d.window_start + '.'
   if (imported && end > d.window_end) errors.window_end = 'Latest end is ' + d.window_end + '.'
-  if (!imported && end === '24:00') errors.window_end = 'Latest end is 23:59.'
+  if (s.dataset === 'synthetic' && end === '24:00') errors.window_end = 'Latest end is 23:59.'
   if (!seeds.length) errors.seeds = 'Enter nonnegative whole numbers.'
   else if (new Set(seeds).size !== seeds.length) errors.seeds = 'Each seed must be unique.'
   for (const [key, [, min, max, decimal]] of Object.entries(rules)) {
@@ -181,62 +187,69 @@ export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]
     else if (!decimal && !Number.isInteger(v)) errors[key] = 'Use a whole number.'
     else if (decimal && max === undefined && v <= 0) errors[key] = 'Must be greater than zero.'
     else if (v < min || (max !== undefined && v > max))
-      errors[key] = max === undefined ? 'Minimum is ' + min + '.' : 'Use a value from ' + min + ' to ' + max + '.'
+      errors[key] =
+        max === undefined ? 'Minimum is ' + min + '.' : 'Use a value from ' + min + ' to ' + max + '.'
   }
   if (s.pickups_per_platform === 0 && s.dropoffs_per_platform === 0)
     errors.pickups_per_platform = 'Select at least one pickup or dropoff.'
   const timesValid = !errors.window_start && !errors.window_end
-  const full = imported && start === d.window_start && end === d.window_end
+  const real = !!d && d.id !== 'synthetic'
+  const key = JSON.stringify({
+    dataset: s.dataset,
+    network: s.network,
+    split: s.split,
+    platforms: s.platforms,
+    sources: s.sources,
+    weights: s.weights,
+    partition_seed: s.partition_seed,
+    allocation: s.allocation,
+    window_start: start,
+    window_end: end,
+    pickups_per_platform: s.pickups_per_platform,
+    dropoffs_per_platform: s.dropoffs_per_platform,
+  })
+  const [debounced, setKey] = useState(key)
+  useEffect(() => {
+    const timer = setTimeout(() => setKey(key), 250)
+    return () => clearTimeout(timer)
+  }, [key])
+  const validQuota = !errors.pickups_per_platform && !errors.dropoffs_per_platform
+  const eligible = real && timesValid && validQuota && !errors.platforms
   const query = useQuery({
-    queryKey: ['availability', s.dataset, start, end],
+    queryKey: ['availability', s.dataset, key],
     queryFn: ({ signal }) =>
-      api<Counts>('/api/datasets/' + s.dataset + '/availability?' + new URLSearchParams({ start, end }), {
-        signal,
-      }),
-    enabled: !!imported && timesValid && !full,
+      api<{ daily: Counts; available: Counts; sampled: Counts; errors: string[] }>(
+        '/api/scenarios/availability',
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: key, signal },
+      ),
+    enabled: eligible && key === debounced,
     staleTime: Infinity,
     retry: false,
   })
-  const city = preset?.spec.scenario
-  const sameWindow =
-    city?.dataset === s.dataset &&
-    city.split === s.split &&
-    city.window_start === start &&
-    city.window_end === end &&
-    Object.keys(city.sources).every((p) => city.sources[p] === s.sources[p])
-  let available: Counts | undefined
-  if (imported && timesValid) available = full ? d.counts : query.data
-  else if (sameWindow) available = preset?.counts ?? undefined
-  const sample: Counts = {}
-  const validQuota = !errors.pickups_per_platform && !errors.dropoffs_per_platform
+  const values = eligible ? query.data : undefined
+  const available = values?.available
+  const sample: Counts = values?.sampled ?? {}
   const capped = new Set<string>()
-  if (validQuota && available) {
-    for (const [p, amount] of Object.entries(available)) {
-      function limit(kind: keyof Demand) {
-        const key = kind + 's_per_platform'
-        const cap = s[key]
-        if (cap === 'all') return amount[kind]
-        if (d?.builtin && cap > amount[kind]) {
-          errors[key] ??= p + ' has ' + amount[kind].toLocaleString() + ' ' + kind + 's. Lower the count or use All.'
-          return cap
-        }
-        if (cap > amount[kind]) capped.add(p)
-        return Math.min(cap, amount[kind])
-      }
-      sample[p] = { pickup: limit('pickup'), dropoff: limit('dropoff') }
-      if (!sample[p].pickup && !sample[p].dropoff && !errors.sample)
-        errors.sample = p + ' has no tasks. Widen the window or change the limits.'
+  if (available) {
+    for (const [p, v] of Object.entries(available)) {
+      if (
+        (s.pickups_per_platform !== 'all' && s.pickups_per_platform > v.pickup) ||
+        (s.dropoffs_per_platform !== 'all' && s.dropoffs_per_platform > v.dropoff)
+      )
+        capped.add(p)
     }
   } else if (validQuota && s.dataset === 'synthetic' && !errors.platforms) {
     for (let i = 1; i <= s.platforms; i++)
       sample['P' + i] = { pickup: s.pickups_per_platform, dropoff: s.dropoffs_per_platform }
   }
-  if (query.error && timesValid && imported && !full) errors.sample = query.error.message
+  if (eligible && query.error) errors.sample = query.error.message
+  if (values?.errors?.length) errors.sample = values.errors.join(' ')
   const totals = Object.values(sample).reduce(
     (acc, v) => ({ pickup: acc.pickup + v.pickup, dropoff: acc.dropoff + v.dropoff }),
     { pickup: 0, dropoff: 0 },
   )
-  const hasCounts = !!Object.keys(sample).length && !errors.pickups_per_platform && !errors.dropoffs_per_platform
+  const hasCounts =
+    !!Object.keys(sample).length && !errors.pickups_per_platform && !errors.dropoffs_per_platform
   const seconds = (clock: string) => Number(clock.slice(0, 2)) * 3600 + Number(clock.slice(3)) * 60
   const duration = timesValid ? seconds(end) - seconds(start) : 0
   const frames = duration && !errors.deadline_s ? Math.ceil((duration + s.deadline_s) / s.step_size_s) : 0
@@ -258,7 +271,8 @@ export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]
     duration,
     horizon,
     capped: [...capped],
-    loading: query.isLoading,
+    daily: values?.daily,
+    loading: eligible && (query.isLoading || key !== debounced),
     retry: query.refetch,
   }
 }
@@ -267,6 +281,10 @@ type Preview = ReturnType<typeof useScenarioPreview>
 
 export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p: Dict }) {
   const { totals, sample, available, hasCounts, frames, horizon, duration, capped } = info
+  const supply = Object.values(available ?? {}).reduce(
+    (sum, counts) => ({ pickup: sum.pickup + counts.pickup, dropoff: sum.dropoff + counts.dropoff }),
+    { pickup: 0, dropoff: 0 },
+  )
   return (
     <>
       {frames > 0 && (
@@ -299,11 +317,14 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
         <section className="study-sample">
           <div className="between">
             <h3>Orders per run</h3>
-            <b>{(totals.pickup + totals.dropoff).toLocaleString()}</b>
+            <b>
+              {(totals.pickup + totals.dropoff).toLocaleString()}
+              {available && ' / ' + (supply.pickup + supply.dropoff).toLocaleString()}
+            </b>
           </div>
           {available ? (
             <>
-              <small>{d.builtin ? 'Selected / eligible in saved preset' : 'Selected / available in this window'}</small>
+              <small>Selected / available in this window</small>
               <div className="study-counts">
                 <table>
                   <thead>
@@ -319,7 +340,8 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
                         <th>{key}</th>
                         {(['pickup', 'dropoff'] as const).map((kind) => (
                           <td key={kind}>
-                            {counts[kind].toLocaleString()} <span>/ {available[key][kind].toLocaleString()}</span>
+                            {counts[kind].toLocaleString()}{' '}
+                            <span>/ {available[key][kind].toLocaleString()}</span>
                           </td>
                         ))}
                       </tr>
@@ -328,16 +350,20 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
                   <tfoot>
                     <tr>
                       <th>Total</th>
-                      <td>{totals.pickup.toLocaleString()}</td>
-                      <td>{totals.dropoff.toLocaleString()}</td>
+                      <td>
+                        {totals.pickup.toLocaleString()} <span>/ {supply.pickup.toLocaleString()}</span>
+                      </td>
+                      <td>
+                        {totals.dropoff.toLocaleString()} <span>/ {supply.dropoff.toLocaleString()}</span>
+                      </td>
                     </tr>
                   </tfoot>
                 </table>
               </div>
               {capped.length > 0 && (
                 <p className="study-hint">
-                  Limits exceed supply for {capped.join(', ')}. All available orders of the affected type will be
-                  used.
+                  Limits exceed supply for {capped.join(', ')}. All available orders of the affected type will
+                  be used.
                 </p>
               )}
             </>
@@ -371,7 +397,19 @@ type Props = {
   presets: ReactNode
 }
 
-export function ScenarioFields({ s, p, d, info, platforms, change, profile, seeds, setSeeds, update, presets }: Props) {
+export function ScenarioFields({
+  s,
+  p,
+  d,
+  info,
+  platforms,
+  change,
+  profile,
+  seeds,
+  setSeeds,
+  update,
+  presets,
+}: Props) {
   const [limits, remember] = useState<Dict>({})
   const { errors } = info
   function invalid(k: string) {
@@ -493,19 +531,27 @@ export function ScenarioFields({ s, p, d, info, platforms, change, profile, seed
               : 'Each method runs on every platform. Methods with the same seed share orders and initial fleets.'}
         </small>
       </section>
+      {s.dataset !== 'synthetic' && (
+        <Allocation d={d} s={s} platforms={platforms} daily={info.daily} change={change} />
+      )}
       <section className="study-fields">
         <div className="between">
           <h3>
             <Clock3 />
             Arrival window
           </h3>
-          {!d.builtin && (
+          {s.dataset !== 'synthetic' && (
             <button
               className="text-link"
               type="button"
-              onClick={() => change({ window_start: d.window_start, window_end: d.window_end })}
+              onClick={() =>
+                change({
+                  window_start: d.builtin ? '00:00' : d.window_start,
+                  window_end: d.builtin ? '24:00' : d.window_end,
+                })
+              }
             >
-              Use full window · {d.window_start}–{d.window_end}
+              Use full window · {d.builtin ? '00:00' : d.window_start}–{d.builtin ? '24:00' : d.window_end}
             </button>
           )}
         </div>
@@ -514,7 +560,7 @@ export function ScenarioFields({ s, p, d, info, platforms, change, profile, seed
             <div key={key} className="study-field">
               <label htmlFor={key}>{i ? 'Arrival end' : 'Arrival start'}</label>
               <input
-                type={key === 'window_end' && d.window_end === '24:00' ? 'text' : 'time'}
+                type={key === 'window_end' && s.dataset !== 'synthetic' ? 'text' : 'time'}
                 id={key}
                 min={d.builtin ? undefined : d.window_start}
                 max={d.builtin ? undefined : d.window_end}
@@ -541,9 +587,7 @@ export function ScenarioFields({ s, p, d, info, platforms, change, profile, seed
             <Layers />
             {s.dataset === 'synthetic' ? 'Generated orders' : d.builtin ? 'Order counts' : 'Order limits'}
           </h3>
-          {s.dataset !== 'synthetic' && (
-            <small>{d.builtin ? 'Exact count per platform or all eligible orders' : 'Per platform, without replacement'}</small>
-          )}
+          {s.dataset !== 'synthetic' && <small>{'Per platform, without replacement'}</small>}
         </div>
         <div className="form-grid">
           {field('pickups_per_platform', true)}

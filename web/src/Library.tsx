@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   Blocks,
@@ -18,45 +18,97 @@ import {
   X,
 } from 'lucide-react'
 import { ALL, MIXED, TARGET, api, label, modes, post, type Dict } from './api'
-import { base, fromDataset, ProfileSummary, useAssets } from './Builder'
+import { assetChanges, base, clearDraft, fromDataset, ProfileSummary, useAssets } from './Builder'
 import { NetworkPreview, type Create } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
+import { DailyCounts, OrderImport } from './OrderImport'
 import './data.css'
 
 function Report({ data: d, network }: { data: Dict; network?: Dict }) {
   const s = d.stats
   const rules = d.derivation
-  if (d.builtin) {
+  if (d.builtin && d.platforms) {
     const pairs: [string, string][] = [
       ['Source CRS', d.crs],
       ['Format', d.format],
       ['Version', d.version],
     ]
-    if (d.platforms) {
-      pairs.push(
-        ['Platforms', d.platforms],
-        ['Default window', d.window_start + ' – ' + d.window_end],
-        ['Splits', d.splits.join(', ')],
-      )
-    }
-    return <ProfileSummary pairs={pairs} />
+    pairs.push(
+      ['Default platforms', d.platforms],
+      ['Default window', d.window_start + ' – ' + d.window_end],
+      ['Splits', d.splits.join(', ')],
+    )
+    return (
+      <div className="quality-report">
+        {!!d.days?.length && (
+          <div className="quality-overview">
+            <div className="map-preview">
+              <NetworkPreview data={d} />
+            </div>
+            <div>
+              <h3>{s.raw_rows.toLocaleString()} source rows</h3>
+              <p>
+                {s.valid_rows.toLocaleString()} unique orders · {s.duplicate_rows.toLocaleString()} duplicates
+              </p>
+              <p>
+                {s.pickup.toLocaleString()} pickups · {s.dropoff.toLocaleString()} dropoffs
+              </p>
+              <small>Before road coverage, time and sample limits</small>
+            </div>
+          </div>
+        )}
+        <ProfileSummary pairs={pairs} />
+        <DailyCounts days={d.days ?? []} />
+        {d.path && (
+          <details>
+            <summary>Local source</summary>
+            <pre>{d.path}</pre>
+          </details>
+        )}
+      </div>
+    )
   }
   const orders = Boolean(d.counts)
   const metrics = orders
     ? [
-        ['Valid orders', s.valid_rows, d.platforms + ' platforms'],
-        ['In window', s.raw_rows - s.outside_date - s.outside_window - s.invalid_rows, 'Before deduplication'],
+        ['Valid orders', s.valid_rows, d.days ? d.days.length + ' source days' : d.platforms + ' platforms'],
+        [
+          d.days ? 'Parsed' : 'In window',
+          s.raw_rows - s.outside_date - s.outside_window - s.invalid_rows,
+          'Before deduplication',
+        ],
         ['Duplicates', s.duplicate_rows, 'Earliest arrival kept'],
-        ['Road coverage', (d.coverage * 100).toFixed(1) + '%', 'Within ' + d.max_distance_m.toLocaleString() + ' m'],
+        [
+          'Road coverage',
+          (d.coverage * 100).toFixed(1) + '%',
+          'Within ' + d.max_distance_m.toLocaleString() + ' m',
+        ],
       ]
     : [
         ['Retained nodes', s.retained_nodes, s.input_nodes.toLocaleString() + ' input nodes'],
         ['Retained arcs', s.retained_arcs, s.input_arcs.toLocaleString() + ' input arcs'],
-        ['Excluded nodes', s.excluded_nodes, s.isolated_nodes.toLocaleString() + ' isolated'],
-        ['Excluded arcs', s.excluded_arcs, 'Outside component'],
+        [
+          'Excluded nodes',
+          s.excluded_nodes,
+          s.isolated_scope === 'retained'
+            ? 'After MPCS simplification'
+            : s.isolated_nodes.toLocaleString() + ' isolated',
+        ],
+        [
+          'Excluded arcs',
+          s.excluded_arcs,
+          s.isolated_scope === 'retained' ? 'After simplification' : 'Outside component',
+        ],
       ]
   return (
     <div className="quality-report">
+      {(d.source || d.description || d.url) && (
+        <div>
+          <b>{d.source}</b>
+          <p>{d.description}</p>
+          <small>{d.url}</small>
+        </div>
+      )}
       <dl className="quality-metrics">
         {metrics.map(([name, value, note]) => (
           <div key={name}>
@@ -90,13 +142,41 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
           />
         )}
       </div>
-      {orders && (
+      {d.days && (
+        <>
+          <ProfileSummary
+            pairs={[
+              [
+                'Accepted labels',
+                s.pickup.toLocaleString() + ' pickups · ' + s.dropoff.toLocaleString() + ' dropoffs',
+              ],
+              [
+                'Pickup share · before / after matching',
+                (((s.before_pickup || 0) * 100) / ((s.before_pickup || 0) + (s.before_dropoff || 0))).toFixed(
+                  1,
+                ) +
+                  '% / ' +
+                  ((s.pickup * 100) / s.valid_rows).toFixed(1) +
+                  '%',
+              ],
+              [
+                'Generated · type / fare / capacity',
+                Object.values<number>(d.generated)
+                  .map((v) => v.toLocaleString())
+                  .join(' / '),
+              ],
+            ]}
+          />
+          <DailyCounts days={d.days} />
+        </>
+      )}
+      {orders && Object.keys(d.platform_map).length > 0 && (
         <div className="scroll">
           <table className="grid-table quality-platforms">
             <thead>
               <tr>
                 <th>Platform</th>
-                <th>{rules ? 'Source file' : 'Source platform'}</th>
+                <th>{rules && !d.days ? 'Source file' : 'Source platform'}</th>
                 <th>Pickups</th>
                 <th>Drop-offs</th>
                 <th>Total</th>
@@ -119,17 +199,18 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
           </table>
         </div>
       )}
-      {rules && (
+      {rules && (!d.days || Object.values<number>(d.generated).some((v) => v > 0)) && (
         <p>
           <b>Generated · Seed {d.seed}</b> · {rules.pickup_probability * 100}% pickup probability · Fares{' '}
-          {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off · Capacity {rules.capacity_units.join('–')} units
+          {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off · Capacity{' '}
+          {rules.capacity_units.join('–')} units
         </p>
       )}
       {orders && (
         <details className={d.errors.length ? 'quality-issues' : ''}>
           <summary>
-            Row diagnostics · {s.raw_rows.toLocaleString()} source rows · {s.invalid_rows.toLocaleString()} invalid ·{' '}
-            {s.unmatched_rows.toLocaleString()} beyond threshold
+            Row diagnostics · {s.raw_rows.toLocaleString()} source rows · {s.invalid_rows.toLocaleString()}{' '}
+            invalid · {s.unmatched_rows.toLocaleString()} beyond threshold
           </summary>
           <p>
             The window count excludes invalid rows. Road coverage measures unique orders within the distance
@@ -148,11 +229,12 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
           {d.errors.length > 0 && <pre>{d.errors.join('\n')}</pre>}
         </details>
       )}
-      {d.warnings.length > 0 && (
+      {d.warnings?.length > 0 && (
         <details className="quality-issues">
           <summary>
             Import notes ({d.warnings.length})
-            {s.reversed_timestamps > 0 && ' · ' + s.reversed_timestamps.toLocaleString() + ' reversed timestamps'}
+            {s.reversed_timestamps > 0 &&
+              ' · ' + s.reversed_timestamps.toLocaleString() + ' reversed timestamps'}
             {s.anonymous_rows > 0 && ' · ' + s.anonymous_rows.toLocaleString() + ' generated IDs'}
           </summary>
           <ul>
@@ -198,49 +280,23 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
             fixes parcel attributes across runs.
           </p>
         )}
-        {s.source_edges != null && <p>{s.source_edges.toLocaleString()} source edges before routing conversion.</p>}
-        <pre>{JSON.stringify(d.options, null, 2)}</pre>
+        {s.source_edges != null && (
+          <p>{s.source_edges.toLocaleString()} source edges before routing conversion.</p>
+        )}
+        <pre>
+          {JSON.stringify(
+            d.options ?? { source: d.source_path, path: d.path, parser: d.parser, bounds: d.bounds },
+            null,
+            2,
+          )}
+        </pre>
       </details>
     </div>
   )
 }
 
-const fields = [
-  'order_id',
-  'platform_id',
-  'parcel_type',
-  'arrival_time',
-  'longitude',
-  'latitude',
-  'fare_amount',
-  'capacity_units',
-]
-function Importer({
-  kind,
-  networks,
-  close,
-  done,
-}: {
-  kind: string
-  networks: Dict[]
-  close: () => void
-  done: (d: Dict) => void
-}) {
-  const orders = kind === 'datasets'
-  const [options, set] = useState<Dict>({
-    name: '',
-    format: orders ? 'csv' : 'graphml',
-    crs: 'EPSG:4326',
-    network: networks[0]?.id,
-    timezone: 'Asia/Shanghai',
-    window_start: '09:00',
-    window_end: '09:05',
-    seed: 42,
-    max_distance_m: 1000,
-    invalid_rows: 'filter',
-    unmatched: 'filter',
-    mapping: {},
-  })
+function NetworkImport({ close, done }: { close: () => void; done: (d: Dict) => void }) {
+  const [options, set] = useState<Dict>({ name: '', format: 'graphml', mapping: {} })
   const [local, setLocal] = useState(''),
     [files, setFiles] = useState<File[]>([])
   const draft = useRef<string | null>(null)
@@ -270,10 +326,7 @@ function Importer({
         files.forEach((file) => body.append('files', file))
         paths = await api<string[]>('/api/uploads', { method: 'POST', body })
       }
-      const opts = orders
-        ? options
-        : { format: options.format, name: options.name, crs: 'EPSG:4326', mapping: options.mapping }
-      return post<Dict>('/api/imports/' + kind + '/preview', { ...opts, paths })
+      return post<Dict>('/api/imports/networks/preview', { ...options, paths, crs: 'EPSG:4326' })
     },
     onSuccess: (data) => {
       draft.current = data.registered ? null : data.id
@@ -296,10 +349,6 @@ function Importer({
     },
   })
   const pending = preview.isPending || save.isPending || cancel.isPending
-  let inputError = ''
-  if (orders && options.window_start && options.window_end && options.window_start >= options.window_end)
-    inputError = 'Window end must be later than window start on the same day.'
-  else if (orders && options.max_distance_m <= 0) inputError = 'Snap distance must be positive.'
   const input = (key: string, title: string, type = 'text') => (
     <label>
       {title}
@@ -316,10 +365,15 @@ function Importer({
   )
   return (
     <div className="scrim">
-      <section className="panel dialog import-dialog" role="dialog" aria-modal="true" aria-label="Import assets">
+      <section
+        className="panel dialog import-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Import assets"
+      >
         <header className="between">
           <div>
-            <h2>{preview.data ? 'Import review' : orders ? 'Import order dataset' : 'Import road network'}</h2>
+            <h2>{preview.data ? 'Import review' : 'Import road network'}</h2>
             {preview.data && (
               <p>
                 {preview.data.name} · v{preview.data.version}
@@ -339,7 +393,7 @@ function Importer({
         </header>
         {preview.data ? (
           <div className="import-body">
-            <Report data={preview.data} network={networks.find((n) => n.id === preview.data.network)} />
+            <Report data={preview.data} />
           </div>
         ) : (
           <form
@@ -351,7 +405,7 @@ function Importer({
             }}
             onSubmit={(e) => {
               e.preventDefault()
-              if (!inputError) preview.mutate()
+              preview.mutate()
             }}
           >
             <div className="form-grid">
@@ -361,27 +415,16 @@ function Importer({
                 <select
                   value={options.format}
                   onChange={(e) => {
-                    if (!orders) setFiles([])
+                    setFiles([])
                     set({
                       ...options,
                       format: e.target.value,
                       mapping: {},
-                      crs: e.target.value === 'haikou' ? 'GCJ-02' : 'EPSG:4326',
                     })
                   }}
                 >
-                  {orders ? (
-                    <>
-                      <option value="csv">CSV · with header</option>
-                      <option value="parquet">Parquet</option>
-                      <option value="haikou">Haikou · 7 columns, no header</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="graphml">GraphML · OSMnx</option>
-                      <option value="compiled">MPCS compiled directory</option>
-                    </>
-                  )}
+                  <option value="graphml">GraphML · OSMnx</option>
+                  <option value="compiled">MPCS compiled directory</option>
                 </select>
               </label>
             </div>
@@ -392,7 +435,6 @@ function Importer({
                   {files.length ? files.map((f) => f.name).join(', ') : 'Choose local files'}
                   <input
                     type="file"
-                    multiple={orders}
                     onChange={(e) => {
                       setFiles(Array.from(e.target.files ?? []))
                       setLocal('')
@@ -404,11 +446,7 @@ function Importer({
                 Local {options.format === 'compiled' ? 'directory' : 'paths · one per line'}
                 <textarea
                   rows={2}
-                  placeholder={
-                    options.format === 'haikou'
-                      ? 'order_YYYYMMDD files, one per platform'
-                      : 'Enter paths on this computer'
-                  }
+                  placeholder="Enter paths on this computer"
                   value={local}
                   onChange={(e) => {
                     setLocal(e.target.value)
@@ -417,73 +455,15 @@ function Importer({
                 />
               </label>
             </div>
-            {orders && (
-              <>
-                {options.format === 'haikou' && (
-                  <p>
-                    Choose 2–16 order_YYYYMMDD files in platform order. Each day maps to one platform on the
-                    same local clock. The seed fixes parcel type, fare and capacity. GCJ-02 is inferred.
-                  </p>
-                )}
-                <div className="form-grid import-settings">
-                  <label>
-                    Road network
-                    <select
-                      value={options.network || ''}
-                      onChange={(e) => set({ ...options, network: e.target.value })}
-                    >
-                      {networks.map((n) => (
-                        <option key={n.id} value={n.id}>
-                          {n.name} · v{n.version}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Order coordinates
-                    <select value={options.crs} onChange={(e) => set({ ...options, crs: e.target.value })}>
-                      <option>EPSG:4326</option>
-                      <option>GCJ-02</option>
-                    </select>
-                  </label>
-                  {input('max_distance_m', 'Snap distance (m)', 'number')}
-                  {input('window_start', 'Window start', 'time')}
-                  {input('window_end', 'Window end', 'time')}
-                  {input('timezone', 'Time zone')}
-                  <label>
-                    Invalid rows
-                    <select
-                      value={options.invalid_rows}
-                      onChange={(e) => set({ ...options, invalid_rows: e.target.value })}
-                    >
-                      <option value="filter">Filter and report</option>
-                      <option value="reject">Reject import</option>
-                    </select>
-                  </label>
-                  <label>
-                    Out-of-range points
-                    <select
-                      value={options.unmatched}
-                      onChange={(e) => set({ ...options, unmatched: e.target.value })}
-                    >
-                      <option value="filter">Filter and report</option>
-                      <option value="reject">Reject import</option>
-                      <option value="snap">Snap to nearest node</option>
-                    </select>
-                  </label>
-                  {options.format === 'haikou' && input('seed', 'Parcel generation seed', 'number')}
-                </div>
-              </>
-            )}
             {options.format === 'graphml' && (
               <p>Use WGS84 coordinates and positive edge lengths in metres. Directed edges are preserved.</p>
             )}
-            {!['compiled', 'haikou'].includes(options.format) && (
+            {options.format === 'graphml' && (
               <details>
                 <summary>Field mapping</summary>
                 <p>Enter a source column only when its name differs from the field shown.</p>
                 <div className="form-grid">
-                  {(orders ? fields : ['x', 'y', 'length_m']).map((k) => (
+                  {['x', 'y', 'length_m'].map((k) => (
                     <label key={k}>
                       {k}
                       <input
@@ -504,7 +484,7 @@ function Importer({
           </form>
         )}
         <footer>
-          <ErrorNotice error={inputError || preview.error || save.error || cancel.error} />
+          <ErrorNotice error={preview.error || save.error || cancel.error} />
           <div className="between">
             <Button variant="outline" disabled={pending} onClick={() => cancel.mutate(Boolean(preview.data))}>
               {preview.data ? 'Edit inputs' : 'Cancel'}
@@ -518,7 +498,7 @@ function Importer({
               <Button
                 form="asset-import"
                 type="submit"
-                disabled={pending || Boolean(inputError) || (!local.trim() && !files.length)}
+                disabled={pending || (!local.trim() && !files.length)}
               >
                 <FileCheck2 />
                 {preview.isPending ? 'Validating files…' : 'Validate & preview'}
@@ -533,6 +513,7 @@ function Importer({
 export function Assets({ create }: { create: Create }) {
   const [kind, choose] = useState('datasets'),
     [focus, setFocus] = useState(''),
+    [networkId, setNetworkId] = useState(''),
     [dialog, setDialog] = useState(false)
   const ds = useAssets('datasets'),
     net = useAssets('networks')
@@ -540,8 +521,15 @@ export function Assets({ create }: { create: Create }) {
   const orders = kind === 'datasets',
     records = (orders ? ds.data : net.data) ?? []
   const selected = records.find((r) => r.id === focus) ?? records[0]
-  const networks = net.data?.filter((x) => !x.builtin) ?? []
+  const networks = net.data ?? []
+  const detail = useQuery({
+    queryKey: [kind, selected?.id],
+    queryFn: ({ signal }) => api<Dict>('/api/' + kind + '/' + selected.id, { signal }),
+    enabled: !!selected?.available,
+    retry: false,
+  })
   const refresh = async (d?: Dict) => {
+    assetChanges.postMessage(d ? '' : selected.id)
     await Promise.all(['datasets', 'networks'].map((k) => q.invalidateQueries({ queryKey: [k] })))
     setFocus(d?.id ?? '')
     setDialog(false)
@@ -555,7 +543,15 @@ export function Assets({ create }: { create: Create }) {
   })
   const remove = useMutation({
     mutationFn: (id: string) => api('/api/assets/' + id, { method: 'DELETE' }),
-    onSuccess: () => refresh(),
+    onSuccess: async (_, id) => {
+      const draft = JSON.parse(sessionStorage.getItem('draft') || 'null')?.scenario
+      if (draft?.dataset === id || draft?.network === id) clearDraft()
+      q.setQueryData<Dict[]>([kind], (old) => old?.filter((d) => d.id !== id))
+      q.removeQueries({ queryKey: [kind, id] })
+      q.removeQueries({ queryKey: ['availability', id] })
+      await refresh()
+    },
+    onError: () => q.invalidateQueries({ queryKey: [kind] }),
   })
   return (
     <>
@@ -572,6 +568,7 @@ export function Assets({ create }: { create: Create }) {
           <Button
             onClick={() => {
               if (orders && !networks.length) choose('networks')
+              setNetworkId('')
               setDialog(true)
             }}
           >
@@ -599,8 +596,8 @@ export function Assets({ create }: { create: Create }) {
       <ErrorNotice error={ds.error || net.error || sample.error || remove.error} />
       {orders && !networks.length && (
         <div className="notice">
-          Import a road network first, then select it when mapping order coordinates. Load example imports both
-          bundled files.
+          Import a road network first, then select it when mapping order coordinates. Load example imports
+          both bundled files.
         </div>
       )}
       {selected ? (
@@ -619,10 +616,12 @@ export function Assets({ create }: { create: Create }) {
                 <div>
                   <b>{d.name}</b>
                   <small>
-                    {d.format} · {d.builtin ? 'Built-in' : 'v' + d.version}
+                    {d.builtin ? 'Built-in' : 'User imported'} · v{d.version}
                   </small>
                 </div>
-                <span className={'tag ' + (d.available ? 'good' : '')}>{d.available ? 'Ready' : 'Missing'}</span>
+                <span className={'tag ' + (d.available ? 'good' : '')}>
+                  {d.available ? 'Ready' : 'Missing'}
+                </span>
               </button>
             ))}
           </section>
@@ -632,9 +631,9 @@ export function Assets({ create }: { create: Create }) {
                 {selected.name} {!selected.builtin && <span className="counter">v{selected.version}</span>}
               </h2>
               <div className="row wrap">
-                {!selected.builtin && (
+                {detail.data && (
                   <Button asChild variant="outline" size="sm">
-                    <a href={'/api/assets/' + selected.id + '/quality.json'} download>
+                    <a href={'/api/assets/' + selected.id + '/quality.json?kind=' + kind} download>
                       <Download /> Quality report
                     </a>
                   </Button>
@@ -642,6 +641,7 @@ export function Assets({ create }: { create: Create }) {
                 {!selected.builtin && (
                   <Button
                     title="Remove version"
+                    disabled={remove.isPending}
                     variant="ghost"
                     size="icon"
                     onClick={() => {
@@ -657,34 +657,50 @@ export function Assets({ create }: { create: Create }) {
                     <ArrowRight />
                   </Button>
                 ) : (
-                  !selected.builtin && (
-                    <Button
-                      onClick={() => {
-                        choose('datasets')
-                        setDialog(true)
-                      }}
-                    >
-                      Import orders
-                      <ArrowRight />
-                    </Button>
-                  )
+                  <Button
+                    disabled={!selected.available}
+                    onClick={() => {
+                      setNetworkId(selected.id)
+                      choose('datasets')
+                      setDialog(true)
+                    }}
+                  >
+                    Import orders
+                    <ArrowRight />
+                  </Button>
                 )}
               </div>
             </div>
-            <Report key={selected.id} data={selected} network={networks.find((n) => n.id === selected.network)} />
+            {!selected.available ? (
+              <p>Source files unavailable. Check the local path.</p>
+            ) : detail.error ? (
+              <ErrorNotice error={detail.error} />
+            ) : detail.data ? (
+              <Report
+                key={kind + selected.id}
+                data={detail.data}
+                network={networks.find((n) => n.id === selected.network)}
+              />
+            ) : (
+              <Loading text={orders ? 'Reading source details…' : 'Preparing road network…'} />
+            )}
           </section>
         </div>
       ) : (
         <Loading />
       )}
-      {dialog && (
-        <Importer
-          kind={kind}
-          networks={[...networks].sort((a, b) => Number(b.id === focus) - Number(a.id === focus))}
-          done={refresh}
-          close={() => setDialog(false)}
-        />
-      )}
+      {dialog &&
+        (orders ? (
+          <OrderImport
+            networks={networks}
+            networkId={networkId}
+            report={(d) => <Report data={d} network={networks.find((n) => n.id === d.network)} />}
+            done={refresh}
+            close={() => setDialog(false)}
+          />
+        ) : (
+          <NetworkImport done={refresh} close={() => setDialog(false)} />
+        ))}
     </>
   )
 }
@@ -703,7 +719,10 @@ function algorithmSpec(m: Dict, model?: Dict) {
       learner_platform: p,
       platform_policies: mixed
         ? Object.fromEntries(
-            Array.from({ length: platforms }, (_, i) => ['P' + (i + 1), 'P' + (i + 1) === p ? m.id : 'localsum']),
+            Array.from({ length: platforms }, (_, i) => [
+              'P' + (i + 1),
+              'P' + (i + 1) === p ? m.id : 'localsum',
+            ]),
           )
         : {},
     },
@@ -723,7 +742,9 @@ export function Hub({ create }: { create: Create }) {
     mutationFn: () => post('/api/' + form?.kind, { ...form, kind: undefined }),
     onSuccess: async () => {
       await Promise.all(
-        ['algorithms', 'models', 'matchers', 'mechanisms'].map((k) => qc.invalidateQueries({ queryKey: [k] })),
+        ['algorithms', 'models', 'matchers', 'mechanisms'].map((k) =>
+          qc.invalidateQueries({ queryKey: [k] }),
+        ),
       )
       setTab(form?.kind === 'models' ? 'models' : 'algorithms')
       setForm(null)
@@ -780,8 +801,8 @@ export function Hub({ create }: { create: Create }) {
       {check.data?.results.map((r: Dict) => (
         <div key={r.algorithm} className="valid">
           <Check />
-          {label(r.algorithm)} passed · {r.batches} frames · {r.assigned_pickups}/{r.total_pickups} assigned · OP{' '}
-          {r.operating_profit.toFixed(2)}
+          {label(r.algorithm)} passed · {r.batches} frames · {r.assigned_pickups}/{r.total_pickups} assigned ·
+          OP {r.operating_profit.toFixed(2)}
         </div>
       ))}
       <div className="hub-grid">
@@ -881,7 +902,9 @@ export function Hub({ create }: { create: Create }) {
               <input
                 value={form.path}
                 onChange={(e) => setForm({ ...form, path: e.target.value })}
-                placeholder={form.kind === 'plugins' ? 'examples/threshold_policy.py' : 'D:/models/episode.pt'}
+                placeholder={
+                  form.kind === 'plugins' ? 'examples/threshold_policy.py' : 'D:/models/episode.pt'
+                }
               />
             </label>
             <label>

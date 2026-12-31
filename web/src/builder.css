@@ -474,3 +474,40 @@
     height: auto;
   }
 }
+
+.allocation-grid {
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.allocation-grid thead th {
+  position: sticky;
+  top: 0;
+  background: #f4f7fb;
+  z-index: 1;
+}
+.allocation-grid .grid-table :is(th, td) {
+  padding: 6px 10px;
+}
+.allocation-grid tbody th {
+  color: var(--ink);
+  background: white;
+}
+.allocation-grid tbody th small {
+  display: block;
+}
+.allocation-grid td:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.allocation-grid input {
+  max-width: 88px;
+}
+.allocation-grid :is(select, input) {
+  height: 32px;
+  min-height: 32px;
+}
+.allocation .text-link {
+  font-size: 12px;
+}

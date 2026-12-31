@@ -16,7 +16,15 @@ import { ALL, MIXED, TARGET, api, label, modes, post, type Dict, type Experiment
 import { NetworkPreview, type Open } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
 
-import { CityPresets, ScenarioFields, Workload, parseSeeds, useScenarioPreview, type CityPreset } from './ScenarioFields'
+import {
+  CityPresets,
+  ScenarioFields,
+  Workload,
+  parseSeeds,
+  useScenarioPreview,
+  type CityPreset,
+} from './ScenarioFields'
+import { Allocation, initialAllocation } from './Allocation'
 import './builder.css'
 
 import { paymentName } from './api'
@@ -61,15 +69,24 @@ export function fromDataset(d: Dict): Dict {
     name: d.name + ' evaluation',
     scenario: {
       ...base.scenario,
+      ...initialAllocation(d),
       dataset: d.id,
       vehicle_capacity: d.id === 'synthetic' ? 3 : 30,
       network: d.network,
       platforms: d.platforms,
       sources: d.default_sources?.test ?? {},
-      window_start: d.window_start,
-      window_end: d.window_end,
-      pickups_per_platform: d.format === 'csv' || d.format === 'parquet' ? 'all' : 10,
-      dropoffs_per_platform: d.format === 'csv' || d.format === 'parquet' ? 'all' : d.id === 'synthetic' ? 0 : 2,
+      window_start: d.schema === 'mapped-parcel-v2' && d.format === 'haikou' ? '09:00' : d.window_start,
+      window_end: d.schema === 'mapped-parcel-v2' && d.format === 'haikou' ? '10:00' : d.window_end,
+      pickups_per_platform:
+        d.schema === 'mapped-parcel-v2' ? 20 : d.format === 'csv' || d.format === 'parquet' ? 'all' : 10,
+      dropoffs_per_platform:
+        d.schema === 'mapped-parcel-v2'
+          ? 5
+          : d.format === 'csv' || d.format === 'parquet'
+            ? 'all'
+            : d.id === 'synthetic'
+              ? 0
+              : 2,
       vehicles_per_platform: city ? 10 : d.format === 'haikou' ? 5 : 2,
       service_radius_km: d.format === 'haikou' ? 4 : 10,
       deadline_s: d.id === 'synthetic' ? 60 : 720,
@@ -77,6 +94,31 @@ export function fromDataset(d: Dict): Dict {
     },
   }
 }
+export const assetChanges = new BroadcastChannel('maps-assets')
+
+export function useAssetSync() {
+  const client = useQueryClient()
+  useEffect(() => {
+    function receive(event: MessageEvent<string>) {
+      const id = event.data
+      if (id) {
+        const draft = JSON.parse(sessionStorage.getItem('draft') || 'null')?.scenario
+        if (draft?.dataset === id || draft?.network === id) clearDraft()
+        client.removeQueries({ queryKey: ['availability', id] })
+      }
+      for (const kind of ['datasets', 'networks']) {
+        if (id) {
+          client.setQueryData<Dict[]>([kind], (old) => old?.filter((d) => d.id !== id))
+          client.removeQueries({ queryKey: [kind, id] })
+        }
+        void client.invalidateQueries({ queryKey: [kind] })
+      }
+    }
+    assetChanges.addEventListener('message', receive)
+    return () => assetChanges.removeEventListener('message', receive)
+  }, [client])
+}
+
 export function useAssets(kind: string) {
   return useQuery({ queryKey: [kind], queryFn: () => api<Dict[]>('/api/' + kind) })
 }
@@ -182,7 +224,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     queryFn: () => api<CityPreset[]>('/api/scenario-presets'),
   })
   const cityPreset = presets.data?.find((entry) => entry.spec.scenario.dataset === cityKey)
-  const info = useScenarioPreview(s, d, spec.seeds, cityPreset)
+  const info = useScenarioPreview(s, d, spec.seeds)
   const preview = useQuery({
     queryKey: ['preview', cityKey],
     queryFn: () => api('/api/presets/' + cityKey + '/preview'),
@@ -190,7 +232,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     retry: false,
   })
   const methods = (alg.data ?? []).filter((m) => m.modes.includes(p.mode))
-  const selected: string[] = mixed ? [...new Set(Object.values(p.platform_policies) as string[])] : spec.algorithms
+  const selected: string[] = mixed
+    ? [...new Set(Object.values(p.platform_policies) as string[])]
+    : spec.algorithms
   const learner = platforms.find((k) => p.platform_policies[k] === 'ppo')
   const checkpoint =
     models.data?.filter(
@@ -212,15 +256,21 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   const sample = useMutation({
     mutationFn: () => post<Dict>('/api/sample'),
     onSuccess: async (data) => {
+      assetChanges.postMessage('')
       await Promise.all(['datasets', 'networks'].map((k) => query.invalidateQueries({ queryKey: [k] })))
       chooseDataset(data)
     },
   })
   useEffect(() => {
+    if (ds.data && !d) {
+      setStep(0)
+      clearDraft()
+      return
+    }
     sessionStorage.setItem('draft', JSON.stringify(spec))
     sessionStorage.setItem('draftStep', String(step))
     sessionStorage.setItem('draftSeeds', seedText)
-  }, [spec, step, seedText])
+  }, [spec, step, seedText, ds.data, d])
   useEffect(() => {
     const top = document.querySelector('.steps')
     if (step && top) top.scrollIntoView({ block: 'start' })
@@ -235,7 +285,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
       }
       if (next.parameters.mixed) {
         next.parameters = {
-          mixed: Object.fromEntries(Object.entries(next.parameters.mixed).filter(([name]) => used.includes(name))),
+          mixed: Object.fromEntries(
+            Object.entries(next.parameters.mixed).filter(([name]) => used.includes(name)),
+          ),
         }
       }
     } else {
@@ -282,7 +334,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   }
   function applyPreset(preset: Dict, full: boolean) {
     const generatedName =
-      !spec.name.trim() || spec.name === base.name || presets.data?.some((entry) => entry.spec.name === spec.name)
+      !spec.name.trim() ||
+      spec.name === base.name ||
+      presets.data?.some((entry) => entry.spec.name === spec.name)
     const name = generatedName ? preset.name : spec.name
     if (full) {
       setSeedText(preset.seeds.join(', '))
@@ -325,9 +379,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
       ? 'Select available assets.'
       : d.network !== s.network
         ? 'The dataset is bound to a different road network.'
-        : city && new Set(Object.values(s.sources)).size !== s.platforms
-          ? 'Select one distinct date per platform.'
-          : ''
+        : ''
   const scenarioError = Object.values(info.errors)[0]
   const dapaError = selected.includes('rl-capa') && p.mode === TARGET && s.sharing_rate > 0.7
   const modelError = dapaError
@@ -374,7 +426,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     })
   }
   function form(m: Dict) {
-    const show = Object.values<Dict>(m.schema?.properties ?? {}).some((f) => !f.modes || f.modes.includes(p.mode))
+    const show = Object.values<Dict>(m.schema?.properties ?? {}).some(
+      (f) => !f.modes || f.modes.includes(p.mode),
+    )
     if (!show) return null
     return (
       <fieldset key={m.id} className="study-schema">
@@ -478,7 +532,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         ? 'Missing local data'
                         : a.id === 'synthetic'
                           ? '2–16 platforms · Generated'
-                          : a.platforms + ' platforms · ' + (a.builtin ? 'Local data' : 'v' + a.version)}
+                          : (a.days?.length ? a.days.length + ' days' : a.platforms + ' platforms') +
+                            ' · ' +
+                            (a.builtin ? 'Built-in' : 'User imported · v' + a.version)}
                     </small>
                   </button>
                 ))}
@@ -498,7 +554,13 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     disabled={d?.splits.length === 1}
                     value={s.split}
                     onChange={(e) =>
-                      scenario({ split: e.target.value, sources: d?.default_sources?.[e.target.value] ?? {} })
+                      scenario({
+                        split: e.target.value,
+                        sources: d?.default_sources?.[e.target.value] ?? {},
+                        platforms: d?.platforms,
+                        weights: {},
+                        allocation: null,
+                      })
                     }
                   >
                     {d?.splits.map((t: string) => (
@@ -513,33 +575,10 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 Orders are matched to this road network. To use another, import the orders against it in Data
                 Center.
               </small>
-              {d?.platform_map && (
-                <div className="study-sources">
-                  {Object.entries(d.platform_map).map(([source, id]) => (
-                    <span key={source}>
-                      <b>{String(id)}</b> {source}
-                    </span>
-                  ))}
-                </div>
+              {d && d.id !== 'synthetic' && (
+                <Allocation d={d} s={s} change={scenario} platforms={platforms} daily={info.daily} />
               )}
-              {city && (
-                <details>
-                  <summary>Source dates by platform</summary>
-                  <div className="form-grid">
-                    {platforms.map((k) => (
-                      <label key={k}>
-                        {k}
-                        <select
-                          value={s.sources[k]}
-                          onChange={(e) => scenario({ sources: { ...s.sources, [k]: e.target.value } })}
-                        >
-                          {d?.sources.map((v: string) => <option key={v}>{v}</option>)}
-                        </select>
-                      </label>
-                    ))}
-                  </div>
-                </details>
-              )}
+              {info.errors.sample && <ErrorNotice error={info.errors.sample} />}
             </>
           )}
           {step === 1 && d && (
@@ -595,7 +634,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                       <select
                         value={selected[0]}
                         onChange={(e) =>
-                          update({ algorithms: [e.target.value, ...selected.filter((v) => v !== e.target.value)] })
+                          update({
+                            algorithms: [e.target.value, ...selected.filter((v) => v !== e.target.value)],
+                          })
                         }
                       >
                         {selected.map((id) => (
@@ -626,7 +667,11 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         }
                       >
                         {methods.map((m) => (
-                          <option key={m.id} disabled={m.id === 'ppo' && !!learner && learner !== k} value={m.id}>
+                          <option
+                            key={m.id}
+                            disabled={m.id === 'ppo' && !!learner && learner !== k}
+                            value={m.id}
+                          >
                             {m.name}
                           </option>
                         ))}
@@ -733,7 +778,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 <a
                   className="file"
                   download="experiment.json"
-                  href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(spec, null, 2))}
+                  href={
+                    'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(spec, null, 2))
+                  }
                 >
                   <Download size={15} /> Save spec
                 </a>
@@ -746,6 +793,22 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
                   ['Seeds', spec.seeds.join(', ')],
                   ['Arrival window', s.window_start + ' – ' + s.window_end + ' ' + (d?.timezone ?? '')],
+                  ...(Object.keys(s.sources).length
+                    ? [
+                        [
+                          'Source days',
+                          platforms
+                            .map(
+                              (k) =>
+                                k + ' ' + s.sources[k] + (s.weights?.[k] ? ' (' + s.weights[k] + '%)' : ''),
+                            )
+                            .join(' · '),
+                        ] as [string, string],
+                      ]
+                    : []),
+                  ...(s.allocation === 'weighted'
+                    ? [['Partition seed', s.partition_seed ?? 42] as [string, number]]
+                    : []),
                   [
                     'Fleet per platform',
                     s.vehicles_per_platform +
@@ -767,8 +830,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               />
               {groups.size > 1 && !mixed && (
                 <div className="notice">
-                  {groups.size} comparison groups. Paired statistics only compare methods with the same cooperation
-                  mechanism.
+                  {groups.size} comparison groups. Paired statistics only compare methods with the same
+                  cooperation mechanism.
                 </div>
               )}
               {check.data
@@ -794,7 +857,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                           {Object.entries(r.params)
                             .map(
                               ([k, v]) =>
-                                k.replaceAll('_', ' ') + ' = ' + (typeof v === 'object' ? JSON.stringify(v) : v),
+                                k.replaceAll('_', ' ') +
+                                ' = ' +
+                                (typeof v === 'object' ? JSON.stringify(v) : v),
                             )
                             .join(' · ')}
                         </small>
@@ -876,7 +941,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           <p>
             {n?.name} · {n?.crs}
           </p>
-          {step > 0 && d && <Workload info={info} d={d} s={s} p={p} />}
+          {d && (step > 0 || s.dataset !== 'synthetic') && <Workload info={info} d={d} s={s} p={p} />}
           <ProfileSummary
             pairs={[
               ['Platforms', s.platforms || '—'],
