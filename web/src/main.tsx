@@ -26,7 +26,11 @@ import './style.css'
 import { active, api, type Dict, type Experiment } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import { Builder, clearDraft, useAssetSync } from './Builder'
-import { Assets, Hub } from './Library'
+import { Assets } from './Library'
+import { Hub } from './Hub'
+import { t } from './i18n'
+import { useTranslation } from 'react-i18next'
+import { experimentSummary } from './experimentSummary'
 import { Experiments, RunPage } from './Experiments'
 import { RecycleBin, useHistorySync } from './History'
 import { positionReplay, runLink, viewQuery } from './study'
@@ -44,7 +48,7 @@ class Boundary extends Component<{ children: ReactNode }, { error?: Error }> {
     return this.state.error ? (
       <>
         <ErrorNotice error={this.state.error} />
-        <Button onClick={() => location.reload()}>Reload view</Button>
+        <Button onClick={() => location.reload()}>{t('Reload view')}</Button>
       </>
     ) : (
       this.props.children
@@ -58,6 +62,7 @@ const routes = [
   ['replays', 'Replay Library', History],
 ] as const
 function App() {
+  const { i18n } = useTranslation()
   useHistorySync()
   useAssetSync()
   const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
@@ -124,7 +129,7 @@ function App() {
   return (
     <div className={refreshing && expanded ? 'shell expanded' : 'shell'}>
       <aside className="sidebar">
-        <a href="#experiments" className="brand" aria-label="MAPS experiments">
+        <a href="#experiments" className="brand" aria-label={t('MAPS experiments')}>
           <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
             <path d="M3 29V10L12 5l6 4 6-4 9 5v19l-9-5-6 4-6-4Z" fill="#4076ff" />
             <path d="M3 10l9 5v9l-9 5ZM24 5l9 5-9 5Z" fill="#729aff" />
@@ -136,40 +141,55 @@ function App() {
         <div className="side-action">
           <Button onClick={() => create()}>
             <Plus size={17} />
-            New experiment
+            {t('New experiment')}{' '}
           </Button>
         </div>
-        <div className="nav-section">Workspace</div>
+        <div className="nav-section">{t('Workspace')}</div>
         <nav>
           {routes.map(([url, title, Icon]) => (
-            <a key={url} href={'#' + url} className={url === current ? 'selected' : ''}>
+            <a
+              key={url}
+              href={'#' + url}
+              className={url === current ? 'selected' : ''}
+              aria-label={t(title)}
+              title={t(title)}
+              aria-current={url === current ? 'page' : undefined}
+            >
               <Icon size={18} />
-              {title}
+              <span className="nav-title">{t(title)}</span>
             </a>
           ))}
         </nav>
         {experiments.length > 0 && (
           <>
-            <div className="nav-section">Recent</div>
+            <div className="nav-section">{t('Recent')}</div>
             <nav className="recent">
-              {experiments.slice(0, 4).map((e) => (
-                <a href={'#runs/' + e.runs.at(-1)?.id + '/simulation'} key={e.id} title={e.name}>
-                  <span className={'pin ' + e.runs.at(-1)?.status} />
-                  <span>{e.name}</span>
-                </a>
-              ))}
+              {experiments.slice(0, 4).map((e) => {
+                const summary = experimentSummary(e)
+                return (
+                  <a
+                    href={'#runs/' + summary.representative.id + '/' + summary.primaryTab}
+                    key={e.id}
+                    title={e.name}
+                  >
+                    <span className={'pin ' + summary.status} />
+                    <span>{e.name}</span>
+                  </a>
+                )
+              })}
             </nav>
           </>
         )}
         <div className="side-bottom">
           <button className="help-link" onClick={() => setHelp(true)}>
             <CircleHelp size={17} />
-            Quick guide
+            {t('Quick guide')}{' '}
           </button>
           <div className="machine">
             <Server size={18} />
             <div>
-              Local workspace<small>MPCS engine</small>
+              {t('Local workspace')}
+              <small>{t('MPCS engine')}</small>
             </div>
           </div>
         </div>
@@ -178,11 +198,11 @@ function App() {
         <header className="top">
           <div className="crumb">
             <FolderOpen size={17} />
-            <a href={'#' + current}>{heading}</a>
+            <a href={'#' + current}>{t(heading)}</a>
             {(page === 'runs' || page === 'new') && (
               <>
                 <ChevronRight size={15} />
-                <strong>{exp?.name || (page === 'new' ? 'New experiment' : 'Run')}</strong>
+                <strong>{exp?.name || (page === 'new' ? t('New experiment') : t('Run'))}</strong>
               </>
             )}
           </div>
@@ -192,32 +212,39 @@ function App() {
                 className="expand-run"
                 aria-pressed={expanded}
                 onClick={() => setExpanded(!expanded)}
-                title={expanded ? 'Restore workspace (Esc)' : 'Hide navigation and expand this run'}
+                title={expanded ? t('Restore workspace (Esc)') : t('Hide navigation and expand this run')}
               >
                 {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                {expanded ? 'Exit focus' : 'Focus view'}
+                {expanded ? t('Exit focus') : t('Focus view')}
               </button>
             )}
             {page !== 'new' && sessionStorage.getItem('draft') && (
               <a href="#new" className="resume-link">
-                Resume experiment
+                {t('Resume experiment')}{' '}
               </a>
             )}
             {page === 'experiments' && (
               <button className="mobile-new" onClick={() => create()}>
-                <Plus size={15} /> New experiment
+                <Plus size={15} /> {t('New experiment')}{' '}
               </button>
             )}
+            <button
+              className="language-switch"
+              aria-label={i18n.language === 'zh' ? 'Switch to English' : '切换至中文'}
+              onClick={() => void i18n.changeLanguage(i18n.language === 'zh' ? 'en' : 'zh')}
+            >
+              {i18n.language === 'zh' ? 'EN' : '中文'}
+            </button>
             <span className="system">
               {q.isError ? (
                 <>
                   <WifiOff size={15} />
-                  Disconnected
+                  {t('Disconnected')}{' '}
                 </>
               ) : (
                 <>
                   <span className="online" />
-                  {count ? count + ' active' : 'System ready'}
+                  {count ? t('{{n}} active', { n: count }) : t('System ready')}
                 </>
               )}
             </span>
@@ -231,7 +258,7 @@ function App() {
             ) : page === 'data' ? (
               <Assets create={create} />
             ) : page === 'algorithms' ? (
-              <Hub create={create} />
+              <Hub create={create} section={id} target={tab} />
             ) : page === 'trash' ? (
               <RecycleBin />
             ) : loading ? (
@@ -252,7 +279,8 @@ function App() {
                         />
                       ) : (
                         <div className="empty">
-                          This run is outside the saved evidence. <a href="#experiments">View experiments</a>
+                          {t('This run is outside the saved evidence.')}{' '}
+                          <a href="#experiments">{t('View experiments')}</a>
                         </div>
                       )
                     }
@@ -264,8 +292,8 @@ function App() {
                 <Loading />
               ) : (
                 <div className="empty">
-                  This run is unavailable. <a href="#experiments">View experiments</a>
-                  <a href="#trash">Check recycle bin</a>
+                  {t('This run is unavailable.')} <a href="#experiments">{t('View experiments')}</a>
+                  <a href="#trash">{t('Check recycle bin')}</a>
                 </div>
               )
             ) : (
@@ -284,13 +312,13 @@ function App() {
         <div className="scrim" onClick={() => setHelp(false)}>
           <div
             role="dialog"
-            aria-label="Quick guide"
+            aria-label={t('Quick guide')}
             className="panel dialog"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="between">
-              <h2>Run your first experiment</h2>
-              <Button variant="ghost" size="icon" aria-label="Close" onClick={() => setHelp(false)}>
+              <h2>{t('Run your first experiment')}</h2>
+              <Button variant="ghost" size="icon" aria-label={t('Close')} onClick={() => setHelp(false)}>
                 <X />
               </Button>
             </div>
@@ -308,7 +336,7 @@ function App() {
               [
                 Gauge,
                 'Choose methods',
-                'Pair algorithms with the same seeds. Select a compatible checkpoint for PPO.',
+                'Pair algorithms with the same seeds. Select a compatible checkpoint for each learning method.',
               ],
               [
                 Map,
@@ -324,8 +352,8 @@ function App() {
               <div className="tip" key={title}>
                 <Icon size={19} />
                 <div>
-                  <b>{title}</b>
-                  <p>{body}</p>
+                  <b>{t(title)}</b>
+                  <p>{t(body)}</p>
                 </div>
               </div>
             ))}
@@ -335,7 +363,7 @@ function App() {
                 create()
               }}
             >
-              New experiment
+              {t('New experiment')}{' '}
             </Button>
           </div>
         </div>

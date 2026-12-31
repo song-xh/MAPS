@@ -1,3 +1,5 @@
+import { t } from './i18n'
+import { WorkbenchError } from './api'
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
@@ -10,7 +12,8 @@ const buttonVariants = cva('btn', {
   },
   defaultVariants: { variant: 'default', size: 'default' },
 })
-type Props = ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants> & { asChild?: boolean }
+type Props = ButtonHTMLAttributes<HTMLButtonElement> &
+  VariantProps<typeof buttonVariants> & { asChild?: boolean }
 export const Button = forwardRef<HTMLButtonElement, Props>(
   ({ asChild, className, variant, size, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button'
@@ -19,10 +22,16 @@ export const Button = forwardRef<HTMLButtonElement, Props>(
 )
 export function ErrorNotice({ error }: { error: unknown }) {
   if (!error) return null
+  const raw = error instanceof Error ? error.message : String(error)
+  const code = error instanceof WorkbenchError ? error.code : undefined
+  const hint = code && t(code) !== code && t(raw) === raw ? t(code) : ''
   return (
     <div role="alert" className="alert">
       <AlertCircle size={17} />
-      {error instanceof Error ? error.message : String(error)}
+      <span>
+        {hint && <strong>{hint} </strong>}
+        {t(raw)}
+      </span>
     </div>
   )
 }
@@ -30,10 +39,10 @@ export function Loading({ text = 'Loading workspace…' }: { text?: string }) {
   return (
     <div className="loading">
       <LoaderCircle className="spin" size={20} />
-      {text}
+      {t(text)}
     </div>
   )
 }
 export function Status({ status }: { status: string }) {
-  return <span className={'status ' + status}>{status}</span>
+  return <span className={'status ' + status}>{t(status)}</span>
 }

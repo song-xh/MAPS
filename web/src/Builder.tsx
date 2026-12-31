@@ -1,3 +1,6 @@
+import { compatible, decisionLabels, familyLabel } from './capabilities'
+import { DatasetDetails } from './DatasetReport'
+import { t, messageText } from './i18n'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -130,14 +133,14 @@ export function ProfileSummary({ pairs }: { pairs: [string, any][] }) {
     <dl className="summary-list">
       {pairs.map(([k, v]) => (
         <div key={k}>
-          <dt>{k}</dt>
+          <dt>{t(k)}</dt>
           <dd>{v}</dd>
         </div>
       ))}
     </dl>
   )
 }
-function Params({
+export function Params({
   method,
   mode,
   value,
@@ -156,7 +159,7 @@ function Params({
         const update = (input: any) => change({ ...value, [key]: input })
         return (
           <label key={key}>
-            {field.title ?? key.replaceAll('_', ' ')}
+            {t(field.title ?? key.replaceAll('_', ' '))}
             {field.enum ? (
               <select
                 value={v}
@@ -235,27 +238,25 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     queryKey: ['scenario-presets'],
     queryFn: () => api<CityPreset[]>('/api/scenario-presets'),
   })
-  const cityPreset = presets.data?.find((entry) => entry.spec.scenario.dataset === cityKey)
   const info = useScenarioPreview(s, d, spec.seeds)
   const preview = useQuery({
-    queryKey: ['preview', cityKey],
-    queryFn: () => api('/api/presets/' + cityKey + '/preview'),
-    enabled: step === 0 && !!cityPreset?.replay_id,
+    queryKey: ['datasets', d?.id],
+    queryFn: ({ signal }) => api<Dict>('/api/datasets/' + d?.id, { signal }),
+    enabled: step === 0 && city && !!d?.available,
     retry: false,
   })
   const methods = (alg.data ?? []).filter((m) => m.modes.includes(p.mode))
   const selected: string[] = mixed
     ? [...new Set(Object.values(p.platform_policies) as string[])]
     : spec.algorithms
-  const learner = platforms.find((k) => p.platform_policies[k] === 'ppo')
-  const checkpoint =
-    models.data?.filter(
-      (m) =>
-        m.available &&
-        m.mode === p.mode &&
-        (mixed ? m.platform_ids.includes(learner) : m.platform_ids.length === s.platforms),
-    ) ?? []
-  const modelKey = mixed ? 'mixed' : 'ppo'
+  const learned = methods.filter((m) => selected.includes(m.id) && m.needs_model)
+  const learner = platforms.find((k) => learned.some((m) => p.platform_policies[k] === m.id))
+  const modelKey = (id: string) => (mixed ? 'mixed' : id)
+  const weights = (method: Dict) =>
+    (models.data ?? []).filter((m) =>
+      compatible(method, m, p.mode, mixed ? [learner ?? p.learner_platform] : platforms),
+    )
+  const checkpoint = learned.flatMap(weights)
   const check = useMutation({ mutationFn: (data: Dict) => post<Dict[]>('/api/experiments/validate', data) })
   const submit = useMutation({
     mutationFn: (data: Dict) => post<Experiment>('/api/experiments', data),
@@ -291,8 +292,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     const next = { ...spec, ...values }
     if (next.profile.mode === MIXED) {
       const used = Object.values(next.profile.platform_policies)
-      if (!used.includes('ppo')) next.models = {}
-      else if (matchers.data?.some((m) => m.id === next.profile.local_matcher && !m.supports_ppo)) {
+      if (!learned.some((m) => used.includes(m.id)) || next.profile.learner_platform !== p.learner_platform)
+        next.models = {}
+      if (
+        used.includes('ppo') &&
+        matchers.data?.some((m) => m.id === next.profile.local_matcher && !m.supports_ppo)
+      ) {
         next.profile = { ...next.profile, local_matcher: 'greedy' }
       }
       if (next.parameters.mixed) {
@@ -303,7 +308,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
         }
       }
     } else {
-      if (!next.algorithms.includes('ppo')) next.models = {}
+      next.models = Object.fromEntries(
+        Object.entries(next.models ?? {}).filter(([id]) => next.algorithms.includes(id)),
+      )
       next.parameters = Object.fromEntries(
         Object.entries(next.parameters).filter(([id]) => next.algorithms.includes(id)),
       )
@@ -397,27 +404,27 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   )
   const issues = variantIssues(variants, factors)
   const variantError = issues.find((issue) => issue.name || issue.factor || issue.value)
-  const model = checkpoint.find((m) => m.id === spec.models[modelKey])
+  const chosenModels = checkpoint.filter((m) => spec.models[modelKey(m.algorithm)] === m.id)
   const basicError =
     spec.question && !spec.question.text.trim()
-      ? 'Enter a research question or select Free experiment.'
+      ? t('Enter a research question or select Free experiment.')
       : !spec.name.trim()
-        ? 'Name this experiment.'
+        ? t('Name this experiment.')
         : !d?.available || !n?.available
-          ? 'Select available assets.'
+          ? t('Select available assets.')
           : d.network !== s.network
-            ? 'The dataset is bound to a different road network.'
+            ? t('The dataset is bound to a different road network.')
             : ''
   const scenarioError = Object.values(info.errors)[0]
   const dapaError = selected.includes('rl-capa') && p.mode === TARGET && s.sharing_rate > 0.7
   const modelError = dapaError
-    ? 'DAPA requires a revenue share of 0.7 or less. Adjust Scenario settings.'
+    ? t('DAPA requires a revenue share of 0.7 or less. Adjust Scenario settings.')
     : !selected.length
-      ? 'Choose at least one method.'
+      ? t('Choose at least one method.')
       : selected.some((id) => !methods.some((m) => m.id === id))
-        ? 'Choose methods available for this evaluation scope.'
-        : selected.includes('ppo') && !checkpoint.some((m) => m.id === spec.models[modelKey])
-          ? 'Select a compatible model.'
+        ? t('Choose methods available for this evaluation scope.')
+        : chosenModels.length !== learned.length
+          ? t('Select a compatible model.')
           : ''
   const error = basicError || (step > 0 ? scenarioError : '') || (step > 1 ? modelError : '')
   async function advance() {
@@ -461,7 +468,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
     if (!show) return null
     return (
       <fieldset key={m.id} className="study-schema">
-        <legend>{m.name} parameters</legend>
+        <legend>
+          {m.name} {t('parameters')}
+        </legend>
         <Params
           method={m}
           mode={p.mode}
@@ -486,12 +495,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
   return (
     <>
       <div className="page-head between">
-        <h1>New experiment</h1>
+        <h1>{t('New experiment')}</h1>
         <span className="study-run-count">
-          {combinations} {controlled ? 'combinations' : combinations === 1 ? 'method' : 'methods'} ×{' '}
-          {spec.seeds.length} {spec.seeds.length === 1 ? 'seed' : 'seeds'}{' '}
+          {combinations} {t(controlled ? 'combinations' : combinations === 1 ? 'method' : 'methods')} ×{' '}
+          {spec.seeds.length} {t(spec.seeds.length === 1 ? 'seed' : 'seeds')}{' '}
           <strong>
-            {runs} {runs === 1 ? 'run' : 'runs'}
+            {runs} {t(runs === 1 ? 'run' : 'runs')}
           </strong>
         </span>
       </div>
@@ -509,7 +518,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
             className={i <= step ? 'on' : ''}
           >
             <span>{i < step ? <Check size={16} /> : i + 1}</span>
-            {title}
+            {t(title)}
           </button>
         ))}
       </div>
@@ -529,19 +538,19 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           {step === 0 && (
             <>
               <div className="between">
-                <h2>Data & network</h2>
+                <h2>{t('Data & network')}</h2>
                 {presetPicker}
               </div>
               <QuestionPicker question={spec.question} update={(question) => update({ question })} />
               <label>
-                Experiment name
+                {t('Experiment name')}{' '}
                 <input value={spec.name} onChange={(e) => update({ name: e.target.value })} />
               </label>
               <div className="between">
-                <b>Order dataset</b>
+                <b>{t('Order dataset')}</b>
                 <a className="text-link" href="#data">
                   <Plus size={15} />
-                  Import assets
+                  {t('Import assets')}{' '}
                 </a>
               </div>
               <div className="choices">
@@ -559,29 +568,29 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     <b>{a.name}</b>
                     <small>
                       {!a.available
-                        ? 'Missing local data'
+                        ? t('Missing local data')
                         : a.id === 'synthetic'
-                          ? '2–16 platforms · Generated'
+                          ? t('2–16 platforms · Generated')
                           : (a.days?.length
-                              ? a.days.length + (a.days.length === 1 ? ' day' : ' days')
-                              : a.platforms + ' platforms') +
+                              ? a.days.length + (a.days.length === 1 ? t(' day') : t(' days'))
+                              : a.platforms + t(' platforms')) +
                             ' · ' +
-                            (a.builtin ? 'Built-in' : 'User imported · v' + a.version)}
+                            (a.builtin ? t('Built-in') : t('User imported · v') + a.version)}
                     </small>
                   </button>
                 ))}
               </div>
               <button className="text-link" disabled={sample.isPending} onClick={() => sample.mutate()}>
                 <MapPinned size={16} />
-                Load bundled CSV + GraphML example
+                {t('Load bundled CSV + GraphML example')}{' '}
               </button>
               <div className="form-grid">
                 <label>
-                  Linked road network
-                  <input readOnly value={n ? n.name + ' · v' + n.version : 'Network unavailable'} />
+                  {t('Linked road network')}{' '}
+                  <input readOnly value={n ? n.name + ' · v' + n.version : t('Network unavailable')} />
                 </label>
                 <label>
-                  Data split
+                  {t('Data split')}{' '}
                   <select
                     disabled={d?.splits.length === 1}
                     value={s.split}
@@ -595,18 +604,20 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                       })
                     }
                   >
-                    {d?.splits.map((t: string) => (
-                      <option key={t} value={t}>
-                        {t[0].toUpperCase() + t.slice(1)}
+                    {d?.splits.map((split: string) => (
+                      <option key={split} value={split}>
+                        {t(split[0].toUpperCase() + split.slice(1))}
                       </option>
                     ))}
                   </select>
                 </label>
               </div>
               <small>
-                Orders are matched to this road network. To use another, import the orders against it in Data
-                Center.
+                {t(
+                  'Orders are matched to this road network. To use another, import the orders against it in Data Center.',
+                )}{' '}
               </small>
+              {d && <DatasetDetails key={d.id} dataset={d} network={n} />}
               {d && d.id !== 'synthetic' && (
                 <Allocation d={d} s={s} change={scenario} platforms={platforms} daily={info.daily} />
               )}
@@ -614,17 +625,17 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 <div className="between supply-suggestion">
                   <span>
                     <b>
-                      Suggested window · {d.suggestion.scenario.window_start}–
+                      {t('Suggested window ·')} {d.suggestion.scenario.window_start}–
                       {d.suggestion.scenario.window_end}
                     </b>
-                    <small>{d.suggestion.reason}</small>
+                    <small>{messageText(d.suggestion.reason)}</small>
                   </span>
                   <button
                     type="button"
                     className="text-link"
                     onClick={() => replaceScenario(d.suggestion.scenario)}
                   >
-                    Reset to suggestion
+                    {t('Reset to suggestion')}{' '}
                   </button>
                 </div>
               )}
@@ -654,11 +665,15 @@ export function Builder({ onOpen }: { onOpen: Open }) {
             <>
               <div className="between">
                 <h2>
-                  {controlled ? 'Baseline & variants' : mixed ? 'Platform lineup' : 'Select algorithms'}
+                  {controlled
+                    ? t('Baseline & variants')
+                    : mixed
+                      ? t('Platform lineup')
+                      : t('Select algorithms')}
                 </h2>
                 <a href="#algorithms" className="text-link">
                   <Plus size={16} />
-                  Register
+                  {t('Register')}{' '}
                 </a>
               </div>
               <VariantBuilder
@@ -671,11 +686,13 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               {!mixed && selectedMethods.length > 1 && (
                 <div className={'study-comparison ' + (groups.size === 1 ? 'matched' : 'separate')}>
                   <div>
-                    <b>{groups.size === 1 ? 'Paired comparison' : groups.size + ' comparison groups'}</b>
+                    <b>
+                      {groups.size === 1 ? t('Paired comparison') : groups.size + t(' comparison groups')}
+                    </b>
                     <p>
                       {groups.size === 1
-                        ? 'Baseline is ' + names[0] + '. Differences use the same successful seeds.'
-                        : 'Different cooperation mechanisms have separate statistics.'}
+                        ? t('Baseline is ') + names[0] + t('. Differences use the same successful seeds.')
+                        : t('Different cooperation mechanisms have separate statistics.')}
                     </p>
                   </div>
                   {comparable && (
@@ -684,12 +701,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                       variant="outline"
                       onClick={() => changeParams('greedy', { cross_mechanism: alignWith })}
                     >
-                      Match Greedy to {methodName(selected.find((k) => k !== 'greedy')!)}
+                      {t('Match Greedy to')} {methodName(selected.find((k) => k !== 'greedy')!)}
                     </Button>
                   )}
                   {groups.size === 1 && (
                     <label>
-                      Baseline
+                      {t('Baseline')}{' '}
                       <select
                         value={selected[0]}
                         onChange={(e) =>
@@ -708,12 +725,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   )}
                 </div>
               )}
-              {mixed && controlled && <h3>Baseline lineup</h3>}
+              {mixed && controlled && <h3>{t('Baseline lineup')}</h3>}
               {mixed ? (
                 <div className="form-grid">
                   {platforms.map((k) => (
                     <label key={k}>
-                      {k} policy
+                      {k} {t('policy')}{' '}
                       <select
                         value={p.platform_policies[k]}
                         onChange={(e) =>
@@ -721,7 +738,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                             profile: {
                               ...p,
                               platform_policies: { ...p.platform_policies, [k]: e.target.value },
-                              learner_platform: e.target.value === 'ppo' ? k : p.learner_platform,
+                              learner_platform: methods.find((m) => m.id === e.target.value)?.needs_model
+                                ? k
+                                : p.learner_platform,
                             },
                           })
                         }
@@ -729,7 +748,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         {methods.map((m) => (
                           <option
                             key={m.id}
-                            disabled={m.id === 'ppo' && !!learner && learner !== k}
+                            disabled={m.needs_model && !!learner && learner !== k}
                             value={m.id}
                           >
                             {m.name}
@@ -739,20 +758,24 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     </label>
                   ))}
                   <label>
-                    Local matcher
+                    {t('Local matcher')}{' '}
                     <select
                       value={p.local_matcher}
                       onChange={(e) => update({ profile: { ...p, local_matcher: e.target.value } })}
                     >
                       {matchers.data?.map((m) => (
-                        <option key={m.id} value={m.id} disabled={!!learner && !m.supports_ppo}>
+                        <option
+                          key={m.id}
+                          value={m.id}
+                          disabled={selected.includes('ppo') && !m.supports_ppo}
+                        >
                           {m.name}
                         </option>
                       ))}
                     </select>
                   </label>
                   <label>
-                    Cooperation mechanism
+                    {t('Cooperation mechanism')}{' '}
                     <select
                       value={p.cross_mechanism}
                       onChange={(e) => update({ profile: { ...p, cross_mechanism: e.target.value } })}
@@ -768,16 +791,16 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               ) : controlled ? (
                 <>
                   <label>
-                    Baseline algorithm
+                    {t('Baseline algorithm')}{' '}
                     <select
                       value={selected[0] ?? ''}
                       onChange={(e) => update({ algorithms: [e.target.value] })}
                     >
-                      {!selectedMethods.length && <option value="">Select an algorithm</option>}
+                      {!selectedMethods.length && <option value="">{t('Select an algorithm')}</option>}
                       {methods.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.name} · {paymentName(mechanism(m))}
-                          {m.future_orders ? ' · Future orders' : ''}
+                          {m.future_orders ? t(' · Future orders') : ''}
                         </option>
                       ))}
                     </select>
@@ -802,8 +825,11 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         />
                         <span>
                           <b>{m.name}</b>
-                          {m.future_orders && <span className="tag warn">Future orders</span>}
-                          <small>{m.description}</small>
+                          {m.future_orders && <span className="tag warn">{t('Future orders')}</span>}
+                          <small>
+                            {familyLabel(m)} · {decisionLabels(m, p.mode)}
+                          </small>
+                          <small>{t(m.description)}</small>
                         </span>
                         <span className="tag">{paymentName(mechanism(m))}</span>
                       </label>
@@ -812,38 +838,50 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   ))}
                 </div>
               )}
-              {selected.includes('ppo') && (
-                <label>
-                  Frozen checkpoint
-                  <select
-                    value={spec.models[modelKey] ?? ''}
-                    onChange={(e) => update({ models: { [modelKey]: e.target.value } })}
-                  >
-                    <option value="">Choose a compatible checkpoint</option>
-                    {checkpoint.map((m) => (
-                      <option value={m.id} key={m.id}>
-                        {m.name} · v{m.version}
-                      </option>
-                    ))}
-                  </select>
-                  {!checkpoint.length && (
-                    <small>No matching weights. Register a model for the selected platforms.</small>
+              {learned.map((m) => (
+                <section className="study-schema" key={m.id}>
+                  <label>
+                    {m.name} · {t('Frozen checkpoint')}
+                    <select
+                      value={spec.models[modelKey(m.id)] ?? ''}
+                      aria-label={t('Frozen checkpoint') + ' · ' + m.name}
+                      onChange={(e) =>
+                        update({ models: { ...spec.models, [modelKey(m.id)]: e.target.value } })
+                      }
+                    >
+                      <option value="">{t('Choose a compatible checkpoint')}</option>
+                      {weights(m).map((w) => (
+                        <option value={w.id} key={w.id}>
+                          {w.name} · v{w.version}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!weights(m).length && (
+                    <small>{t('No matching weights. Register a model for the selected platforms.')}</small>
                   )}
-                </label>
-              )}
+                  {m.trainable && (
+                    <a href={'#algorithms/train/' + encodeURIComponent(m.id) + '?draft=1'}>
+                      {t('Train on this scenario')} →
+                    </a>
+                  )}
+                </section>
+              ))}
               {mixed && selectedMethods.map(form)}
               {selected
                 .filter((id) => !methods.some((m) => m.id === id))
                 .map((id) => (
                   <div key={id} className="between notice">
-                    <span>{id} is unavailable in this scope.</span>
+                    <span>
+                      {id} {t('is unavailable in this scope.')}
+                    </span>
                     {!mixed && (
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => update({ algorithms: selected.filter((k) => k !== id) })}
                       >
-                        Remove
+                        {t('Remove')}{' '}
                       </Button>
                     )}
                   </div>
@@ -853,7 +891,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           {step === 3 && (
             <>
               <div className="between">
-                <h2>Review & run</h2>
+                <h2>{t('Review & run')}</h2>
                 <a
                   className="file"
                   download="experiment.json"
@@ -861,21 +899,23 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(spec, null, 2))
                   }
                 >
-                  <Download size={15} /> Save spec
+                  <Download size={15} /> {t('Save spec')}{' '}
                 </a>
               </div>
               {controlled && (
                 <section className="study-horizon">
                   <div className="between">
                     <b>
-                      {combinations} combinations · {runs} runs
+                      {combinations} {t('combinations ·')} {runs} {t('runs')}{' '}
                     </b>
                     <span>
-                      {variants.length} {variants.length === 1 ? 'comparison' : 'comparisons'} with Baseline
+                      {variants.length} {variants.length === 1 ? t('comparison') : t('comparisons')}{' '}
+                      {t('with Baseline')}{' '}
                     </span>
                   </div>
-                  Each variant is paired with Baseline on shared seeds. These comparisons are separate from
-                  algorithm rankings.
+                  {t(
+                    'Each variant is paired with Baseline on shared seeds. These comparisons are separate from algorithm rankings.',
+                  )}{' '}
                 </section>
               )}
               <ProfileSummary
@@ -887,9 +927,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         ['Metric / scope', [spec.question.metric, spec.question.scope].join(' · ')],
                       ] as [string, string][])
                     : []),
-                  ['Dataset', d?.name + ' · v' + d?.version + ' · ' + s.split],
+                  ['Dataset', d?.name + ' · v' + d?.version + ' · ' + t(s.split)],
                   ['Road network', n?.name + ' · v' + n?.version],
-                  ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
+                  ['Scope', t(modes[p.mode]) + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
                   ['Seeds', spec.seeds.join(', ')],
                   ['Arrival window', s.window_start + ' – ' + s.window_end + ' ' + (d?.timezone ?? '')],
                   ...(Object.keys(s.sources).length
@@ -909,11 +949,11 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     ? [['Partition seed', s.partition_seed ?? 42] as [string, number]]
                     : []),
                   [
-                    controlled ? 'Baseline fleet per platform' : 'Fleet per platform',
+                    controlled ? t('Baseline fleet per platform') : t('Fleet per platform'),
                     s.vehicles_per_platform +
-                      ' couriers · ' +
+                      t(' couriers · ') +
                       s.vehicle_capacity +
-                      ' units each · ' +
+                      t(' units each · ') +
                       s.speed_kmh +
                       ' km/h',
                   ],
@@ -922,32 +962,37 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                     s.pickups_per_platform + ' / ' + s.dropoffs_per_platform,
                   ],
                   [
-                    controlled ? 'Baseline radius / deadline' : 'Radius / deadline',
+                    controlled ? t('Baseline radius / deadline') : t('Radius / deadline'),
                     s.service_radius_km + ' km · ' + s.deadline_s + ' s',
                   ],
                   ['Frame interval', s.step_size_s + ' s'],
-                  [controlled ? 'Baseline revenue share' : 'Revenue share', s.sharing_rate],
-                  ...(model
-                    ? [
-                        [
-                          controlled ? 'Baseline checkpoint' : 'Checkpoint',
-                          model.name + ' · v' + model.version,
-                        ] as [string, string],
-                      ]
-                    : []),
+                  [controlled ? t('Baseline revenue share') : t('Revenue share'), s.sharing_rate],
+                  ...chosenModels.map(
+                    (model) =>
+                      [
+                        (controlled ? t('Baseline checkpoint') : t('Checkpoint')) +
+                          ' · ' +
+                          methodName(model.algorithm),
+                        model.name + ' · v' + model.version,
+                      ] as [string, string],
+                  ),
                 ]}
               />
               {groups.size > 1 && !mixed && (
                 <div className="notice">
-                  {groups.size} comparison groups. Paired statistics only compare methods with the same
-                  cooperation mechanism.
+                  {groups.size}{' '}
+                  {t(
+                    'comparison groups. Paired statistics only compare methods with the same cooperation mechanism.',
+                  )}{' '}
                 </div>
               )}
               {spec.question && (
                 <p className="notice">
                   {combinations < 2
-                    ? 'A second method with recorded actions is needed to find pool disagreements.'
-                    : 'Inspect every method at the same decision time. Only explicit differences in pool actions trigger navigation.'}
+                    ? t('A second method with recorded actions is needed to find pool disagreements.')
+                    : t(
+                        'Inspect every method at the same decision time. Only explicit differences in pool actions trigger navigation.',
+                      )}
                 </p>
               )}
               {check.data
@@ -969,19 +1014,20 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         </small>
                       )}
                       <small>
-                        Matcher · {r.local_matcher} · {paymentName(r.cross_mechanism)}
+                        {t('Matcher ·')} {r.local_matcher} · {paymentName(r.cross_mechanism)}
                       </small>
                       {controlled && r.model && (
                         <small>
-                          Checkpoint · {checkpoint.find((m) => m.id === r.model)?.name} · v{r.model_version}
+                          {t('Checkpoint ·')} {checkpoint.find((m) => m.id === r.model)?.name} · v
+                          {r.model_version}
                         </small>
                       )}
-                      {r.future_orders && <small>Uses future orders</small>}
+                      {r.future_orders && <small>{t('Uses future orders')}</small>}
                       <small>
-                        Evidence ·{' '}
+                        {t('Evidence ·')}{' '}
                         {mixed
-                          ? 'Platform actions, shared matching and settlement'
-                          : methods.find((m) => m.id === r.algorithm)?.evidence}
+                          ? t('Platform actions, shared matching and settlement')
+                          : t(methods.find((m) => m.id === r.algorithm)?.evidence ?? '')}
                       </small>
                       {Object.keys(r.params ?? {}).length > 0 && (
                         <small>
@@ -1000,7 +1046,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   </div>
                 ))}
               <details>
-                <summary>Experiment JSON</summary>
+                <summary>{t('Experiment JSON')}</summary>
                 <pre>{JSON.stringify(spec, null, 2)}</pre>
               </details>
             </>
@@ -1022,9 +1068,11 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 }}
               >
                 <ArrowLeft />
-                {step ? 'Back' : 'Cancel'}
+                {step ? t('Back') : t('Cancel')}
               </Button>
-              <small>Step {step + 1} of 4</small>
+              <small>
+                {t('Step')} {step + 1} {t('of 4')}
+              </small>
               <Button
                 disabled={check.isPending || submit.isPending || (step > 0 && info.loading)}
                 onClick={advance}
@@ -1032,11 +1080,11 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 {step === 3 ? (
                   <>
                     <Play />
-                    {submit.isPending ? 'Submitting…' : 'Run experiment'}
+                    {submit.isPending ? t('Submitting…') : t('Run experiment')}
                   </>
                 ) : (
                   <>
-                    {check.isPending ? 'Validating…' : 'Continue'}
+                    {check.isPending ? t('Validating…') : t('Continue')}
                     <ArrowRight />
                   </>
                 )}
@@ -1046,7 +1094,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
         </section>
         <aside className="panel preview">
           <div className="between">
-            <h3>{controlled ? 'Baseline preview' : 'Scenario preview'}</h3>
+            <h3>{controlled ? t('Baseline preview') : t('Scenario preview')}</h3>
             <Settings2 size={18} />
           </div>
           {step === 0 && (
@@ -1063,12 +1111,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                 </div>
               ) : (
                 <div className="empty">
-                  {preview.isLoading ? 'Loading city preview…' : 'No map preview available'}
+                  {preview.isLoading ? t('Loading city preview…') : t('No map preview available')}
                 </div>
               )}
             </div>
           )}
-          {step === 0 && city && preview.data && <small>Overview from the saved city replay</small>}
+          {step === 0 && city && preview.data && <small>{t('Sampled order locations')}</small>}
           <h2>{d?.name}</h2>
           <p>
             {n?.name} · {n?.crs}
@@ -1086,8 +1134,8 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                   ? s.vehicles_per_platform * s.platforms
                   : '—',
               ],
-              ['Scope', modes[p.mode] + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
-              [controlled ? 'Baseline' : 'Methods', names.join(', ') || '—'],
+              ['Scope', t(modes[p.mode]) + (p.mode === TARGET ? ' · ' + p.primary_platform : '')],
+              [controlled ? t('Baseline') : t('Methods'), names.join(', ') || '—'],
               ...(controlled ? [['Combinations', combinations] as [string, number]] : []),
               ['Runs', runs],
             ]}
@@ -1097,7 +1145,7 @@ export function Builder({ onOpen }: { onOpen: Open }) {
           ) : step === 3 && check.data ? (
             <div className="valid">
               <CircleCheck size={17} />
-              Configuration validated
+              {t('Configuration validated')}{' '}
             </div>
           ) : null}
         </aside>

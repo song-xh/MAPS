@@ -1,3 +1,7 @@
+import { t, messageText } from './i18n'
+import { LayoutGrid, List } from 'lucide-react'
+import { experimentSummary } from './experimentSummary'
+import './projects.css'
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
@@ -23,12 +27,26 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { api, active, post, label, methodKey, methodLabel, shortDate, modes, type Dict, type Experiment, type Run } from './api'
+import {
+  api,
+  active,
+  post,
+  label,
+  methodKey,
+  methodLabel,
+  shortDate,
+  modes,
+  type Dict,
+  type Experiment,
+  type Run,
+} from './api'
 import { Button, Loading, Status, ErrorNotice } from './ui'
 import { HistoryDialog, type Change } from './History'
 import { ResearchBar } from './Research'
 import { openProbe, runLink, stored, viewQuery, type ProbePosition } from './study'
-import { clearDraft } from './Builder'
+import { clearDraft, useAssets } from './Builder'
+import { decisionLabels, familyLabel } from './capabilities'
+import { MIXED, paymentName } from './api'
 const Profit = lazy(() => import('./Profit'))
 const Simulation = lazy(() => import('./Simulation'))
 const Probe = lazy(() => import('./Probe'))
@@ -89,7 +107,7 @@ export function NetworkPreview({ data, dark = false }: { data: Dict; dark?: bool
     observer.observe(el)
     return () => observer.disconnect()
   }, [data, dark])
-  return <canvas aria-label="Spatial preview" className="network-preview" ref={canvas} />
+  return <canvas aria-label={t('Spatial preview')} className="network-preview" ref={canvas} />
 }
 
 function Showcase({ presets, open, create }: { presets: Experiment[]; open: Open; create: Create }) {
@@ -112,12 +130,12 @@ function Showcase({ presets, open, create }: { presets: Experiment[]; open: Open
     return (
       <div className="panel starter between">
         <div>
-          <h2>Try a synthetic workload</h2>
-          <p>Compare parcel assignments across four platforms in one simulated minute.</p>
+          <h2>{t('Try a synthetic workload')}</h2>
+          <p>{t('Compare parcel assignments across four platforms in one simulated minute.')}</p>
         </div>
         <Button onClick={() => create()}>
           <FlaskConical />
-          Set up a run
+          {t('Set up a run')}{' '}
         </Button>
       </div>
     )
@@ -127,18 +145,18 @@ function Showcase({ presets, open, create }: { presets: Experiment[]; open: Open
       <div className="feature-info">
         <div className="eyebrow">
           <MapPinned size={15} />
-          Precomputed replay
+          {t('Precomputed replay')}{' '}
         </div>
         <h2>
           {city.name.split(' · ')[0]} <span>·</span> {city.name.split(' · ')[1]}
         </h2>
         <div className="fact-line">
-          {r.summary?.total.toLocaleString()} target pickups <i /> {r.settings.platforms} platforms <i />{' '}
-          {city.runs.length} methods
+          {r.summary?.total.toLocaleString()} {t('target pickups')} <i /> {r.settings.platforms}{' '}
+          {t('platforms')} <i /> {city.runs.length} {t('methods')}{' '}
         </div>
         <Button className="white" onClick={() => open(r.id)}>
           <Play size={15} fill="currentColor" />
-          Open replay
+          {t('Open replay')}{' '}
         </Button>
       </div>
       {cities.length > 1 && (
@@ -157,14 +175,10 @@ export type Open = (id: string, tab?: string) => void
 export type Create = (spec?: Dict) => void
 
 function latest(e: Experiment) {
-  return e.runs.find((r) => r.status === 'running') ?? e.runs.at(-1)!
+  return experimentSummary(e).representative
 }
 function overall(e: Experiment) {
-  if (e.runs.some((r) => r.status === 'running')) return 'running'
-  if (e.runs.some(active)) return 'queued'
-  const attempts = new Map(e.runs.map((r) => [methodKey(r) + '#' + r.seed, r.status]))
-  const states = new Set(attempts.values())
-  return ['failed', 'cancelled'].find((s) => states.has(s)) ?? 'succeeded'
+  return experimentSummary(e).status
 }
 const col = createColumnHelper<Experiment>()
 export function Experiments({
@@ -180,6 +194,8 @@ export function Experiments({
   create: Create
   replayOnly: boolean
 }) {
+  const [layout, setLayout] = useState(localStorage.getItem('maps.layout') ?? 'cards')
+  const cards = !replayOnly && layout === 'cards'
   const [filter, setFilter] = useState(''),
     [status, setStatus] = useState('')
   const [checked, setChecked] = useState<string[]>([])
@@ -200,6 +216,7 @@ export function Experiments({
             e.spec?.question?.text,
             e.id,
             e.spec?.scenario?.dataset,
+            e.runs[0]?.settings.dataset_name,
             ...e.runs.map((r) => [label(r.algorithm), methodLabel(r), r.id, r.seed].join(' ')),
           ]
             .join(' ')
@@ -214,9 +231,72 @@ export function Experiments({
     if (exp.preset) open(latest(exp).id)
     else setExpanded(exp.id === expanded ? '' : exp.id)
   }
+  function showRuns(exp: Experiment) {
+    const methods = [...new Set(exp.runs.map(methodKey))]
+    const ordered = [...exp.runs].sort(
+      (a, b) => a.seed - b.seed || methods.indexOf(methodKey(a)) - methods.indexOf(methodKey(b)),
+    )
+    return (
+      <>
+        {' '}
+        {exp.runs.some(active) && (
+          <small className="history-running">
+            {t('Wait for active runs to finish or cancel them before removing this experiment.')}{' '}
+          </small>
+        )}
+        {ordered.map((run) => (
+          <div className="history-run" key={run.id}>
+            <button onClick={() => open(run.id)}>
+              <b>
+                {methodLabel(run)} {t('· Seed')} {run.seed}
+              </b>
+              <small title={run.id}>
+                #{run.id.slice(0, 8)} {run.repeat_of && t('· Reproduction')}
+              </small>
+            </button>
+            <small>{run.created_at && shortDate(run.created_at)}</small>
+            <Status status={run.status} />
+            <div className="row-actions">
+              {run.status === 'succeeded' && (
+                <Button size="sm" variant="ghost" onClick={() => open(run.id, 'analysis')}>
+                  <ChartNoAxesCombined />
+                  {t('Analysis')}{' '}
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => open(run.id)}>
+                <CirclePlay />
+                {t('Open')}{' '}
+              </Button>
+              {active(run) ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={run.cancel_requested}
+                  onClick={() => setChange({ action: 'cancel', run })}
+                >
+                  <Square />
+                  {run.cancel_requested ? t('Cancelling') : t('Cancel run')}
+                </Button>
+              ) : (
+                <Button
+                  size="icon"
+                  className="remove-history"
+                  variant="ghost"
+                  title={t('Move run to recycle bin')}
+                  onClick={() => setChange({ action: 'remove', experiment: exp, run })}
+                >
+                  <Trash2 />
+                </Button>
+              )}
+            </div>
+          </div>
+        ))}
+      </>
+    )
+  }
   const cols = [
     col.accessor('name', {
-      header: 'Experiment',
+      header: t('Experiment'),
       cell: (x) => (
         <div className="exp-name">
           <span>
@@ -226,7 +306,7 @@ export function Experiments({
               <button
                 type="button"
                 aria-expanded={expanded === x.row.original.id}
-                aria-label={'Show runs for ' + x.getValue()}
+                aria-label={t('Show runs for ') + x.getValue()}
                 onClick={(event) => {
                   event.stopPropagation()
                   toggle(x.row.original)
@@ -241,21 +321,25 @@ export function Experiments({
             {x.row.original.spec?.question && (
               <small title={x.row.original.spec.question.text}>{x.row.original.spec.question.text}</small>
             )}
-            <small>{x.row.original.preset ? 'Precomputed · P1' : shortDate(x.row.original.created_at)}</small>
+            <small>
+              {x.row.original.preset ? t('Precomputed · P1') : shortDate(x.row.original.created_at)}
+            </small>
           </div>
         </div>
       ),
     }),
     col.display({
       id: 'method',
-      header: 'Methods',
+      header: t('Methods'),
       cell: ({ row }) => {
         const list = [...new Set(row.original.runs.map((r) => label(r.algorithm)))]
         if (row.original.spec?.variants?.length)
           return (
             <span>
               {list[0]}
-              <small>Baseline + {row.original.spec.variants.length} changes</small>
+              <small>
+                {t('Baseline +')} {row.original.spec.variants.length} {t('changes')}
+              </small>
             </span>
           )
         return (
@@ -268,13 +352,13 @@ export function Experiments({
     }),
     col.display({
       id: 'profile',
-      header: 'Evaluation',
-      cell: ({ row }) => modes[latest(row.original).settings.mode],
+      header: t('Evaluation'),
+      cell: ({ row }) => t(modes[latest(row.original).settings.mode]),
     }),
-    col.display({ id: 'runs', header: 'Runs', cell: ({ row }) => row.original.runs.length }),
+    col.display({ id: 'runs', header: t('Runs'), cell: ({ row }) => row.original.runs.length }),
     col.display({
       id: 'status',
-      header: 'Status',
+      header: t('Status'),
       cell: ({ row }) => <Status status={overall(row.original)} />,
     }),
     col.display({
@@ -286,11 +370,11 @@ export function Experiments({
             <Button
               size="icon"
               variant="ghost"
-              title={row.original.runs.length > 1 ? 'Compare runs' : 'View analysis'}
+              title={t(experimentSummary(row.original).resultAction)}
               onClick={(e) => {
                 e.stopPropagation()
-                const runs = row.original.runs
-                open(runs.find((r) => r.status === 'succeeded')!.id, runs.length > 1 ? 'compare' : 'analysis')
+                const { completed, tab } = experimentSummary(row.original)
+                open(completed!.id, tab)
               }}
             >
               <ChartNoAxesCombined />
@@ -301,7 +385,7 @@ export function Experiments({
               <Button
                 size="icon"
                 variant="ghost"
-                title="Rename experiment"
+                title={t('Rename experiment')}
                 onClick={() => setChange({ action: 'rename', experiment: row.original })}
               >
                 <Pencil />
@@ -309,7 +393,7 @@ export function Experiments({
               <Button
                 size="icon"
                 variant="ghost"
-                title="Copy configuration"
+                title={t('Copy configuration')}
                 onClick={() => create(row.original.spec)}
               >
                 <Copy />
@@ -320,8 +404,8 @@ export function Experiments({
                 className="remove-history"
                 title={
                   row.original.runs.some(active)
-                    ? 'Cancel active runs first'
-                    : 'Move experiment to recycle bin'
+                    ? t('Cancel active runs first')
+                    : t('Move experiment to recycle bin')
                 }
                 disabled={row.original.runs.some(active)}
                 onClick={() => setChange({ action: 'trash', experiments: [row.original] })}
@@ -333,7 +417,7 @@ export function Experiments({
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Open experiment"
+            aria-label={t('Open experiment')}
             onClick={() => open(latest(row.original).id)}
           >
             <ChevronRight />
@@ -347,11 +431,11 @@ export function Experiments({
     <>
       <div className="page-head between">
         <div>
-          <h1>{replayOnly ? 'Replay Library' : 'Experiments'}</h1>
+          <h1>{t(replayOnly ? 'Replay Library' : 'Experiments')}</h1>
           <p>
             {replayOnly
-              ? 'Inspect saved city and Dash runs without starting a new simulation.'
-              : 'Experiments and replays are saved in this local workspace. Expand an experiment to manage its runs.'}
+              ? t('Inspect saved city and Dash runs without starting a new simulation.')
+              : t('Run, compare and revisit your studies.')}
           </p>
         </div>
         {!replayOnly && (
@@ -367,15 +451,21 @@ export function Experiments({
                 e.target.value = ''
               }}
             />
+            <Button asChild variant="ghost">
+              <a href="#replays">
+                <CirclePlay />
+                {t('Replay Library')}
+              </a>
+            </Button>
             <Button asChild variant="outline">
               <a href="#trash">
                 <Trash2 />
-                Recycle bin
+                {t('Recycle bin')}{' '}
               </a>
             </Button>
             <Button variant="outline" onClick={() => file.current?.click()} disabled={load.isPending}>
               <FileUp />
-              Import spec
+              {t('Import spec')}{' '}
             </Button>
             <Button
               onClick={() => {
@@ -384,26 +474,38 @@ export function Experiments({
               }}
             >
               <NotebookTabs />
-              Investigate a question
+              {t('Investigate a question')}{' '}
             </Button>
           </div>
         )}
       </div>
       <ErrorNotice error={load.error} />
-      <Showcase presets={presets} open={open} create={create} />
-      <section className="panel history">
+      {replayOnly && <Showcase presets={presets} open={open} create={create} />}
+      <section className={cards ? 'history ux-grid' : 'panel history'}>
         <div className="between table-head">
           <h2>
-            {replayOnly ? 'Saved replays' : 'Experiment history'}{' '}
+            {cards && (
+              <input
+                type="checkbox"
+                aria-label={t('Select all finished experiments')}
+                disabled={!eligible.length}
+                checked={eligible.length > 0 && selected.length === eligible.length}
+                ref={(el) => {
+                  if (el) el.indeterminate = selected.length > 0 && selected.length < eligible.length
+                }}
+                onChange={(e) => setChecked(e.target.checked ? eligible.map((item) => item.id) : [])}
+              />
+            )}
+            {t(replayOnly ? 'Saved replays' : 'Experiment history')}{' '}
             <span className="counter">{data.length}</span>
           </h2>
           <div className="row">
             <div className="search">
               <Search size={16} />
               <input
-                aria-label="Search experiments"
-                placeholder="Search experiments"
-                title="Search by experiment, dataset, method, seed or ID"
+                aria-label={t('Search experiments')}
+                placeholder={t('Search experiments')}
+                title={t('Search by experiment, dataset, method, seed or ID')}
                 value={filter}
                 onChange={(e) => {
                   setFilter(e.target.value)
@@ -413,29 +515,48 @@ export function Experiments({
             </div>
             {!replayOnly && (
               <select
-                aria-label="Filter status"
+                aria-label={t('Filter status')}
                 value={status}
                 onChange={(e) => {
                   setStatus(e.target.value)
                   setChecked([])
                 }}
               >
-                <option value="">All statuses</option>
+                <option value="">{t('All statuses')}</option>
                 {['running', 'queued', 'succeeded', 'failed', 'cancelled'].map((v) => (
                   <option value={v} key={v}>
-                    {v[0].toUpperCase() + v.slice(1)}
+                    {t(v[0].toUpperCase() + v.slice(1))}
                   </option>
                 ))}
               </select>
+            )}
+            {!replayOnly && (
+              <div className="tabs ux-layout">
+                {['cards', 'list'].map((value) => (
+                  <button
+                    key={value}
+                    title={t(value === 'cards' ? 'Card view' : 'Compact list')}
+                    aria-pressed={layout === value}
+                    onClick={() => {
+                      localStorage.setItem('maps.layout', value)
+                      setLayout(value)
+                    }}
+                  >
+                    {value === 'cards' ? <LayoutGrid /> : <List />}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
         </div>
         {selected.length > 0 && (
           <div className="between history-selection">
-            <strong>{selected.length} selected</strong>
+            <strong>
+              {selected.length} {t('selected')}
+            </strong>
             <div className="row">
               <Button variant="ghost" size="sm" onClick={() => setChecked([])}>
-                Clear
+                {t('Clear')}{' '}
               </Button>
               <Button
                 size="sm"
@@ -443,142 +564,220 @@ export function Experiments({
                 onClick={() => setChange({ action: 'trash', experiments: selected })}
               >
                 <Trash2 />
-                Move to recycle bin
+                {t('Move to recycle bin')}{' '}
               </Button>
             </div>
           </div>
         )}
-        <div className="scroll">
-          <table className="grid-table">
-            <thead>
-              {table.getHeaderGroups().map((g) => (
-                <tr key={g.id}>
-                  {!replayOnly && (
-                    <th className="select-history">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all finished experiments"
-                        disabled={!eligible.length}
-                        ref={(el) => {
-                          if (el) el.indeterminate = selected.length > 0 && selected.length < eligible.length
-                        }}
-                        checked={eligible.length > 0 && selected.length === eligible.length}
-                        onChange={(event) =>
-                          setChecked(event.target.checked ? eligible.map((e) => e.id) : [])
-                        }
-                      />
-                    </th>
-                  )}
-                  {g.headers.map((h) => (
-                    <th key={h.id}>{flexRender(h.column.columnDef.header, h.getContext())}</th>
-                  ))}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => (
-                <Fragment key={row.original.id}>
-                  <tr
-                    onClick={() => toggle(row.original)}
-                    className={expanded === row.original.id ? 'history-open' : ''}
-                  >
-                    {!replayOnly && (
-                      <td className="select-history" onClick={(event) => event.stopPropagation()}>
+        {cards ? (
+          <div className="ux-experiments">
+            {data.map((exp) => {
+              const info = experimentSummary(exp)
+              const { representative: main, conditions, seeds, done, total, repeats } = info
+              const variants = !!exp.spec.variants?.length
+              const methods = [...new Set(exp.runs.map((r) => label(r.algorithm)))]
+              const opened = expanded === exp.id
+              const canSelect = !exp.runs.some(active)
+              const primary = () => open(main.id, info.primaryTab)
+              return (
+                <article className={'panel ux-project' + (opened ? ' opened' : '')} key={exp.id}>
+                  <div className="ux-project-inner">
+                    <div className="between">
+                      <div className="row">
                         <input
                           type="checkbox"
-                          aria-label={'Select ' + row.original.name}
-                          title={row.original.runs.some(active) ? 'Cancel active runs first' : undefined}
-                          checked={selected.includes(row.original)}
-                          disabled={row.original.runs.some(active)}
-                          onChange={(event) =>
+                          aria-label={t('Select {{name}}', { name: exp.name })}
+                          disabled={!canSelect}
+                          checked={selected.includes(exp)}
+                          onChange={(e) =>
                             setChecked(
-                              event.target.checked
-                                ? [...checked, row.original.id]
-                                : checked.filter((id) => id !== row.original.id),
+                              e.target.checked ? [...checked, exp.id] : checked.filter((id) => id !== exp.id),
                             )
                           }
                         />
-                      </td>
+                        <span
+                          className={
+                            'ux-kind' + (variants ? ' variants' : exp.spec.question ? ' research' : '')
+                          }
+                        >
+                          {variants ? <GitFork /> : exp.spec.question ? <NotebookTabs /> : <FlaskConical />}
+                          {t(
+                            variants
+                              ? 'Controlled variants'
+                              : exp.spec.question
+                                ? 'Research question'
+                                : 'Free experiment',
+                          )}
+                        </span>
+                      </div>
+                      <Status status={info.status} />
+                    </div>
+                    <h2>
+                      <button onClick={primary} title={exp.name}>
+                        {exp.name}
+                      </button>
+                    </h2>
+                    <p title={exp.spec.question?.text}>{exp.spec.question?.text || methods.join(' · ')}</p>
+                    <div className="ux-context">
+                      <b title={main.settings.dataset_name}>
+                        <MapPinned size={15} />
+                        {main.settings.dataset_name || main.settings.dataset}
+                      </b>
+                      <span>
+                        {main.settings.platforms} {t('platforms')} · {t(modes[main.settings.mode])}
+                      </span>
+                    </div>
+                    <div className="between ux-progress">
+                      <span>
+                        {conditions} {t(variants ? 'conditions' : conditions === 1 ? 'method' : 'methods')} ×{' '}
+                        {seeds} {t(seeds === 1 ? 'seed' : 'seeds')}
+                      </span>
+                      <b>
+                        {done} / {total} {t('completed')}
+                      </b>
+                    </div>
+                    <progress value={done} max={total} aria-label={t('Successful conditions')} />
+                    <div className="between">
+                      <small>{shortDate(exp.created_at)}</small>
+                      {!!repeats && (
+                        <small>
+                          {t('Reproductions')} · {repeats}
+                        </small>
+                      )}
+                    </div>
+                    <footer>
+                      <Button variant="outline" size="sm" onClick={primary}>
+                        {t(info.action)}
+                      </Button>
+                      <Button variant="ghost" size="sm" aria-expanded={opened} onClick={() => toggle(exp)}>
+                        {t('Runs')} {opened ? <ChevronDown /> : <ChevronRight />}
+                      </Button>
+                      <div className="row-actions">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title={t('Rename experiment')}
+                          onClick={() => setChange({ action: 'rename', experiment: exp })}
+                        >
+                          <Pencil />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title={t('Copy configuration')}
+                          onClick={() => create(exp.spec)}
+                        >
+                          <Copy />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="remove-history"
+                          disabled={!canSelect}
+                          title={t(canSelect ? 'Move experiment to recycle bin' : 'Cancel active runs first')}
+                          onClick={() => setChange({ action: 'trash', experiments: [exp] })}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </footer>
+                  </div>
+                  {opened && (
+                    <div className="ux-attempts">
+                      {info.completed && active(main) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => open(info.completed!.id, info.tab)}
+                        >
+                          {t(info.resultAction)}
+                        </Button>
+                      )}
+                      {showRuns(exp)}
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="scroll">
+            <table className="grid-table">
+              <thead>
+                {table.getHeaderGroups().map((g) => (
+                  <tr key={g.id}>
+                    {!replayOnly && (
+                      <th className="select-history">
+                        <input
+                          type="checkbox"
+                          aria-label={t('Select all finished experiments')}
+                          disabled={!eligible.length}
+                          ref={(el) => {
+                            if (el)
+                              el.indeterminate = selected.length > 0 && selected.length < eligible.length
+                          }}
+                          checked={eligible.length > 0 && selected.length === eligible.length}
+                          onChange={(event) =>
+                            setChecked(event.target.checked ? eligible.map((e) => e.id) : [])
+                          }
+                        />
+                      </th>
                     )}
-                    {row.getVisibleCells().map((c) => (
-                      <td key={c.id}>{flexRender(c.column.columnDef.cell, c.getContext())}</td>
+                    {g.headers.map((h) => (
+                      <th key={h.id}>{flexRender(h.column.columnDef.header, h.getContext())}</th>
                     ))}
                   </tr>
-                  {expanded === row.original.id && (
-                    <tr className="history-details">
-                      <td colSpan={row.getVisibleCells().length + 1}>
-                        {row.original.runs.some(active) && (
-                          <small className="history-running">
-                            Wait for active runs to finish or cancel them before removing this experiment.
-                          </small>
-                        )}
-                        {row.original.runs.map((run) => (
-                          <div className="history-run" key={run.id}>
-                            <button onClick={() => open(run.id)}>
-                              <b>
-                                {methodLabel(run)} · Seed {run.seed}
-                              </b>
-                              <small title={run.id}>
-                                #{run.id.slice(0, 8)} {run.repeat_of && '· Reproduction'}
-                              </small>
-                            </button>
-                            <small>{run.created_at && shortDate(run.created_at)}</small>
-                            <Status status={run.status} />
-                            <div className="row-actions">
-                              {run.status === 'succeeded' && (
-                                <Button size="sm" variant="ghost" onClick={() => open(run.id, 'analysis')}>
-                                  <ChartNoAxesCombined />
-                                  Analysis
-                                </Button>
-                              )}
-                              <Button size="sm" variant="ghost" onClick={() => open(run.id)}>
-                                <CirclePlay />
-                                Open
-                              </Button>
-                              {active(run) ? (
-                                <Button
-                                  size="sm"
-                                  variant="destructive"
-                                  disabled={run.cancel_requested}
-                                  onClick={() => setChange({ action: 'cancel', run })}
-                                >
-                                  <Square />
-                                  {run.cancel_requested ? 'Cancelling' : 'Cancel run'}
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="icon"
-                                  className="remove-history"
-                                  variant="ghost"
-                                  title="Move run to recycle bin"
-                                  onClick={() =>
-                                    setChange({ action: 'remove', experiment: row.original, run })
-                                  }
-                                >
-                                  <Trash2 />
-                                </Button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </td>
+                ))}
+              </thead>
+              <tbody>
+                {table.getRowModel().rows.map((row) => (
+                  <Fragment key={row.original.id}>
+                    <tr
+                      onClick={() => toggle(row.original)}
+                      className={expanded === row.original.id ? 'history-open' : ''}
+                    >
+                      {!replayOnly && (
+                        <td className="select-history" onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={'Select ' + row.original.name}
+                            title={row.original.runs.some(active) ? t('Cancel active runs first') : undefined}
+                            checked={selected.includes(row.original)}
+                            disabled={row.original.runs.some(active)}
+                            onChange={(event) =>
+                              setChecked(
+                                event.target.checked
+                                  ? [...checked, row.original.id]
+                                  : checked.filter((id) => id !== row.original.id),
+                              )
+                            }
+                          />
+                        </td>
+                      )}
+                      {row.getVisibleCells().map((c) => (
+                        <td key={c.id}>{flexRender(c.column.columnDef.cell, c.getContext())}</td>
+                      ))}
                     </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    {expanded === row.original.id && (
+                      <tr className="history-details">
+                        <td colSpan={row.getVisibleCells().length + 1}>{showRuns(row.original)}</td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         {!data.length && (
           <div className="empty">
             <NotebookTabs size={30} />
-            <b>{filter || status ? 'No matching experiments' : 'No experiments yet'}</b>
+            <b>{filter || status ? t('No matching experiments') : t('No experiments yet')}</b>
             {!(filter || status) && (
               <>
-                <p>Choose a dataset and a strategy to start your first run.</p>
+                <p>{t('Choose a dataset and a strategy to start your first run.')}</p>
                 <Button variant="outline" onClick={() => create()}>
-                  Create experiment
-                  <ArrowRight />
+                  {t('Create experiment')} <ArrowRight />
                 </Button>
               </>
             )}
@@ -598,6 +797,51 @@ export function Experiments({
   )
 }
 
+function DecisionRoles({ run }: { run: Run }) {
+  const registry = useAssets('algorithms')
+  const s = run.settings
+  const policies: Record<string, string> = s.mode === MIXED ? s.platform_policies : { '': run.algorithm }
+  const names = [...new Set(Object.values(policies))]
+  return (
+    <>
+      {names.map((id) => {
+        const version = s.mode === MIXED ? s.policy_versions?.[id] : s.algorithm_version
+        const method = registry.data?.find(
+          (m) =>
+            m.id === id &&
+            version != null &&
+            String(m.version) === String(version) &&
+            (m.builtin || s.plugin_ids?.includes(m.plugin_id)),
+        )
+        const platforms = Object.keys(policies).filter((p) => policies[p] === id)
+        return (
+          <p key={id}>
+            <strong>
+              {platforms[0] && platforms.join(', ') + ' · '}
+              {method?.name ?? id}
+              {version && ' · v' + version}
+            </strong>
+            {method && (
+              <>
+                {' '}
+                · {familyLabel(method)} · {decisionLabels(method, s.mode)}
+              </>
+            )}
+          </p>
+        )
+      })}
+      <p>
+        {t('Local matcher')} · {s.local_matcher} · {paymentName(s.cross_mechanism)}
+        {s.model && (
+          <>
+            {' '}
+            · {t('Model')} · {s.model}
+          </>
+        )}
+      </p>
+    </>
+  )
+}
 export function RunPage({
   experiment: exp,
   view,
@@ -674,40 +918,43 @@ export function RunPage({
       <div className="run-head between">
         <div className="row">
           <div className="tabs">
-            <button aria-pressed={!inAnalysis && !inProfit && !inProbe && !inContrasts} onClick={() => select(run.id)}>
+            <button
+              aria-pressed={!inAnalysis && !inProfit && !inProbe && !inContrasts}
+              onClick={() => select(run.id)}
+            >
               <CirclePlay />
-              Simulation
+              {t('Simulation')}{' '}
             </button>
             <button aria-pressed={inProbe} onClick={() => !inProbe && openProbe(run, exp.id)}>
               <GitFork />
-              Probe
+              {t('Probe')}{' '}
             </button>
             {controlled && (
               <button aria-pressed={inContrasts} onClick={() => select(run.id, 'contrasts')}>
-                Variants
+                {t('Variants')}{' '}
               </button>
             )}
             <button aria-pressed={inAnalysis} onClick={() => select(run.id, 'analysis')}>
               <ChartNoAxesCombined />
-              Analysis
+              {t('Analysis')}{' '}
             </button>
             <button aria-pressed={inProfit} onClick={() => select(run.id, 'profit')}>
-              {controlled ? 'Ledger' : 'OP gap'}
+              {controlled ? t('Ledger') : t('OP gap')}
             </button>
           </div>
-          {inProbe && <small>Reference run</small>}
-          <select aria-label="Displayed run" value={run.id} onChange={(e) => displayRun(e.target.value)}>
+          {inProbe && <small>{t('Reference run')}</small>}
+          <select aria-label={t('Displayed run')} value={run.id} onChange={(e) => displayRun(e.target.value)}>
             {exp.runs.map((r, i) => (
               <option key={r.id} value={r.id}>
-                {methodLabel(r)} · Seed {r.seed}
+                {methodLabel(r)} {t('· Seed')} {r.seed}
                 {r.repeat_of ? ' · #' + (i + 1) : ''}
-                {r.status !== 'succeeded' ? ' · ' + r.status : ''}
+                {r.status !== 'succeeded' ? ' · ' + t(r.status) : ''}
               </option>
             ))}
           </select>
           {exp.preset ? (
             <span className="tag">
-              Precomputed · Target {run.settings.primary_platform} · Analysis through{' '}
+              {t('Precomputed · Target')} {run.settings.primary_platform} {t('· Analysis through')}{' '}
               {run.settings.window_end}
             </span>
           ) : (
@@ -724,18 +971,18 @@ export function RunPage({
                   onClick={() => act.mutate('cancel')}
                 >
                   <Square />
-                  {run.cancel_requested ? 'Cancelling' : 'Cancel'}
+                  {run.cancel_requested ? t('Cancelling') : t('Cancel')}
                 </Button>
               ) : (
                 <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate('repeat')}>
                   <RefreshCw />
-                  {run.status === 'failed' ? 'Retry' : 'Reproduce'}
+                  {run.status === 'failed' ? t('Retry') : t('Reproduce')}
                 </Button>
               )}
               <Button
                 variant="outline"
                 size="icon"
-                title="Copy configuration"
+                title={t('Copy configuration')}
                 onClick={() => create(exp.spec)}
               >
                 <Copy />
@@ -744,7 +991,7 @@ export function RunPage({
           )}
           <Button variant="outline" onClick={() => setDetails(!details)}>
             <FileText />
-            Details
+            {t('Details')}{' '}
           </Button>
         </div>
       </div>
@@ -759,9 +1006,9 @@ export function RunPage({
             </Button>
           </div>
           <p>
-            {modes[run.settings.mode]} · {run.settings.cross_mechanism} ·{' '}
-            {exp.preset ? 'Legacy replay' : run.id}
+            {t(modes[run.settings.mode])} · {exp.preset ? t('Legacy replay') : run.id}
           </p>
+          {!exp.preset && <DecisionRoles run={run} />}
           {!exp.preset && (
             <div className="row wrap">
               {[
@@ -784,19 +1031,19 @@ export function RunPage({
                 }
               >
                 <Download size={14} />
-                experiment.json
+                {t('experiment.json')}{' '}
               </a>
             </div>
           )}
           <ErrorNotice error={log.error} />
           {log.data && (
             <>
-              <h3>Latest log entries</h3>
+              <h3>{t('Latest log entries')}</h3>
               <pre>{log.data}</pre>
             </>
           )}
           <details open={!!exp.preset}>
-            <summary>Effective settings</summary>
+            <summary>{t('Effective settings')}</summary>
             <pre>
               {JSON.stringify(run.settings, null, 2)}
               {run.error ? '\n' + run.error : ''}
@@ -806,13 +1053,13 @@ export function RunPage({
       )}
       {active(run) && (
         <div className="progress">
-          <span>{run.message}</span>
+          <span>{messageText(run.message)}</span>
           <progress max="100" value={run.progress} />
           <b>{Math.floor(run.progress)}%</b>
         </div>
       )}
       {inAnalysis && !run.summary ? (
-        <div className="panel empty">Results are available after a successful run.</div>
+        <div className="panel empty">{t('Results are available after a successful run.')}</div>
       ) : (
         <Suspense fallback={<Loading />}>
           {inContrasts ? (
@@ -827,7 +1074,9 @@ export function RunPage({
               run={run}
               onSelect={(id) => select(id, 'analysis')}
               compare={tab === 'compare'}
-              setCompare={(value) => select(run.id, value ? (controlled ? 'contrasts' : 'compare') : 'analysis')}
+              setCompare={(value) =>
+                select(run.id, value ? (controlled ? 'contrasts' : 'compare') : 'analysis')
+              }
             />
           ) : (
             <Simulation

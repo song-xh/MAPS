@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 export type Dict = Record<string, any>
 export type Run = {
   id: string
@@ -43,7 +44,7 @@ export const methods: Record<string, string> = {
   ppo: 'PPO',
   mixed: 'Mixed policies',
 }
-export const label = (method: string) => methods[method] ?? method
+export const label = (method: string) => t(methods[method] ?? method)
 type Method = {
   algorithm: string
   settings?: Dict
@@ -62,17 +63,26 @@ export const mechanismNames: Record<string, string> = {
   'pool-random': 'Random pool · fixed payment',
   'residual-random': 'Random residual assignment',
 }
-export const paymentName = (id: string) => mechanismNames[id] ?? id
+export const paymentName = (id: string) => t(mechanismNames[id] ?? id)
 export const active = (r: Run) => r.status === 'queued' || r.status === 'running'
+export class WorkbenchError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message)
+  }
+}
 export async function api<T = any>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(path, options)
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
     const detail = body.detail
-    throw new Error(
+    throw new WorkbenchError(
       Array.isArray(detail)
         ? detail.map((e) => e.loc.slice(1).join('.') + ' ' + e.msg).join(' · ')
         : detail || res.statusText,
+      body.code,
     )
   }
   return res.json()
@@ -85,7 +95,7 @@ export function post<T = any>(path: string, body?: unknown) {
   })
 }
 export const shortDate = (s: string) =>
-  new Date(s).toLocaleString('en-GB', {
+  new Date(s).toLocaleString(locale(), {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
