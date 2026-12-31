@@ -8,10 +8,9 @@ import sys
 import traceback
 from pathlib import Path
 
+from .frame_index import CHUNK_FRAMES, facts, save_catalog, seal
 from .runs import _finish, _publish_file, _write_progress
 from .storage import database
-
-CHUNK_SIZE = 10
 
 
 class Cancelled(Exception):
@@ -39,10 +38,17 @@ class Recorder:
         self.writer = None
         self.frames = 0
         self.chunk = []
+        self.rows = []
 
     def on_start(self, meta, catalog, geography):
         shared = {"meta": meta, "catalog": catalog, "geography": geography}
         _publish(self.directory / "shared.json.gz", _json(shared).encode())
+        save_catalog(self.directory, meta, catalog)
+
+    def seal_block(self):
+        if self.rows:
+            seal(self.directory, (self.frames - 1) // CHUNK_FRAMES, self.rows)
+            self.rows.clear()
 
     def on_frame(self, frame):
         record = frame["record"]
@@ -56,12 +62,16 @@ class Recorder:
         for event in frame["events"]:
             self.events.write(_json(event) + "\n")
         self.events.flush()
-        index, offset = divmod(self.frames, CHUNK_SIZE)
+        index, offset = divmod(self.frames, CHUNK_FRAMES)
         if offset == 0:
             self.chunk.clear()
         self.chunk.append(_json(frame).encode())
         _publish(self.directory / f"frames-{index:04d}.json.gz", b"[" + b",".join(self.chunk) + b"]")
         self.frames += 1
+        if "before" in frame:
+            self.rows.append(facts(frame))
+        if self.frames % CHUNK_FRAMES == 0:
+            self.seal_block()
 
     def progress(self, percent, message):
         with self.db:
@@ -100,6 +110,7 @@ def execute(root: Path, key: str):
                 summary = None
             except BaseException as error:  # noqa: BLE001 - persist plugin exits with their traceback
                 failure = (str(error) or type(error).__name__, traceback.format_exc())
+            recorder.seal_block()
         db.execute("UPDATE runs SET frames=? WHERE id=?", (recorder.frames, key))
         row = db.execute("SELECT * FROM runs WHERE id=?", (key,)).fetchone()
         if failure:

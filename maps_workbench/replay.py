@@ -63,7 +63,8 @@ def scenario_presets() -> list[dict]:
         complete = (
             set(saved) == set(spec.algorithms)
             and (directory / "shared.json.gz").is_file()
-            and all((directory / part).is_file() for run in saved.values() for part in run["files"])
+            and all(run.get("files") and all((directory / f).is_file() for f in run["files"])
+                    for run in saved.values())
         )
         result.append({
             "spec": spec.model_dump(),
@@ -97,7 +98,7 @@ def presets() -> list[dict]:
                     "seed": meta["seed"],
                     "settings": settings,
                     "status": "succeeded",
-                    "frames": run.get("frame_count", len(run["batches"])),
+                    "frames": run.get("frame_count", len(run.get("batches", []))),
                     "progress": 100,
                     "summary": run["summary"],
                     "message": "Saved replay",
@@ -157,7 +158,8 @@ def timeline(root: Path, key: str) -> list[dict]:
     if key.startswith("preset:"):
         _, run = _source(key)
         return [
-            {k: row[k] for k in ("batch", "decision_time_s", "time_s", "profit")} for row in run["batches"]
+            {k: row[k] for k in ("batch", "decision_time_s", "time_s", "profit")}
+            for row in run.get("batches", [])
         ]
     count = runs.get_run(root, key)["frames"]
     if not count:
@@ -175,55 +177,54 @@ def timeline(root: Path, key: str) -> list[dict]:
         ]
 
 
-def chunk(root: Path, key: str, index: int) -> list[dict]:
-    if index < 0:
-        raise ValueError("Chunk index must be nonnegative")
+def chunk_path(root: Path, key: str, index: int) -> Path | None:
     if key.startswith("preset:"):
         name, run = _source(key)
         if name == "latest":
-            frames = []
-            for i in range(index * CHUNK_FRAMES, min((index + 1) * CHUNK_FRAMES, len(run["batches"]))):
-                before, after = run["steps"][5 * i], run["steps"][5 * i + 4]
-                frames.append(
-                    {
-                        **{
-                            k: v for k, v in before.items() if k not in ("metrics", "state", "stage", "index")
-                        },
-                        "before": before["state"],
-                        "after": after["state"],
-                        "prior_metrics": before["metrics"],
-                        "record": after["metrics"],
-                    }
-                )
-            return frames
-        if index >= len(run["files"]):
-            return []
-        path = PRESET_ROOT / name / run["files"][index]
-    else:
-        if index * CHUNK_FRAMES >= runs.get_run(root, key)["frames"]:
-            return []
-        path = root / "runs" / key / f"frames-{index:04d}.json.gz"
-    return json.loads(gzip.decompress(path.read_bytes()))
+            return LATEST if run.get("steps") else None
+        if index >= len(run.get("files", [])):
+            return None
+        return PRESET_ROOT / name / run["files"][index]
+    return root / "runs" / key / f"frames-{index:04d}.json.gz"
+
+
+def published_chunk(root: Path, key: str, index: int, count: int) -> list[dict]:
+    """Use the same publication boundary for every block in one request."""
+    start = index * CHUNK_FRAMES
+    if start >= count:
+        return []
+    path = chunk_path(root, key, index)
+    if path is None:
+        return []
+    if path != LATEST:
+        return json.loads(gzip.decompress(path.read_bytes()))[:count - start]
+    _, run = _source(key)
+    frames = []
+    for i in range(start, min(start + CHUNK_FRAMES, count)):
+        before, after = run["steps"][5 * i], run["steps"][5 * i + 4]
+        frames.append({
+            **{k: v for k, v in before.items() if k not in ("metrics", "state", "stage", "index")},
+            "before": before["state"], "after": after["state"],
+            "prior_metrics": before["metrics"], "record": after["metrics"],
+        })
+    return frames
+
+
+def _publication(root, key):
+    if key.startswith("preset:"):
+        _, run = _source(key)
+        return {"id": key, "frames": run.get("frame_count", len(run.get("batches", []))), "status": "succeeded"}
+    return runs.get_run(root, key)
+
+
+def chunk(root: Path, key: str, index: int) -> list[dict]:
+    if index < 0:
+        raise ValueError("Chunk index must be nonnegative")
+    return published_chunk(root, key, index, _publication(root, key)["frames"])
 
 
 def receipt(root: Path, key: str, parcel: str, batch: int) -> dict:
     """Find the actual collection frame, including across preset chunk boundaries."""
-    if key.startswith("preset:"):
-        _, run = _source(key)
-        count = run.get("frame_count", len(run["batches"]))
-    else:
-        count = runs.get_run(root, key)["frames"]
-    for index in range((batch - 1) // CHUNK_FRAMES, (count + CHUNK_FRAMES - 1) // CHUNK_FRAMES):
-        for frame in chunk(root, key, index):
-            if frame["batch"] < batch:
-                continue
-            detail = frame["details"].get(parcel, {})
-            if detail.get("origin_receipt") or detail.get("serving_receipt"):
-                return {"batch": frame["batch"], "details": detail}
-            if frame["after"]["parcels"].get(parcel, {}).get("status") in (
-                "expired",
-                "unloaded",
-                "collected",
-            ):
-                return {"batch": frame["batch"], "details": detail}
-    return {"batch": None}
+    from .frame_index import find_receipt
+
+    return find_receipt(root, _publication(root, key), parcel, batch)
