@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
@@ -8,13 +8,11 @@ import {
   Cpu,
   Database,
   Download,
-  FileCheck2,
   FileUp,
   Map,
   Play,
   Plus,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 import { ALL, MIXED, TARGET, api, label, modes, post, type Dict } from './api'
@@ -22,6 +20,8 @@ import { assetChanges, base, clearDraft, fromDataset, ProfileSummary, useAssets 
 import { NetworkPreview, type Create } from './Experiments'
 import { Button, ErrorNotice, Loading } from './ui'
 import { DailyCounts, OrderImport } from './OrderImport'
+import { NetworkImport } from './NetworkImport'
+import { OrderProfile } from './OrderProfile'
 import './data.css'
 
 function Report({ data: d, network }: { data: Dict; network?: Dict }) {
@@ -71,13 +71,19 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
   const orders = Boolean(d.counts)
   const metrics = orders
     ? [
-        ['Valid orders', s.valid_rows, d.days ? d.days.length + ' source days' : d.platforms + ' platforms'],
+        [
+          'Valid orders',
+          s.valid_rows,
+          d.days
+            ? d.days.length + (d.days.length === 1 ? ' source day' : ' source days')
+            : d.platforms + ' platforms',
+        ],
         [
           d.days ? 'Parsed' : 'In window',
           s.raw_rows - s.outside_date - s.outside_window - s.invalid_rows,
           'Before deduplication',
         ],
-        ['Duplicates', s.duplicate_rows, 'Earliest arrival kept'],
+        ['Duplicates', s.duplicate_rows, 'Removed by selected rules'],
         [
           'Road coverage',
           (d.coverage * 100).toFixed(1) + '%',
@@ -125,10 +131,17 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
         {orders ? (
           <ProfileSummary
             pairs={[
-              ['Arrivals', d.window_start + ' – ' + d.window_end + ' · ' + d.timezone],
+              [
+                'Arrivals',
+                d.window_start +
+                  ' – ' +
+                  d.window_end +
+                  ' · ' +
+                  (d.source_timezones?.join(', ') || d.timezone),
+              ],
               ['Network', network ? network.name + ' · v' + network.version : d.network],
               ['Coordinates', d.crs === d.normalized_crs ? d.crs : d.crs + ' → ' + d.normalized_crs],
-              ['Format / split', d.format + ' · ' + d.splits.join(', ')],
+              ['Format / split', (d.formats?.join(', ') || d.format) + ' · ' + d.splits.join(', ')],
             ]}
           />
         ) : (
@@ -142,6 +155,14 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
           />
         )}
       </div>
+      {!orders && s.generated_lengths > 0 && (
+        <p>
+          <b>Distance estimates</b> · {(s.geometry_lengths ?? s.generated_lengths).toLocaleString()} measured
+          along geometry
+          {' · '}
+          {(s.straight_line_lengths ?? 0).toLocaleString()} measured between endpoints
+        </p>
+      )}
       {d.days && (
         <>
           <ProfileSummary
@@ -167,6 +188,7 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
               ],
             ]}
           />
+          {d.profile?.hourly && <OrderProfile key={d.id} dataset={d} />}
           <DailyCounts days={d.days} />
         </>
       )}
@@ -201,9 +223,17 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
       )}
       {rules && (!d.days || Object.values<number>(d.generated).some((v) => v > 0)) && (
         <p>
-          <b>Generated · Seed {d.seed}</b> · {rules.pickup_probability * 100}% pickup probability · Fares{' '}
-          {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off · Capacity{' '}
-          {rules.capacity_units.join('–')} units
+          <b>Generated · Seed {d.seed}</b>
+          {rules.pickup_probability != null && (
+            <> · {Math.round(rules.pickup_probability * 100)}% pickup probability</>
+          )}
+          {rules.pickup_fare && (
+            <>
+              {' '}
+              · Fares {rules.pickup_fare.join('–')} pickup / {rules.dropoff_fare} drop-off
+            </>
+          )}
+          {rules.capacity_units && <> · Capacity {rules.capacity_units.join('–')} units</>}
         </p>
       )}
       {orders && (
@@ -295,221 +325,6 @@ function Report({ data: d, network }: { data: Dict; network?: Dict }) {
   )
 }
 
-function NetworkImport({ close, done }: { close: () => void; done: (d: Dict) => void }) {
-  const [options, set] = useState<Dict>({ name: '', format: 'graphml', mapping: {} })
-  const [local, setLocal] = useState(''),
-    [files, setFiles] = useState<File[]>([])
-  const draft = useRef<string | null>(null)
-  const discard = useCallback(async () => {
-    if (!draft.current) return
-    await api('/api/imports/' + draft.current, { method: 'DELETE', keepalive: true })
-    draft.current = null
-  }, [])
-  useEffect(() => {
-    const leave = () => {
-      void discard().catch(console.error)
-    }
-    window.addEventListener('pagehide', leave)
-    return () => {
-      window.removeEventListener('pagehide', leave)
-      leave()
-    }
-  }, [discard])
-  const preview = useMutation({
-    mutationFn: async () => {
-      let paths = local
-        .split('\n')
-        .map((p) => p.trim())
-        .filter(Boolean)
-      if (files.length) {
-        const body = new FormData()
-        files.forEach((file) => body.append('files', file))
-        paths = await api<string[]>('/api/uploads', { method: 'POST', body })
-      }
-      return post<Dict>('/api/imports/networks/preview', { ...options, paths, crs: 'EPSG:4326' })
-    },
-    onSuccess: (data) => {
-      draft.current = data.registered ? null : data.id
-    },
-  })
-  const save = useMutation({
-    mutationFn: (id: string) => post<Dict>('/api/imports/' + id + '/confirm'),
-    onSuccess: (data) => {
-      draft.current = null
-      return done(data)
-    },
-  })
-  const cancel = useMutation({
-    mutationFn: async (edit: boolean) => {
-      await discard()
-      if (edit) {
-        preview.reset()
-        save.reset()
-      } else close()
-    },
-  })
-  const pending = preview.isPending || save.isPending || cancel.isPending
-  const input = (key: string, title: string, type = 'text') => (
-    <label>
-      {title}
-      <input
-        type={type}
-        value={options[key]}
-        required={key !== 'name'}
-        step={key === 'max_distance_m' ? 'any' : undefined}
-        onChange={(e) =>
-          set({ ...options, [key]: type === 'number' && e.target.value ? +e.target.value : e.target.value })
-        }
-      />
-    </label>
-  )
-  return (
-    <div className="scrim">
-      <section
-        className="panel dialog import-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Import assets"
-      >
-        <header className="between">
-          <div>
-            <h2>{preview.data ? 'Import review' : 'Import road network'}</h2>
-            {preview.data && (
-              <p>
-                {preview.data.name} · v{preview.data.version}
-                {preview.data.reused ? ' · Parsed data reused' : ''}
-              </p>
-            )}
-          </div>
-          <Button
-            size="icon"
-            variant="ghost"
-            disabled={pending}
-            onClick={() => cancel.mutate(false)}
-            aria-label="Close"
-          >
-            <X />
-          </Button>
-        </header>
-        {preview.data ? (
-          <div className="import-body">
-            <Report data={preview.data} />
-          </div>
-        ) : (
-          <form
-            id="asset-import"
-            className="import-body"
-            inert={pending}
-            onChange={() => {
-              if (preview.isError) preview.reset()
-            }}
-            onSubmit={(e) => {
-              e.preventDefault()
-              preview.mutate()
-            }}
-          >
-            <div className="form-grid">
-              {input('name', 'Asset name')}
-              <label>
-                File format
-                <select
-                  value={options.format}
-                  onChange={(e) => {
-                    setFiles([])
-                    set({
-                      ...options,
-                      format: e.target.value,
-                      mapping: {},
-                    })
-                  }}
-                >
-                  <option value="graphml">GraphML · OSMnx</option>
-                  <option value="compiled">MPCS compiled directory</option>
-                </select>
-              </label>
-            </div>
-            <div className="import-source">
-              {options.format !== 'compiled' && (
-                <label className="file-drop">
-                  <Upload size={20} />
-                  {files.length ? files.map((f) => f.name).join(', ') : 'Choose local files'}
-                  <input
-                    type="file"
-                    onChange={(e) => {
-                      setFiles(Array.from(e.target.files ?? []))
-                      setLocal('')
-                    }}
-                  />
-                </label>
-              )}
-              <label>
-                Local {options.format === 'compiled' ? 'directory' : 'paths · one per line'}
-                <textarea
-                  rows={2}
-                  placeholder="Enter paths on this computer"
-                  value={local}
-                  onChange={(e) => {
-                    setLocal(e.target.value)
-                    setFiles([])
-                  }}
-                />
-              </label>
-            </div>
-            {options.format === 'graphml' && (
-              <p>Use WGS84 coordinates and positive edge lengths in metres. Directed edges are preserved.</p>
-            )}
-            {options.format === 'graphml' && (
-              <details>
-                <summary>Field mapping</summary>
-                <p>Enter a source column only when its name differs from the field shown.</p>
-                <div className="form-grid">
-                  {['x', 'y', 'length_m'].map((k) => (
-                    <label key={k}>
-                      {k}
-                      <input
-                        value={options.mapping[k] ?? ''}
-                        placeholder={k}
-                        onChange={(e) => {
-                          const mapping = { ...options.mapping }
-                          if (e.target.value) mapping[k] = e.target.value
-                          else delete mapping[k]
-                          set({ ...options, mapping })
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-              </details>
-            )}
-          </form>
-        )}
-        <footer>
-          <ErrorNotice error={preview.error || save.error || cancel.error} />
-          <div className="between">
-            <Button variant="outline" disabled={pending} onClick={() => cancel.mutate(Boolean(preview.data))}>
-              {preview.data ? 'Edit inputs' : 'Cancel'}
-            </Button>
-            {preview.data ? (
-              <Button disabled={pending} onClick={() => save.mutate(preview.data.id)}>
-                <Check />
-                Confirm import
-              </Button>
-            ) : (
-              <Button
-                form="asset-import"
-                type="submit"
-                disabled={pending || (!local.trim() && !files.length)}
-              >
-                <FileCheck2 />
-                {preview.isPending ? 'Validating files…' : 'Validate & preview'}
-              </Button>
-            )}
-          </div>
-        </footer>
-      </section>
-    </div>
-  )
-}
 export function Assets({ create }: { create: Create }) {
   const [kind, choose] = useState('datasets'),
     [focus, setFocus] = useState(''),
@@ -638,6 +453,16 @@ export function Assets({ create }: { create: Create }) {
                     </a>
                   </Button>
                 )}
+                {detail.data?.profile?.hourly && (
+                  <Button asChild variant="outline" size="sm">
+                    <a
+                      href={'/api/datasets/' + selected.id + '/profile'}
+                      download={selected.name + ' profile.json'}
+                    >
+                      <Download /> Profile
+                    </a>
+                  </Button>
+                )}
                 {!selected.builtin && (
                   <Button
                     title="Remove version"
@@ -699,7 +524,7 @@ export function Assets({ create }: { create: Create }) {
             close={() => setDialog(false)}
           />
         ) : (
-          <NetworkImport done={refresh} close={() => setDialog(false)} />
+          <NetworkImport report={(d) => <Report data={d} />} done={refresh} close={() => setDialog(false)} />
         ))}
     </>
   )

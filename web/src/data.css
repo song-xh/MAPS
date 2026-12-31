@@ -271,3 +271,85 @@
 .orders-dialog .import-body > * + * {
   margin-top: 15px;
 }
+
+.supply-suggestion,
+.order-profile {
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  gap: 12px;
+}
+.supply-suggestion {
+  background: #f4f9fe;
+  font-size: 13px;
+}
+.supply-suggestion small {
+  display: block;
+  margin-top: 4px;
+}
+.supply-suggestion button {
+  flex: none;
+}
+.order-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hourly-summary {
+  font-size: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hourly-summary b {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.hourly-summary i {
+  display: inline-block;
+  height: 9px;
+  width: 9px;
+  margin-right: 5px;
+  border-radius: 3px;
+}
+.hourly-summary span:first-of-type i,
+.hourly-plot i:nth-child(2) {
+  background: #236cc4;
+}
+.hourly-summary span:last-of-type i,
+.hourly-plot i:first-child {
+  background: #17a396;
+}
+.hourly-plot {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  height: 94px;
+  margin-bottom: 20px;
+  background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 33.33%);
+}
+.hourly-plot button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 0 8%;
+}
+.hourly-plot button:is(:hover, [aria-pressed='true']) {
+  background: #d8e9fa;
+}
+.hourly-plot i {
+  width: 100%;
+}
+.hourly-plot i:first-child {
+  border-radius: 3px 3px 0 0;
+}
+.hourly-plot small {
+  position: absolute;
+  top: 100%;
+  font-size: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.layout-summary {
+  font-size: 12px;
+  padding: 10px;
+  line-height: 1.6;
+}

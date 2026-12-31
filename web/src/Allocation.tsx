@@ -7,7 +7,7 @@ export function initialAllocation(d: Dict) {
   return {
     partition_seed: 42,
     weights: {},
-    allocation: owners >= 2 && owners <= 16 ? 'original' : 'weighted',
+    allocation: owners >= 2 && owners <= 16 && !d.stats?.unowned_rows ? 'original' : 'weighted',
   }
 }
 
@@ -25,9 +25,9 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
   )
   const sources: string[] = d.sources ?? Object.keys(d.platform_map)
   const defaults = d.default_sources?.[s.split] ?? owners
-  const weighted = s.allocation === 'weighted'
+  const weighted = (s.allocation ?? initialAllocation(d).allocation) === 'weighted'
   const fixed = !weighted && !d.builtin && d.schema !== 'mapped-parcel-v2'
-  const originalAllowed = d.builtin || Object.keys(owners).length === d.platforms
+  const originalAllowed = d.builtin || (Object.keys(owners).length === d.platforms && !d.stats?.unowned_rows)
   const current = Object.fromEntries(
     platforms.map((p, i) => [p, s.sources[p] ?? defaults[p] ?? sources[i % sources.length]]),
   )
@@ -101,7 +101,7 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
                 : change({
                     allocation: d.builtin ? null : 'original',
                     weights: {},
-                    sources: d.builtin ? defaults : d.sources ? current : {},
+                    sources: d.default_sources?.[s.split] ?? {},
                     platforms: d.platforms,
                   })
             }

@@ -75,8 +75,8 @@ export function fromDataset(d: Dict): Dict {
       network: d.network,
       platforms: d.platforms,
       sources: d.default_sources?.test ?? {},
-      window_start: d.schema === 'mapped-parcel-v2' && d.format === 'haikou' ? '09:00' : d.window_start,
-      window_end: d.schema === 'mapped-parcel-v2' && d.format === 'haikou' ? '10:00' : d.window_end,
+      window_start: d.window_start,
+      window_end: d.window_end,
       pickups_per_platform:
         d.schema === 'mapped-parcel-v2' ? 20 : d.format === 'csv' || d.format === 'parquet' ? 'all' : 10,
       dropoffs_per_platform:
@@ -87,10 +87,11 @@ export function fromDataset(d: Dict): Dict {
             : d.id === 'synthetic'
               ? 0
               : 2,
-      vehicles_per_platform: city ? 10 : d.format === 'haikou' ? 5 : 2,
-      service_radius_km: d.format === 'haikou' ? 4 : 10,
+      vehicles_per_platform: city ? 10 : d.schema === 'mapped-parcel-v2' ? 5 : 2,
+      service_radius_km: d.schema === 'mapped-parcel-v2' ? 4 : 10,
       deadline_s: d.id === 'synthetic' ? 60 : 720,
       step_size_s: d.id === 'synthetic' ? 30 : 20,
+      ...d.suggestion?.scenario,
     },
   }
 }
@@ -577,6 +578,24 @@ export function Builder({ onOpen }: { onOpen: Open }) {
               </small>
               {d && d.id !== 'synthetic' && (
                 <Allocation d={d} s={s} change={scenario} platforms={platforms} daily={info.daily} />
+              )}
+              {d?.suggestion && (
+                <div className="between supply-suggestion">
+                  <span>
+                    <b>
+                      Suggested window · {d.suggestion.scenario.window_start}–
+                      {d.suggestion.scenario.window_end}
+                    </b>
+                    <small>{d.suggestion.reason}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => replaceScenario(d.suggestion.scenario)}
+                  >
+                    Reset to suggestion
+                  </button>
+                </div>
               )}
               {info.errors.sample && <ErrorNotice error={info.errors.sample} />}
             </>
