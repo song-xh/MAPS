@@ -109,9 +109,24 @@ def test_mixed_controls_and_different_initial_fleet(tmp_path, monkeypatch):
     )
     ids = execute(tmp_path, spec)
     key = ids[11, "baseline"]
-    lineup, share = contrasts.contrast_data(tmp_path, key)["variants"]
+    data = contrasts.contrast_data(tmp_path, key)
+    lineup, share = data["variants"]
     assert lineup["rows"][0]["changes"]["platform_policies.P2"] == ["rl-capa", "impgta"]
     assert share["kind"] == "Mechanism" and lineup["stats"]["n"] == share["stats"]["n"] == 1
+    row, = share["rows"]
+    first = row["first_payment"]
+    assert first["batch"] == 4 and first["origin"] == "P1"
+    assert first["before"] == pytest.approx(4.49775)
+    assert first["after"] == pytest.approx(7.49625)
+    gap = first["after"] - first["before"]
+    assert row["delta"]["profit"] == pytest.approx(0)
+    assert row["platforms"]["P1"]["delta"] == pytest.approx(-gap)
+    assert row["platforms"]["P2"]["delta"] == pytest.approx(gap)
+    exported = list(csv.DictReader(StringIO(contrasts.export_csv(data))))[1]
+    assert float(exported["delta_profit_P2"]) == pytest.approx(gap)
+    assert json.loads(exported["first_payment"]) == first
+    html = contrasts.export_html(data, "http://testserver/")
+    assert "First changed payment" in html and "batch=4&amp;stage=4" in html
     read = contrasts.frame_index.read_run
 
     def changed(root, run):

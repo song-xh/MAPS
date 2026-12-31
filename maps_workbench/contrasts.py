@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from . import analysis, frame_index, study
+from . import analysis, frame_index, replay, study
 from .storage import home
 from .trajectory import ACTIONS
 
@@ -50,6 +50,7 @@ def _source(run):
         metrics["profit_less_reposition"] = metrics["profit"] - metrics["reposition_cost"]
     return dict(id=run["id"], seed=run["seed"], settings=settings, status=run["status"],
                 metrics=metrics, analysis_end_s=summary.get("analysis_end_s"),
+                profit_by_platform=summary.get("profit_by_platform", {}),
                 first_reposition=summary.get("first_reposition"))
 
 
@@ -117,9 +118,10 @@ def _controls(row, design, base, trial):
             reasons.append("Different initial fleets")
 
 
-def _first_changes(row, base, trial):
+def _first_changes(root, row, base, trial):
     """Look only at common decision times and distinguish an action from a commitment."""
     limit = min(index.meta["analysis_end_s"] for index in (base, trial))
+    block, chunks = None, None
     for second in sorted(base.batches.keys() & trial.batches.keys()):
         if second >= limit:
             break
@@ -138,14 +140,32 @@ def _first_changes(row, base, trial):
             if not row["first_match"] and x != y:
                 row["first_match"] = dict(**spot, before=x, after=y,
                                           assignment_ids=[item.get("assignment_id") for item in items])
-            if row["first_match"] and row["first_divergence"]:
+            origin = base.catalog[pid]["origin"]
+            if (x and y and not row["first_payment"]
+                    and all(i["after"]["serving_platform"] != origin for i in items)):
+                # Only shared cross-platform commitments need the full settlement evidence.
+                index, offset = divmod(left["batch"] - 1, replay.CHUNK_FRAMES)
+                if block != index:
+                    block = index
+                    chunks = [replay.published_chunk(root, row[key], block, len(record.batches))
+                              for key, record in (("baseline_id", base), ("run_id", trial))]
+                payments = []
+                for chunk, item in zip(chunks, items):
+                    events = chunk[offset]["events"]
+                    payments.append(next(events[i]["cross_payment_amount"] for i in item["offsets"]
+                                         if events[i]["type"] == "assignment"))
+                if None not in payments and abs(payments[1] - payments[0]) > 1e-9:
+                    row["first_payment"] = dict(**spot, before=payments[0], after=payments[1], origin=origin,
+                                                serving=[i["after"]["serving_platform"] for i in items],
+                                                assignment_ids=[i["assignment_id"] for i in items])
+            if row["first_match"] and row["first_divergence"] and row["first_payment"]:
                 return
 
 
-def _pair(seed, design, base, trial, left, right):
+def _pair(root, seed, design, base, trial, left, right):
     row = dict(seed=seed, baseline_id=base and base["id"], run_id=trial and trial["id"],
                reasons=[], delta=None, slope=None, fleet_changed=None, changes={},
-               first_match=None, first_divergence=None, replay_complete=False)
+               first_match=None, first_divergence=None, first_payment=None, platforms={}, replay_complete=False)
     for source, name in ((base, "Baseline"), (trial, design["name"])):
         if not source or source["status"] != "succeeded":
             row["reasons"].append(name + " " + (source["status"] if source else "missing"))
@@ -155,10 +175,13 @@ def _pair(seed, design, base, trial, left, right):
         _controls(row, design, left, right)
     if not row["reasons"]:
         row["delta"] = {k: trial["metrics"][k] - base["metrics"][k] for k in METRICS}
+        for platform, before in base["profit_by_platform"].items():
+            after = trial["profit_by_platform"][platform]
+            row["platforms"][platform] = dict(before=before, after=after, delta=after - before)
         row["slope"] = _slope(design["factor"], design["before"], design["after"], row["delta"]["profit"])
         row["replay_complete"] = not (left.missing or right.missing)
         if row["replay_complete"]:
-            _first_changes(row, left, right)
+            _first_changes(root, row, left, right)
     return row
 
 
@@ -200,7 +223,7 @@ def contrast_data(root, key, view=None, pins=None, selection=None):
         base, left = read("baseline")
         for design in designs:
             trial, right = read(design["id"])
-            design["rows"].append(_pair(seed, design, base, trial, left, right))
+            design["rows"].append(_pair(root, seed, design, base, trial, left, right))
     for design in designs:
         design["stats"] = _paired_stats([r["delta"]["profit"] for r in design["rows"] if r["delta"]])
         if design["factor"] == "reposition":
@@ -231,7 +254,10 @@ def _csv_rows(data):
             record.update({"op_" + key: value for key, value in design["stats"].items()})
             record.update({"adjusted_" + key: design.get("adjusted_stats", {}).get(key)
                            for key in design["stats"]})
-            for name in ("first_divergence", "first_match", "changes"):
+            for platform, amounts in row["platforms"].items():
+                for name, field in (("baseline", "before"), ("variant", "after"), ("delta", "delta")):
+                    record[name + "_profit_" + platform] = amounts[field]
+            for name in ("first_divergence", "first_match", "first_payment", "changes"):
                 record[name] = json.dumps(row[name]) if row[name] else ""
             movement = data["sources"].get(row["run_id"], {}).get("first_reposition")
             record["first_reposition"] = json.dumps(movement) if movement else ""
@@ -241,7 +267,7 @@ def _csv_rows(data):
 def export_csv(data):
     buffer = StringIO(newline="")
     rows = list(_csv_rows(data))
-    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
+    writer = csv.DictWriter(buffer, fieldnames=dict.fromkeys(k for row in rows for k in row))
     writer.writeheader()
     writer.writerows(rows)
     return buffer.getvalue()
@@ -249,6 +275,8 @@ def export_csv(data):
 
 def export_html(data, url):
     def cell(value):
+        if isinstance(value, float):
+            return "0.0000" if abs(value) < 1e-9 else f"{value:.8f}".rstrip("0").rstrip(".")
         return "—" if value is None else escape(str(value))
 
     def details(name, value):
@@ -312,6 +340,11 @@ times. OP uses each run’s evaluation cutoff. Repositioning cost is reported se
                 initial = "changed" if row["fleet_changed"] else "unchanged"
                 delta = row["delta"]
                 html.append(f'Initial fleet {initial} · Δ assigned {delta["assigned"]} · Δ expired {delta["expired"]}')
+                payment = row["first_payment"]
+                if payment:
+                    title = f'First changed payment · Batch {payment["batch"]} · {payment["label"]}'
+                    html.append(" · " + replay(row, row["run_id"], title, payment["batch"], 4, payment["parcel_id"]))
+                    html.append(f' · {cell(payment["before"])} → {cell(payment["after"])}')
                 if design["factor"] == "reposition":
                     html.append(f' · Empty travel {delta["reposition_km"]} km · Cost {delta["reposition_cost"]}'
                                 f' · Δ OP less cost {cell(delta["profit_less_reposition"])}')
@@ -319,6 +352,11 @@ times. OP uses each run’s evaluation cutoff. Repositioning cost is reported se
                 if first:
                     html.append(" · " + replay(row, row["run_id"], f'First move · batch {first["frame"]}',
                                                first["frame"], 4))
+                html.append('<table><tr><th>Platform</th><th>Baseline OP</th><th>Variant OP</th><th>Δ OP</th></tr>')
+                for platform, amounts in row["platforms"].items():
+                    html.append(f'<tr><td>{cell(platform)}</td><td>{cell(amounts["before"])}</td>'
+                                f'<td>{cell(amounts["after"])}</td><td>{cell(amounts["delta"])}</td></tr>')
+                html.append("</table>")
             html.append(details("Effective changes and evidence", row) + "</td></tr>")
         html.append("</table></div>")
         if "adjusted_stats" in design:

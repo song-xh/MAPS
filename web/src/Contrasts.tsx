@@ -21,14 +21,15 @@ const factors: Record<string, string> = {
   model: 'Checkpoint',
   'params.max_detour_km': 'Maximum detour (km)',
 }
-const number = (value: number | null, signed = false) =>
-  value == null
-    ? '—'
-    : value.toLocaleString('en-US', {
-        minimumFractionDigits: 4,
-        maximumFractionDigits: 4,
-        signDisplay: signed ? 'exceptZero' : 'auto',
-      })
+const visible = (v: number) => (Math.abs(v) <= 1e-9 ? 0 : v)
+function number(value: number | null, signed = false, digits = 4) {
+  if (value == null) return '—'
+  return visible(value).toLocaleString('en-US', {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: Math.abs(value) < 0.0001 ? 9 : digits,
+    signDisplay: signed ? 'exceptZero' : 'auto',
+  })
+}
 const clock = (seconds: number) =>
   [seconds / 3600, (seconds / 60) % 60, seconds % 60]
     .map((value) => String(Math.floor(value)).padStart(2, '0'))
@@ -50,9 +51,9 @@ function change(design: Dict) {
   return name + ' · ' + setting(key, design.before) + ' → ' + setting(key, design.after)
 }
 
-function Gap({ value }: { value: number | null }) {
-  const color = value == null || Math.abs(value) < 1e-9 ? '' : value > 0 ? 'an-ok' : 'an-warn'
-  return <strong className={color}>{number(value, true)}</strong>
+function Gap({ value, digits }: { value: number | null; digits?: number }) {
+  const color = value == null || !visible(value) ? '' : value > 0 ? 'an-ok' : 'an-warn'
+  return <strong className={color}>{number(value, true, digits)}</strong>
 }
 
 function Summary({ data, active, select }: { data: Dict; active: string; select: (id: string) => void }) {
@@ -162,7 +163,7 @@ function SeedTable({ data, design, row, select }: Pair & { select: (seed: number
             {design.rows.map((r: Dict) => {
               const base = data.sources[r.baseline_id]
               const trial = data.sources[r.run_id]
-              const gap = r.delta?.profit
+              const gap = visible(r.delta?.profit ?? 0)
               return (
                 <tr key={r.seed} className={r.seed === row.seed ? 'ct-active' : ''}>
                   <td>
@@ -262,6 +263,7 @@ function Evidence({ data, design, row }: Pair) {
   const base = data.sources[row.baseline_id]
   const trial = data.sources[row.run_id]
   const first = trial?.first_reposition
+  const payment = row.first_payment
   return (
     <section className="an-card">
       <div className="an-between an-heading">
@@ -274,6 +276,51 @@ function Evidence({ data, design, row }: Pair) {
       </div>
       <div className="ct-grid">
         <div>
+          {row.delta && (
+            <div className="an-scroll">
+              <table aria-label="Operating profit by platform">
+                <thead>
+                  <tr>
+                    <th>Platform</th>
+                    <th>Baseline OP</th>
+                    <th>Variant OP</th>
+                    <th>Δ OP</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries<Dict>(row.platforms).map(([platform, amounts]) => (
+                    <tr key={platform}>
+                      <td>{platform}</td>
+                      <td>{number(amounts.before, false, 7)}</td>
+                      <td>{number(amounts.after, false, 7)}</td>
+                      <td>
+                        <Gap value={amounts.delta} digits={7} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {(payment || design.kind === 'Mechanism') && (
+            <div className="ct-fact">
+              <b>First changed payment</b>
+              {payment ? (
+                <a href={link(data, row.run_id, 'simulation', payment, 4)}>
+                  Batch {payment.batch} · {clock(payment.decision_time_s)} · {payment.label}{' '}
+                  <ArrowUpRight size={13} />
+                  <small>
+                    {payment.origin} pays {payment.serving[0]} {number(payment.before, false, 8)} →{' '}
+                    {payment.serving[1]} {number(payment.after, false, 8)}
+                  </small>
+                </a>
+              ) : row.replay_complete ? (
+                'None among shared cross-platform matches'
+              ) : (
+                'Unavailable'
+              )}
+            </div>
+          )}
           {['first_divergence', 'first_match'].map((key, i) => {
             const spot = row[key]
             return (
