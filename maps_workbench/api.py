@@ -24,6 +24,7 @@ from . import (
     mapping_templates,
     replay,
     runs,
+    study,
 )
 from .spec import ExperimentSpec, resolve
 from .storage import home
@@ -47,6 +48,7 @@ app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
 app.include_router(hub.router)
 app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
+app.include_router(study.router)
 history_api.register(app, home)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
 

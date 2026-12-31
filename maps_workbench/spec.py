@@ -71,9 +71,19 @@ class RunConfig(BaseModel):
     model: str | None = None
 
 
+class ResearchQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1)
+    factor: str = "Dispatch method"
+    scope: str = "All sampled pickups"
+    metric: str = "Operating profit"
+    controls: str = "Same orders, initial fleet and seed"
+
+
 class ExperimentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(default="Platform evaluation", min_length=1)
+    question: ResearchQuestion | None = None
     scenario: ScenarioConfig = ScenarioConfig()
     profile: EvaluationProfile = EvaluationProfile()
     algorithms: list[str] = Field(default=["greedy"], min_length=1)

@@ -1,0 +1,168 @@
+"""Research questions, explicit replay references and method selection."""
+
+import json
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+
+from . import replay, runs
+from .spec import TARGET, ResearchQuestion
+from .storage import database, home, timestamp
+
+router = APIRouter(prefix="/api")
+
+
+def group_key(run):
+    settings = run["settings"]
+    mode = settings["mode"]
+    mechanism = settings["cross_mechanism"]
+    return (mode, settings["primary_platform"] if mode == TARGET else None,
+            "pool-random-fixed" if mechanism == "pool-random" else mechanism)
+
+
+def select_runs(experiment, seed, pins=None):
+    """Keep method order, favouring a successful attempt over a newer failure."""
+    chosen = {}
+    pins = pins or {}
+    for run in experiment["runs"]:
+        if run["seed"] != seed:
+            continue
+        method = run["algorithm"]
+        if method in pins and run["id"] != pins[method]:
+            continue
+        if run["status"] == "succeeded" or chosen.get(method, {}).get("status") != "succeeded":
+            chosen[method] = run
+    if pins.keys() - chosen.keys():
+        raise ValueError("The selected attempt is unavailable for this method and seed.")
+    order = experiment.get("spec", {}).get("algorithms", chosen)
+    return [chosen[m] for m in order if m in chosen]
+
+
+def input_differences(root, runs, records=None):
+    """Check the observed starting conditions of one seed, including old replays."""
+    if len(runs) < 2:
+        return []
+    differences = []
+    for key in ("seed", "dataset", "dataset_version", "network", "network_version", "window_start",
+                "window_end", "step_size_s", "deadline_s", "service_radius_km", "sharing_rate",
+                "vehicle_capacity", "speed_kmh", "partition_seed", "allocation", "sources", "split"):
+        if any(r["settings"].get(key) != runs[0]["settings"].get(key) for r in runs[1:]):
+            differences.append(f"Different {key.replace('_', ' ')}")
+    if records is None:
+        from .frame_index import read_run
+
+        records = [read_run(root, run, initial_only=True) for run in runs]
+    if not all(r.catalog for r in records):
+        differences.append("Order catalog unavailable")
+    elif any(r.catalog != records[0].catalog for r in records[1:]):
+        differences.append("Different sampled orders")
+    if not all(r.initial for r in records):
+        differences.append("Initial fleet unavailable")
+    elif any(r.initial != records[0].initial for r in records[1:]):
+        differences.append("Different initial fleets")
+    return differences
+
+
+def _preset(key):
+    exp = next((p for p in replay.presets() if p["id"] == key), None)
+    if not exp:
+        raise ValueError("Unknown preset")
+    for run in exp["runs"]:
+        _, source = replay._source(run["id"])
+        for field in ("dataset", "split", "primary_platform"):
+            run["settings"][field] = source["meta"][field]
+    return exp
+
+
+def _experiment(root, key):
+    return _preset(key) if key.startswith("preset:") else runs.get_experiment(root, key)
+
+
+def _read_view(row, exp):
+    if not row or row["experiment_id"] != exp["id"]:
+        raise ValueError("Saved evidence is unavailable for this experiment.")
+    contents = json.loads(row["contents"])
+    visible = {r["id"] for r in exp["runs"]}
+    return {"id": row["id"], "created_at": row["created_at"], "experiment_id": exp["id"], **contents,
+            "missing_runs": [key for key in contents["run_ids"] if key not in visible]}
+
+
+def experiment_for(root: Path, run_id: str, view: str | None = None):
+    key = (run_id.rsplit(":", 1)[0] if run_id.startswith("preset:")
+           else runs.get_run(root, run_id)["experiment_id"])
+    exp = _experiment(root, key)
+    exp["question"] = exp.get("spec", {}).get("question")
+    if view:
+        with database(root) as db:
+            saved = _read_view(db.execute("SELECT * FROM research_views WHERE id=?", (view,)).fetchone(), exp)
+        exp["runs"] = [r for r in exp["runs"] if r["id"] in saved["run_ids"]]
+        exp.update(question=saved["question"], missing_runs=saved["missing_runs"], view=saved)
+    if not any(r["id"] == run_id for r in exp["runs"]):
+        raise ValueError("This run is unavailable in the selected evidence.")
+    return exp
+
+
+@router.put("/experiments/{key}/question")
+def edit_question(key: str, question: ResearchQuestion):
+    root = home()
+    with database(root) as db:
+        updated = db.execute("""UPDATE experiments SET spec=json_set(spec,'$.question',json(?))
+            WHERE id=? AND id IN (SELECT experiment_id FROM visible_runs)""",
+            (question.model_dump_json(), key))
+        if not updated.rowcount:
+            raise ValueError("Experiment not found")
+    return runs.get_experiment(root, key)
+
+
+class ViewRequest(BaseModel):
+    title: str = Field(min_length=1)
+    notes: str = ""
+    run_id: str
+    tab: Literal["simulation", "analysis", "compare", "profit"] = "simulation"
+    replay: dict = {}
+    profit: dict = {}
+    pins: dict[str, str] = {}
+    view: str | None = None
+
+
+@router.post("/experiments/{key}/views", status_code=201)
+def save_view(key: str, body: ViewRequest):
+    root = home()
+    exp = experiment_for(root, body.run_id, body.view)
+    if exp["id"] != key:
+        raise ValueError("Run and experiment do not match")
+    current = next(r for r in exp["runs"] if r["id"] == body.run_id)
+    pins = {**body.pins, current["algorithm"]: current["id"]}
+    selected = [r for seed in dict.fromkeys(r["seed"] for r in exp["runs"])
+                for r in select_runs(exp, seed, pins if seed == current["seed"] else None)]
+    contents = {**body.model_dump(exclude={"view", "pins"}), "question": exp["question"],
+                "run_ids": [r["id"] for r in selected],
+                "attempts": [{"id": r["id"], "method": r["algorithm"], "seed": r["seed"],
+                              "status": r["status"], "frames": r["frames"]} for r in selected]}
+    key_id = uuid4().hex
+    with database(root) as db:
+        db.execute("INSERT INTO research_views VALUES (?,?,?,?)",
+                   (key_id, key, timestamp(), json.dumps(contents)))
+    return get_view(key_id)
+
+
+@router.get("/views/{view_id}")
+def get_view(view_id: str):
+    root = home()
+    with database(root) as db:
+        row = db.execute("SELECT * FROM research_views WHERE id=?", (view_id,)).fetchone()
+    if not row:
+        raise ValueError("Saved evidence not found")
+    return _read_view(row, _experiment(root, row["experiment_id"]))
+
+
+@router.get("/experiments/{key}/views")
+def views(key: str):
+    root = home()
+    exp = _experiment(root, key)
+    with database(root) as db:
+        return [_read_view(row, exp) for row in db.execute(
+            "SELECT * FROM research_views WHERE experiment_id=? ORDER BY rowid DESC", (key,))]

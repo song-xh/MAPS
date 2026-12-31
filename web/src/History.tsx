@@ -11,6 +11,7 @@ type TrashItem = {
   name: string
   experiment_hidden: boolean
   deleted_at: string
+  views?: string[]
   runs: Pick<Run, 'id' | 'algorithm' | 'seed' | 'status'>[]
 }
 
@@ -115,7 +116,8 @@ function request(change: Change) {
         title: 'Delete permanently?',
         note:
           subject +
-          ' and its saved results, logs and replay files will be erased. This cannot be undone. Datasets and networks are kept.',
+          ' and its saved results, logs and replay files will be erased. This cannot be undone. Datasets and networks are kept.' +
+          (item.views?.length ? ' Saved findings losing evidence: ' + item.views.join(', ') : ''),
         submit: 'Delete permanently',
         send: () => api(path + '/purge?confirm=true', { method: 'DELETE' }),
       }

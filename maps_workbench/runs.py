@@ -38,6 +38,9 @@ def initialize(root: Path) -> None:
                 cancel_requested INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS run_status ON runs(status);
             CREATE INDEX IF NOT EXISTS run_experiment ON runs(experiment_id);
+            CREATE TABLE IF NOT EXISTS research_views (
+                id TEXT PRIMARY KEY, experiment_id TEXT, created_at TEXT, contents TEXT);
+            CREATE INDEX IF NOT EXISTS views_by_experiment ON research_views(experiment_id);
             CREATE TABLE IF NOT EXISTS history_trash (
                 run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, item_id TEXT NOT NULL, deleted_at TEXT NOT NULL);
             CREATE VIEW IF NOT EXISTS visible_runs AS
@@ -216,7 +219,15 @@ def list_trash(root: Path) -> list[dict]:
                 "experiment_hidden": bool(row["experiment_hidden"]),
             })
             item["runs"].append({key: row[key] for key in ("id", "status", "algorithm", "seed")})
-    return list(entries.values())
+        references = {}
+        for row in db.execute("""
+                SELECT DISTINCT t.item_id, v.id, json_extract(v.contents, '$.title') AS title
+                FROM research_views v, json_each(v.contents, '$.run_ids') AS r
+                JOIN history_trash t ON t.run_id = r.value"""):
+            references.setdefault(row["item_id"], []).append(row["title"])
+        for key, titles in references.items():
+            entries[key]["views"] = titles
+        return list(entries.values())
 
 
 def restore(root: Path, kind: str, key: str) -> dict:
@@ -246,6 +257,7 @@ def purge(root: Path, kind: str, key: str, confirm: bool) -> dict:
         # The frozen checkpoint is shared by live and individually trashed runs.
         if not db.execute("SELECT 1 FROM runs WHERE experiment_id=?", (experiment,)).fetchone():
             db.execute("DELETE FROM experiments WHERE id=?", (experiment,))
+            db.execute("DELETE FROM research_views WHERE experiment_id=?", (experiment,))
             paths.append(root / "experiments" / experiment)
         for path in paths:
             if path.exists():
