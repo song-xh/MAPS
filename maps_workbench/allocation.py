@@ -22,15 +22,22 @@ def plan(dataset, scenario):
     if (scenario.window_start < dataset["window_start"] or scenario.window_end > dataset["window_end"]):
         raise ValueError(f"Choose arrivals within {dataset['window_start']}–{dataset['window_end']}.")
     owners = {platform: name for name, platform in dataset["platform_map"].items()}
+    daily = dataset["schema"] == "mapped-parcel-v2"
     platforms = {f"P{i + 1}" for i in range(scenario.platforms)}
-    sources = scenario.sources or owners
-    if set(sources) != platforms or not set(sources.values()) <= set(owners.values()):
+    defaults = dataset["default_sources"][scenario.split] if daily else owners
+    sources = scenario.sources or defaults
+    available = dataset["sources"] if daily else owners.values()
+    if set(sources) != platforms or not set(sources.values()) <= set(available):
         raise ValueError("Select one available source for each platform.")
     if not scenario.weights.keys() <= platforms:
         raise ValueError("Supply shares only for the selected platforms.")
-    if scenario.allocation != "weighted" and (sources != owners or scenario.weights):
+    allocation = scenario.allocation
+    if daily and not allocation:
+        allocation = "original" if 2 <= len(owners) <= 16 else "weighted"
+    if allocation != "weighted" and (set(owners) != platforms or scenario.weights or not daily and sources != owners):
         raise ValueError("Choose weighted allocation to change original order ownership.")
-    return dict(scenario.model_dump(), sources=sources, dataset_path=dataset["path"])
+    return dict(scenario.model_dump(), sources=sources, dataset_path=dataset["path"],
+                allocation=allocation, dataset_schema=dataset["schema"], platform_sources=dataset["platform_map"])
 
 
 def _groups(settings):
@@ -58,18 +65,25 @@ def _sizes(total, shares):
 
 
 @lru_cache(maxsize=32)
-def _day(path, source, platforms, shares, seed):
+def _day(path, owners, platforms, shares, seed):
     table = pq.read_table(path, columns=["source_platform", "parcel_type", "arrival_time_s"])
-    eligible = table["source_platform"].to_numpy() == source
     arrivals = table["arrival_time_s"].to_numpy()
     kinds = table["parcel_type"].to_numpy()
+    origins = table["source_platform"].to_numpy() if owners else None
     groups = {}
     for number, kind in enumerate(("pickup", "dropoff")):
-        indices = np.flatnonzero(eligible & (kinds == kind))
-        if len(platforms) > 1:
-            np.random.default_rng([seed, number]).shuffle(indices)
-        sizes = _sizes(len(indices), shares)
-        for platform, rows in zip(platforms, np.split(indices, np.cumsum(sizes)[:-1])):
+        eligible = kinds == kind
+        if shares is None:
+            partitions = [np.flatnonzero(eligible & (origins == name)) for name in owners]
+        else:
+            if owners:
+                eligible &= origins == owners[0]
+            indices = np.flatnonzero(eligible)
+            if len(platforms) > 1:
+                np.random.default_rng([seed, number]).shuffle(indices)
+            sizes = _sizes(len(indices), shares)
+            partitions = np.split(indices, np.cumsum(sizes)[:-1])
+        for platform, rows in zip(platforms, partitions, strict=True):
             rows = rows[np.argsort(arrivals[rows], kind="stable")]
             groups[platform, kind] = (arrivals[rows], rows)
     return groups
@@ -77,9 +91,18 @@ def _day(path, source, platforms, shares, seed):
 
 def _windows(settings):
     start, end = window(settings["window_start"], settings["window_end"])
+    original = {p: name for name, p in settings["platform_sources"].items()}
     for source, platforms, shares in _groups(settings):
-        path = settings["dataset_path"]
-        day = _day(path, source, platforms, shares, settings["partition_seed"])
+        path = Path(settings["dataset_path"])
+        if settings["dataset_schema"] == "mapped-parcel-v2":
+            path = path / f"{source}.parquet"
+            owners = ()
+            if settings["allocation"] == "original":
+                owners = tuple(original[p] for p in platforms)
+                shares = None
+        else:
+            owners = (source,)
+        day = _day(path, owners, platforms, shares, settings["partition_seed"])
         for (platform, kind), (times, indices) in day.items():
             lower, upper = np.searchsorted(times, [start, end])
             yield path, platform, kind, len(times), indices[lower:upper]

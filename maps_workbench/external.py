@@ -44,6 +44,13 @@ def window(start: str, end: str) -> tuple[int, int]:
 
 def available_orders(dataset: dict, start: str, end: str) -> dict:
     """Count selectable orders before sampling, without loading a road or a fleet."""
+    if dataset.get("schema") == "mapped-parcel-v2":
+        from .allocation import counts, plan
+        from .spec import ScenarioConfig
+
+        scenario = ScenarioConfig(dataset=dataset["id"], network=dataset["network"], platforms=dataset["platforms"],
+                                  window_start=start, window_end=end)
+        return counts(plan(dataset, scenario))["available"]
     lower, upper = window(start, end)
     if start < dataset["window_start"] or end > dataset["window_end"]:
         raise ValueError(f"Choose arrivals within {dataset['window_start']}–{dataset['window_end']}.")
@@ -125,12 +132,13 @@ def prepare_external(settings: dict):
     """Load the validated pair, sample per platform and initialize the shared fleet."""
     path = Path(settings["dataset_path"]).resolve()
     network = Path(settings["network_path"]).resolve()
-    metadata = json.loads(pq.read_schema(path).metadata[b"maps"])
+    source = path / f"{settings['sources']['P1']}.parquet" if path.is_dir() else path
+    metadata = json.loads(pq.read_schema(source).metadata[b"maps"])
     if network != Path(metadata["network_path"]):
         raise ValueError("Orders were matched to a different network. Reimport them for this network.")
     if settings.get("split", "test") != "test":
         raise ValueError("Imported orders are available for the test split only")
-    platforms = int(settings.get("platforms", metadata["platforms"]))
+    platforms = int(settings.get("platforms") or metadata["platforms"])
     if not settings.get("allocation") and platforms != metadata["platforms"]:
         raise ValueError(f"These orders require {platforms} platforms")
     first, last = window(metadata["window_start"], metadata["window_end"])

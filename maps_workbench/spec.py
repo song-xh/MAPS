@@ -122,7 +122,6 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
         from .allocation import counts, plan
 
         settings.update(plan(dataset, scenario), network_path=network["path"],
-                        platform_sources=dataset["platform_map"],
                         timezone=dataset["timezone"], order_crs=dataset["crs"])
         preview = counts(settings)
         if preview["errors"]:
