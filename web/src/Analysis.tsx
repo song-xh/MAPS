@@ -22,7 +22,7 @@ import {
   VisualMapComponent,
 } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
-import { api, label, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
+import { api, label, methodLabel, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
 import { platformColor } from './platforms'
 import { openBatch, openProfit, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
@@ -59,7 +59,7 @@ const decisionTime = (t: number) => (t % 60 ? clock(t) : clock(t).slice(0, 5))
 const shortId = (id: string) => (id.startsWith('preset:') ? id.split(':')[1] + ' preset' : id.slice(0, 8))
 const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
   [
-    label(run.algorithm),
+    methodLabel(run),
     'Seed ' + run.seed,
     shortId(run.id),
     filters.platform || profile.primary_platform || 'All platforms',
@@ -1125,9 +1125,9 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
             Run overview
           </button>
           <button aria-pressed={compare} onClick={() => setCompare(true)}>
-            Compare runs <span aria-hidden="true">{experiment.runs.length}</span>
+            {run.settings.variant_id ? 'Compare variants' : 'Compare runs'} <span aria-hidden="true">{experiment.runs.length}</span>
           </button>
-          <button onClick={() => openProfit(run.id)}>Explain OP gap</button>
+          <button onClick={() => openProfit(run.id)}>{run.settings.variant_id ? 'View ledger' : 'Explain OP gap'}</button>
         </div>
         <div className="an-window">
           {profile.dataset_name && (
@@ -1176,7 +1176,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
                 {!compare && (partial || f.platform || f.region || f.parcel_type)
                   ? 'Filtered run'
                   : 'Full run'}{' '}
-                · {label(run.algorithm)} · Seed {run.seed}
+                · {methodLabel(run)} · Seed {run.seed}
                 <br />
                 Includes the full comparison.
               </p>

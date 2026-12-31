@@ -44,6 +44,15 @@ export const methods: Record<string, string> = {
   mixed: 'Mixed policies',
 }
 export const label = (method: string) => methods[method] ?? method
+type Method = {
+  algorithm: string
+  settings?: Dict
+  variant_id?: string | null
+  variant_name?: string | null
+}
+export const methodKey = (m: Method): string => m.variant_id ?? m.settings?.variant_id ?? m.algorithm
+export const methodLabel = (m: Method): string =>
+  m.variant_name ?? m.settings?.variant_name ?? label(m.algorithm)
 export const mechanismNames: Record<string, string> = {
   'regional-fixed': 'Regional fixed payment',
   'pool-random-fixed': 'Random pool · fixed payment',

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ArrowLeft, RotateCcw, Trash2 } from 'lucide-react'
-import { api, label, post, shortDate, type Experiment, type Run } from './api'
+import { api, methodLabel, post, shortDate, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading, Status } from './ui'
 import './history.css'
 
@@ -13,7 +13,7 @@ type TrashItem = {
   deleted_at: string
   views?: string[]
   probe_count: number
-  runs: Pick<Run, 'id' | 'algorithm' | 'seed' | 'status'>[]
+  runs: (Pick<Run, 'id' | 'algorithm' | 'seed' | 'status'> & { variant_name?: string })[]
 }
 
 export type Change =
@@ -42,7 +42,7 @@ export function useHistorySync() {
   }, [client])
 }
 
-const runName = (r: Pick<Run, 'algorithm' | 'seed'>) => label(r.algorithm) + ' · Seed ' + r.seed
+const runName = (r: Pick<Run, 'algorithm' | 'seed'>) => methodLabel(r) + ' · Seed ' + r.seed
 const runCount = (n: number) => n + (n === 1 ? ' run' : ' runs')
 
 function request(change: Change) {

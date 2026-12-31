@@ -18,6 +18,7 @@ from . import (
     algorithms,
     analysis,
     assets,
+    contrasts,
     history_api,
     hub,
     import_jobs,
@@ -51,6 +52,7 @@ app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
 app.include_router(hub.router)
 app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
+app.include_router(contrasts.router)
 app.include_router(study.router)
 app.include_router(probes.router)
 app.include_router(trajectory.router)

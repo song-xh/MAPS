@@ -132,8 +132,8 @@ tr:hover{{background:#f5f8fe}}summary{{cursor:pointer;margin-top:20px;color:#184
 table{{table-layout:fixed;font-size:9px}}}}</style><body>
 <header><h1>{title}</h1><p>Operating profit · Seed {data["seed"]} · {_cell(data["registry"]["profit"]["version"])}
  · <a href="{escape(link)}">Reopen this comparison</a></p></header>"""]
-    if data["sources"][0].get("variant_name"):
-        html.append(f'<h2>Condition · {_cell(data["sources"][0]["variant_name"])}</h2>')
+    if data.get("variant_name"):
+        html.append(f'<h2>Condition · {_cell(data["variant_name"])}</h2>')
     if data["question"]:
         html.append(f'<h2>{_cell(data["question"].get("text"))}</h2>')
     if data["notes"]:

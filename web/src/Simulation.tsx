@@ -23,7 +23,7 @@ import {
   Warehouse,
   X,
 } from 'lucide-react'
-import { active, label, api, paymentName, type Dict, type Experiment, type Run } from './api'
+import { active, methodKey, methodLabel, api, paymentName, type Dict, type Experiment, type Run } from './api'
 import { platformColor } from './platforms'
 import { Button, ErrorNotice, Loading } from './ui'
 import SimulationMap, { parcelCourier, type Entity } from './simulationMap'
@@ -245,8 +245,8 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
               Map method
               <select aria-label="Map method" value={run.id} onChange={(e) => onMap(e.target.value)}>
                 {(comparison?.methods ?? experiment.runs.filter((r) => r.seed === run.seed)).map((m) => (
-                  <option key={m.id || m.algorithm} value={m.id ?? ''} disabled={!m.id}>
-                    {label(m.algorithm)}
+                  <option key={m.id || methodKey(m)} value={m.id ?? ''} disabled={!m.id}>
+                    {methodLabel(m)}
                     {m.status === 'succeeded' ? '' : ' · ' + m.status}
                   </option>
                 ))}
@@ -265,7 +265,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
             )}
             {frameNo && (!archive || comparison) && (
               <button onClick={() => openProfit(run.id, frameNo, parcel)}>
-                Explain OP gap <ArrowRight />
+                {run.settings.variant_id ? 'View ledger' : 'Explain OP gap'} <ArrowRight />
               </button>
             )}
           </div>
@@ -284,7 +284,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
           ) : !frameNo || !published || !count ? (
             <div className="sim-placeholder">
               <b>
-                {label(run.algorithm)} · {status(mapCell?.state ?? run.status)}
+                {methodLabel(run)} · {status(mapCell?.state ?? run.status)}
               </b>
               <p>
                 {!count && published ? 'No replay blocks are available.' : mapMethod?.message || run.message}
@@ -784,6 +784,12 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
   const listed = new Set(rows.map((r) => r.entity.id))
   for (const e of frame.events ?? []) {
     if (e.stage !== stageKeys[stage]) continue
+    if (e.type === 'reposition')
+      rows.push({
+        entity: { kind: 'courier', id: e.vehicle_id },
+        title: e.vehicle_id,
+        note: 'Reposition → ' + e.target_region,
+      })
     if (e.type === 'lifecycle' && !listed.has(e.parcel_id)) parcel(e.parcel_id, words(e.to_status))
     if (e.type === 'dynamics' && !e.parcel_id && e.vehicle_id)
       rows.push({
@@ -821,6 +827,7 @@ function Inspector(props: InspectorProps) {
   const highlighted = rows.filter((row) => row.highlight).length
   const id = selected?.id ?? ''
   const courier = world.vehicles[id]
+  const move = stage === 4 && frame.events?.find((e: Dict) => e.type === 'reposition' && e.vehicle_id === id)
   const station = selected?.kind === 'station' && shared.geography.stations.find((s: Dict) => s.id === id)
   const platform = metrics.platform_archive?.[id]
   const previous = frame.prior_metrics.platform_archive?.[id]
@@ -876,6 +883,20 @@ function Inspector(props: InspectorProps) {
                 Position: courier.point.map((n: number) => n.toFixed(5)).join(', '),
               }}
             />
+            {move && (
+              <>
+                <h4>Idle repositioning</h4>
+                <Facts
+                  items={{
+                    'Demand region': move.target_region,
+                    'Target node': move.target_node,
+                    'Empty travel': money(move.distance_km, 4) + ' km',
+                    'Travel cost': money(move.cost_amount, 4),
+                  }}
+                />
+                <p>Movement in this batch. Travel cost is tracked separately from OP.</p>
+              </>
+            )}
             {courier.route.length > 0 && (
               <details>
                 <summary>Route</summary>

@@ -13,7 +13,7 @@ import {
   Pause,
   Search,
 } from 'lucide-react'
-import { api, label, paymentName, type Dict } from './api'
+import { api, methodLabel, methodKey, paymentName, type Dict } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import './simulationBatch.css'
 
@@ -26,6 +26,8 @@ export const words = (s?: string) => s?.replaceAll('_', ' ') ?? '—'
 type Attempt = { id: string; status: string; message: string; frames: number }
 export type Method = Attempt & {
   algorithm: string
+  variant_id?: string | null
+  variant_name?: string | null
   mechanism: string
   group: string
   baseline: string
@@ -344,8 +346,8 @@ export function Matrix(props: MatrixProps) {
               </>
             )}
             {methods.map((m) => (
-              <p key={m.algorithm}>
-                <strong>{label(m.algorithm)}</strong> · {m.status} · {m.frames} frames · {m.coverage} coverage
+              <p key={methodKey(m)}>
+                <strong>{methodLabel(m)}</strong> · {m.status} · {m.frames} frames · {m.coverage} coverage
                 · {paymentName(m.mechanism)}
                 <br />
                 {m.message}
@@ -370,7 +372,7 @@ export function Matrix(props: MatrixProps) {
         <>
           {(unavailable.length > 0 || warnings.length > 0) && (
             <div className="pool-warning">
-              {[...unavailable.map((m) => label(m.algorithm) + ' · ' + m.message), ...warnings].join(' · ')}
+              {[...unavailable.map((m) => methodLabel(m) + ' · ' + m.message), ...warnings].join(' · ')}
             </div>
           )}
           <div className="pool-grid" ref={table} style={{ height: height ? height - 48 : undefined }}>
@@ -396,17 +398,17 @@ export function Matrix(props: MatrixProps) {
                     </select>
                   </th>
                   {methods.map((m, i) => (
-                    <th scope="col" key={m.algorithm} data-map={m.id === runId}>
+                    <th scope="col" key={methodKey(m)} data-map={m.id === runId}>
                       <button
                         disabled={!m.id}
                         aria-pressed={m.id === runId}
-                        aria-label={'Map ' + label(m.algorithm)}
+                        aria-label={'Map ' + methodLabel(m)}
                         onClick={() => onMap(m.id)}
                         title={m.group + ' · ' + m.message}
                       >
-                        <b>{label(m.algorithm)}</b>
+                        <b>{methodLabel(m)}</b>
                         {m.id === runId && <Map />}
-                        {(baselines?.[m.group] ?? m.baseline) === m.algorithm && <em>Base</em>}
+                        {(baselines?.[m.group] ?? m.baseline) === methodKey(m) && <em>Base</em>}
                         <span>
                           {moment?.cells[i]?.batch == null
                             ? status(moment?.cells[i]?.state ?? m.status)
@@ -436,7 +438,7 @@ export function Matrix(props: MatrixProps) {
                       </button>
                     </th>
                     {row.cells.map((cell, i) => (
-                      <td key={methods[i].algorithm}>
+                      <td key={methodKey(methods[i])}>
                         <button onClick={() => onPick(row.parcel_id)}>
                           <Entry cell={cell} stage={stage} parcel={row.parcel} />
                         </button>

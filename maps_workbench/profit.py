@@ -86,11 +86,10 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
         experiment["runs"] = [r for r in experiment["runs"] if r["id"] in selection]
     current = next(r for r in experiment["runs"] if r["id"] == key)
     seed = current["seed"]
-    if current["settings"].get("variant_id") and selection:
-        pins = {k: v for k, v in (pins or {}).items() if v in selection}
-    selected = analysis.run_samples(experiment, current, pins)
+    selected, references = analysis.run_samples(experiment, current, pins)
     groups = analysis.comparison(experiment, root, baselines, selected)
     runs = [r for r in selected if r["seed"] == seed]
+    trajectories = [r for r in references if r["seed"] == seed]
     succeeded = [r for r in runs if r["status"] == "succeeded"]
     if not succeeded:
         raise ValueError("This seed has no completed runs to analyse.")
@@ -107,12 +106,12 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
         raise ValueError("Choose a nonempty interval of decision frames inside the evaluation window.")
     divergences = set()
     if filters["divergent"]:
-        divergences = {pid for row in trajectory.navigator(root, runs)["timeline"] for pid in row["divergences"]}
+        divergences = {pid for row in trajectory.navigator(root, trajectories)["timeline"] for pid in row["divergences"]}
     options, parcels, size = _cohort(facts, filters, divergences)
     decisions = []
     if focus and focus.get("batch") and focus.get("parcel") in parcels:
         second = first + (focus["batch"] - 1) * step
-        decisions = trajectory.pool_evidence(root, experiment, runs, second, focus["parcel"])
+        decisions = trajectory.pool_evidence(root, experiment, trajectories, second, focus["parcel"])
     if filters["platform"] and filters["platform"] not in options["platform"]:
         raise ValueError("This platform is outside the evaluation scope.")
     restricted = any(filters[k] for k in ("region", "parcel_type", "status", "divergent"))
@@ -138,7 +137,8 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
                 "missing_methods": [a for a in spec.get("algorithms", []) if a not in {r["algorithm"] for r in runs}],
                 "registry": analysis.metric_registry(current["settings"]["mode"]), "groups": groups,
                 "options": options, "filters": filters, "restricted": restricted, "parcels": parcels, "sample_size": size,
-                "sources": [_source(root, r) for r in selected],
+                "sources": [_source(root, r) for r in references],
+                "variant_name": current["settings"].get("variant_name"),
                 "window": {"first_s": first, "limit_s": limit, "step_s": step}}
 
 

@@ -23,7 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { api, active, post, label, shortDate, modes, type Dict, type Experiment, type Run } from './api'
+import { api, active, post, label, methodKey, methodLabel, shortDate, modes, type Dict, type Experiment, type Run } from './api'
 import { Button, Loading, Status, ErrorNotice } from './ui'
 import { HistoryDialog, type Change } from './History'
 import { ResearchBar } from './Research'
@@ -33,6 +33,7 @@ const Profit = lazy(() => import('./Profit'))
 const Simulation = lazy(() => import('./Simulation'))
 const Probe = lazy(() => import('./Probe'))
 const Analysis = lazy(() => import('./Analysis'))
+const Contrasts = lazy(() => import('./Contrasts'))
 
 export function NetworkPreview({ data, dark = false }: { data: Dict; dark?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -161,7 +162,7 @@ function latest(e: Experiment) {
 function overall(e: Experiment) {
   if (e.runs.some((r) => r.status === 'running')) return 'running'
   if (e.runs.some(active)) return 'queued'
-  const attempts = new Map(e.runs.map((r) => [r.algorithm + '#' + r.seed, r.status]))
+  const attempts = new Map(e.runs.map((r) => [methodKey(r) + '#' + r.seed, r.status]))
   const states = new Set(attempts.values())
   return ['failed', 'cancelled'].find((s) => states.has(s)) ?? 'succeeded'
 }
@@ -199,7 +200,7 @@ export function Experiments({
             e.spec?.question?.text,
             e.id,
             e.spec?.scenario?.dataset,
-            ...e.runs.map((r) => [label(r.algorithm), r.id, r.seed].join(' ')),
+            ...e.runs.map((r) => [label(r.algorithm), methodLabel(r), r.id, r.seed].join(' ')),
           ]
             .join(' ')
             .toLowerCase()
@@ -250,6 +251,13 @@ export function Experiments({
       header: 'Methods',
       cell: ({ row }) => {
         const list = [...new Set(row.original.runs.map((r) => label(r.algorithm)))]
+        if (row.original.spec?.variants?.length)
+          return (
+            <span>
+              {list[0]}
+              <small>Baseline + {row.original.spec.variants.length} changes</small>
+            </span>
+          )
         return (
           <span title={list.join(', ')}>
             {list.slice(0, 2).join(', ')}
@@ -508,7 +516,7 @@ export function Experiments({
                           <div className="history-run" key={run.id}>
                             <button onClick={() => open(run.id)}>
                               <b>
-                                {label(run.algorithm)} · Seed {run.seed}
+                                {methodLabel(run)} · Seed {run.seed}
                               </b>
                               <small title={run.id}>
                                 #{run.id.slice(0, 8)} {run.repeat_of && '· Reproduction'}
@@ -609,7 +617,9 @@ export function RunPage({
   const [probePosition, setProbePosition] = useState<ProbePosition>()
   const inProfit = tab === 'profit'
   const inProbe = tab === 'probe'
-  const inAnalysis = tab === 'analysis' || tab === 'compare'
+  const controlled = !!exp.spec?.variants?.length
+  const inContrasts = controlled && (tab === 'contrasts' || tab === 'compare')
+  const inAnalysis = tab === 'analysis' || (tab === 'compare' && !controlled)
   function displayRun(id: string) {
     const next = exp.runs.find((r) => r.id === id)
     if (!next || id === run.id) return
@@ -617,7 +627,7 @@ export function RunPage({
       select(id, tab)
       return
     }
-    if (!inAnalysis && !inProfit && !inProbe) {
+    if (!inAnalysis && !inProfit && !inProbe && !inContrasts) {
       const current = stored('replay/' + run.id)
       if (current.position != null)
         sessionStorage.setItem('replay/' + id, JSON.stringify({ ...current, follow: false }))
@@ -633,8 +643,9 @@ export function RunPage({
       const pins = JSON.parse(query.get('pins') || '{}')
       for (const attempt of [run, next]) {
         if (attempt.seed !== next.seed) continue
-        const others = exp.runs.filter((r) => r.seed === attempt.seed && r.algorithm === attempt.algorithm)
-        if (others.length > 1) pins[attempt.algorithm] = attempt.id
+        const method = methodKey(attempt)
+        const others = exp.runs.filter((r) => r.seed === attempt.seed && methodKey(r) === method)
+        if (others.length > 1) pins[method] = attempt.id
       }
       if (Object.keys(pins).length) query.set('pins', JSON.stringify(pins))
     }
@@ -655,7 +666,7 @@ export function RunPage({
     mutationFn: (command: string) => post<Run>('/api/runs/' + run.id + '/' + command),
     onSuccess: async (r) => {
       await client.invalidateQueries({ queryKey: ['experiments'] })
-      select(r.id)
+      select(r.id, inContrasts ? 'contrasts' : 'simulation')
     },
   })
   return (
@@ -663,7 +674,7 @@ export function RunPage({
       <div className="run-head between">
         <div className="row">
           <div className="tabs">
-            <button aria-pressed={!inAnalysis && !inProfit && !inProbe} onClick={() => select(run.id)}>
+            <button aria-pressed={!inAnalysis && !inProfit && !inProbe && !inContrasts} onClick={() => select(run.id)}>
               <CirclePlay />
               Simulation
             </button>
@@ -671,19 +682,24 @@ export function RunPage({
               <GitFork />
               Probe
             </button>
+            {controlled && (
+              <button aria-pressed={inContrasts} onClick={() => select(run.id, 'contrasts')}>
+                Variants
+              </button>
+            )}
             <button aria-pressed={inAnalysis} onClick={() => select(run.id, 'analysis')}>
               <ChartNoAxesCombined />
               Analysis
             </button>
             <button aria-pressed={inProfit} onClick={() => select(run.id, 'profit')}>
-              OP gap
+              {controlled ? 'Ledger' : 'OP gap'}
             </button>
           </div>
           {inProbe && <small>Reference run</small>}
           <select aria-label="Displayed run" value={run.id} onChange={(e) => displayRun(e.target.value)}>
             {exp.runs.map((r, i) => (
               <option key={r.id} value={r.id}>
-                {label(r.algorithm)} · Seed {r.seed}
+                {methodLabel(r)} · Seed {r.seed}
                 {r.repeat_of ? ' · #' + (i + 1) : ''}
                 {r.status !== 'succeeded' ? ' · ' + r.status : ''}
               </option>
@@ -799,7 +815,9 @@ export function RunPage({
         <div className="panel empty">Results are available after a successful run.</div>
       ) : (
         <Suspense fallback={<Loading />}>
-          {inProbe ? (
+          {inContrasts ? (
+            <Contrasts key={run.id} experiment={exp} run={run} />
+          ) : inProbe ? (
             <Probe key={location.hash} experiment={exp} run={run} onPosition={setProbePosition} />
           ) : inProfit ? (
             <Profit key={run.id} experiment={exp} run={run} />
@@ -809,7 +827,7 @@ export function RunPage({
               run={run}
               onSelect={(id) => select(id, 'analysis')}
               compare={tab === 'compare'}
-              setCompare={(value) => select(run.id, value ? 'compare' : 'analysis')}
+              setCompare={(value) => select(run.id, value ? (controlled ? 'contrasts' : 'compare') : 'analysis')}
             />
           ) : (
             <Simulation

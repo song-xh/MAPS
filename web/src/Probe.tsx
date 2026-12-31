@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BookmarkCheck, GitFork, LoaderCircle, Plus, Save } from 'lucide-react'
-import { api, label, paymentName, post, shortDate, type Dict, type Experiment, type Run } from './api'
+import { api, label, methodLabel, methodKey, paymentName, post, shortDate, type Dict, type Experiment, type Run } from './api'
 import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { PolicyHistory, ProbeReport, type Policy, type ProbeResult, type Summary } from './probeReport'
@@ -89,7 +89,7 @@ export default function Probe({
             </option>
             {records.map((r) => (
               <option value={r.id} key={r.id}>
-                B{r.batch} · {r.platform} · {modes[r.mode]} · {label(r.algorithm)} · Seed {r.seed}
+                B{r.batch} · {r.platform} · {modes[r.mode]} · {methodLabel(r)} · Seed {r.seed}
                 {' · '}
                 {shortDate(r.created_at)} · #{r.id.slice(0, 6)}
               </option>
@@ -184,7 +184,7 @@ function Setup({
       <fieldset className="panel probe-controls" disabled={execute.isPending}>
         <div>
           <h3>
-            {label(run.algorithm)} · Seed {run.seed}
+            {methodLabel(run)} · Seed {run.seed}
           </h3>
           <small title={run.id}>
             Reference #{run.id.slice(0, 8)} · {paymentName(mechanism)}
@@ -288,6 +288,12 @@ function Setup({
           </p>
         </div>
         <PolicyTable methods={candidates} reference={run.id} future={future} />
+        {run.settings.variant_id && (
+          <p>
+            Probes keep the reference fleet and history. Open Variants to compare complete runs under
+            different operating conditions.
+          </p>
+        )}
         {mode !== 'mechanism' && extras.length > 0 && (
           <details>
             <summary>Additional policies · {additional.length} selected</summary>
@@ -328,7 +334,7 @@ function PolicyTable({
           {methods.map((m) => {
             const blocked = m.future_orders && !future
             return (
-              <tr key={m.algorithm}>
+              <tr key={methodKey(m)}>
                 <td>
                   <label className="row">
                     {selected && change && (
@@ -345,7 +351,7 @@ function PolicyTable({
                         }
                       />
                     )}
-                    <b>{label(m.algorithm)}</b>
+                    <b>{methodLabel(m)}</b>
                   </label>
                   {m.run_id === reference && <small>Reference</small>}
                   {m.run_id && <small title={m.run_id}>#{m.run_id.slice(0, 8)}</small>}

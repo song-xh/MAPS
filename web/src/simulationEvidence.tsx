@@ -1,5 +1,5 @@
 import { ArrowRight, Map, Package, X } from 'lucide-react'
-import { label, paymentName, type Dict } from './api'
+import { methodLabel, methodKey, paymentName, type Dict } from './api'
 import { ErrorNotice, Loading } from './ui'
 import {
   clock,
@@ -406,7 +406,7 @@ export default function ParcelEvidence({
               const events = cell.events?.filter((e) => e.stage === stageKeys[stage]) ?? []
               const facts = cell.details?.evidence?.filter((e: Dict) => e.stage === stageKeys[stage]) ?? []
               return (
-                <section key={method.algorithm}>
+                <section key={methodKey(method)}>
                   <header>
                     <button
                       disabled={!method.id}
@@ -415,7 +415,7 @@ export default function ParcelEvidence({
                       title="Show on map"
                     >
                       {method.id === runId && <Map />}
-                      {label(method.algorithm)}
+                      {methodLabel(method)}
                     </button>
                     {stage > 0 && cell.action ? (
                       <PoolAction action={cell.action} />

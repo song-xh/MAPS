@@ -33,7 +33,7 @@ const status = (m: Dict, seed: number) => m.samples.find((s: Dict) => s.seed ===
 function inspect(data: Dict, run: string, batch: number, parcel?: string, stage = 4) {
   const search = viewQuery()
   const methods = data.sources.filter((r: Dict) => r.seed === data.seed)
-  search.set('pins', JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.algorithm, r.id]))))
+  search.set('pins', JSON.stringify(Object.fromEntries(methods.map((r: Dict) => [r.variant_id || r.algorithm, r.id]))))
   search.set('batch', String(batch))
   search.set('stage', String(stage))
   if (parcel) search.set('parcel', parcel)
@@ -745,12 +745,14 @@ function ProfitView({ experiment, run }: Props) {
   }, [data, state.top])
   const go = (seed: number) => {
     const rows: Dict[] = data?.sources.filter((r: Dict) => r.seed === seed && r.status === 'succeeded')
-    const target = rows.find((r) => r.algorithm === run.algorithm) ?? rows[0]
+    const target = run.settings.variant_id
+      ? rows.find((r) => r.variant_id === run.settings.variant_id)
+      : rows.find((r) => r.algorithm === run.algorithm) ?? rows[0]
     if (!target || seed === run.seed) return
     const params = viewQuery()
     params.delete('pins')
     if (state.selection)
-      params.set('pins', JSON.stringify(Object.fromEntries(rows.map((r) => [r.algorithm, r.id]))))
+      params.set('pins', JSON.stringify(Object.fromEntries(rows.map((r) => [r.variant_id || r.algorithm, r.id]))))
     location.hash = runLink(target.id, 'profit', params)
   }
   if (query.error)
@@ -770,8 +772,8 @@ function ProfitView({ experiment, run }: Props) {
     <div className="an-wrap an-stack op-page" aria-busy={query.isPlaceholderData} onClickCapture={remember}>
       <div className="an-between">
         <div>
-          <h2>Operating profit gap</h2>
-          <p>Recorded earnings by decision batch, platform and order.</p>
+          <h2>{run.settings.variant_id ? 'Ledger · ' + run.settings.variant_name : 'Operating profit gap'}</h2>
+          <p>Recorded earnings by decision batch, platform and order.{run.settings.variant_id && ' Open Variants for paired changes against the baseline.'}</p>
         </div>
         <div className="an-row">
           <Button
@@ -790,7 +792,8 @@ function ProfitView({ experiment, run }: Props) {
               {data.seeds.map((s: number) => (
                 <option
                   key={s}
-                  disabled={!data.sources.some((r: Dict) => r.seed === s && r.status === 'succeeded')}
+                  disabled={!data.sources.some((r: Dict) => r.seed === s && r.status === 'succeeded'
+                    && (!run.settings.variant_id || run.settings.variant_id === r.variant_id))}
                 >
                   {s}
                 </option>

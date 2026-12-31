@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, BookMarked, BookmarkPlus, FlaskConical, Pencil, X } from 'lucide-react'
-import { api, label, post, shortDate, type Dict, type Experiment, type Run } from './api'
+import { api, methodLabel, post, shortDate, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import { positionReplay, runLink, stored, viewQuery } from './study'
 import './research.css'
@@ -181,7 +181,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
         >
           <h3>Save current evidence</h3>
           <p>
-            {label(run.algorithm)} · Seed {run.seed} ·{' '}
+            {methodLabel(run)} · Seed {run.seed} ·{' '}
             {exp.runs.some((r) => ['queued', 'running'].includes(r.status))
               ? 'Provisional · active runs may publish more frames'
               : 'Fixed run references'}{' '}

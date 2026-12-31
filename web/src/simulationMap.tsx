@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Focus, Layers, LocateFixed, Minus, Plus, Scan, X } from 'lucide-react'
 import maplibregl from 'maplibre-gl'
 import { MapboxOverlay } from '@deck.gl/mapbox'
-import { LineLayer, PathLayer } from '@deck.gl/layers'
+import { LineLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers'
 import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color } from '@deck.gl/core'
 import type { Dict } from './api'
@@ -20,6 +20,7 @@ type Scene = {
   highlights: Map<string, Color>
   roads: Segment[]
   heat: Point[]
+  repositioning: Point[]
   synthetic: boolean
   bounds: [Point, Point]
   select: (e: Entity) => void
@@ -47,6 +48,7 @@ const rgb = (color: Color) => 'rgb(' + color.slice(0, 3).join(',') + ')'
 const pending = ['waiting', 'cross_pool', 'public_this_step']
 const pale: Color = [237, 245, 255]
 const roadColor: Color = [65, 91, 115]
+const guidedColor: Color = [79, 231, 252]
 
 function extent(shared: Dict, demandOnly = false): [Point, Point] {
   let minX = 180,
@@ -123,6 +125,13 @@ function buildScene(
     tracks: Track[] = [],
     heat: Point[] = []
   const highlights = new Map<string, Color>()
+  const guided = new Set<string>()
+  if (stage === 4 && layers.Couriers && meta.settings?.reposition) {
+    for (const e of frame.events) {
+      if (e.type === 'reposition' && (!platform || e.platform_id === platform)) guided.add(e.vehicle_id)
+    }
+    if (guided.size) highlights.set('Repositioning · ' + guided.size, guidedColor)
+  }
   const color = (id: string) => platformColor(id, meta.platforms)
   const add = (kind: Marker['kind'], id: string, point: Point, label: string, tint: string) => {
     markers.push({
@@ -151,7 +160,11 @@ function buildScene(
   for (const [id, p] of Object.entries<Dict>(catalog)) {
     if (platform && p.origin !== platform) continue
     const status = world.parcels[id]?.status
-    if (layers['Demand heatmap'] && status && status !== 'future') heat.push(p.point)
+    if (layers['Demand heatmap'] && status && status !== 'future') {
+      const age = frame.decision_time_s - p.arrival_s
+      if (!meta.settings?.variant_id || (p.parcel_type === 'pickup' && age >= 0 && age <= 600))
+        heat.push(p.point)
+    }
     if (layers.Parcels && (pending.includes(status) || (selection?.id === id && status !== 'future')))
       add('parcel', id, p.point, p.label, color(p.origin))
   }
@@ -178,6 +191,7 @@ function buildScene(
   }
   return {
     markers,
+    repositioning: markers.filter((m) => m.kind === 'courier' && guided.has(m.id)).map((m) => m.point),
     tracks,
     highlights,
     heat,
@@ -188,7 +202,7 @@ function buildScene(
   }
 }
 
-function deckLayers({ roads, tracks, heat, synthetic }: Scene) {
+function deckLayers({ roads, tracks, heat, synthetic, repositioning }: Scene) {
   return [
     new LineLayer<Segment>({
       id: 'roads',
@@ -214,6 +228,19 @@ function deckLayers({ roads, tracks, heat, synthetic }: Scene) {
       getWidth: (d) => d.width,
       widthUnits: 'pixels',
     }),
+    repositioning.length > 0 &&
+      new ScatterplotLayer<Point>({
+        id: 'repositioning',
+        data: repositioning,
+        getPosition: (d) => d,
+        radiusUnits: 'pixels',
+        getRadius: 18,
+        stroked: true,
+        filled: false,
+        getLineColor: guidedColor,
+        getLineWidth: 2,
+        lineWidthUnits: 'pixels',
+      }),
   ]
 }
 
@@ -410,6 +437,13 @@ function CanvasSurface({
         for (const [a, b] of t.path) ctx.lineTo(X(a), Y(b))
         ctx.stroke()
       }
+      ctx.strokeStyle = rgb(guidedColor)
+      ctx.lineWidth = 2
+      for (const [a, b] of scene.repositioning) {
+        ctx.beginPath()
+        ctx.arc(X(a), Y(b), 18, 0, Math.PI * 2)
+        ctx.stroke()
+      }
       setView({ width: w, height: h, project: ([a, b]) => [X(a), Y(b)] })
     }
     function zoom(step: number) {
@@ -515,7 +549,7 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
                   checked={value}
                   onChange={() => setLayers({ ...layers, [key]: !value })}
                 />
-                {key}
+                {key === 'Demand heatmap' && shared.meta.settings?.variant_id ? 'Pickup heatmap · 10 min' : key}
               </label>
             ))}
           </div>

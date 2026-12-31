@@ -18,7 +18,7 @@ def root(tmp_path, monkeypatch):
 
 
 def change(factor="params.max_detour_km", value=0.01, key="short"):
-    return dict(id=key, name=key.title(), factor=factor, value=value)
+    return {"id": key, "name": key.title(), "factor": factor, "value": value}
 
 
 def play(settings):
@@ -70,7 +70,10 @@ def test_variants_remain_distinct_in_replay_repeat_and_saved_evidence(root):
     assert len(saved.json()["run_ids"]) == 4
     for group in client.get(path + "/analysis").raise_for_status().json()["comparison"]:
         assert len(group["methods"]) == 1
-    assert client.get(path + "/profit").raise_for_status().json()["sources"][0]["variant_id"] == "short"
+    ledger = client.get(path + "/profit", params={"filters": '{"divergent":true}'}).raise_for_status().json()
+    assert ledger["variant_name"] == "Short"
+    assert timeline["first"]["parcel_id"] in ledger["parcels"]
+    assert len(ledger["groups"]) == len(ledger["groups"][0]["methods"]) == 1
     trial = {"batch": timeline["first"]["decision_time_s"] // 30 + 1,
              "platform": timeline["first"]["parcel_id"].split(":")[0], "mode": "pool"}
     probe = client.post(path + "/probes", json=trial).raise_for_status().json()
@@ -109,10 +112,10 @@ def test_preflight_rejects_noops_duplicates_and_uncontrolled_inputs(root):
 def test_checkpoint_control_preserves_frozen_models(root):
     import torch
 
+    from maps_workbench import hub
     from mpcs.algorithms.PPOTraining import PPOTrainer
     from mpcs.core.Domain import ParcelAction
     from mpcs.experiments.Presets import dataset_preset
-    from maps_workbench import hub
 
     models = []
     for action in (ParcelAction.RELEASE, ParcelAction.WAIT):
@@ -124,7 +127,8 @@ def test_checkpoint_control_preserves_frozen_models(root):
                 agent.actor[-1].bias[action] = 5
         trainer.save_checkpoint(checkpoint)
         models.append(hub.register_model(hub.Checkpoint(path=str(checkpoint)))["id"])
-    spec = ExperimentSpec(algorithms=["ppo"], scenario={"platforms": 2, "pickups_per_platform": 2},
+    spec = ExperimentSpec(algorithms=["ppo"], scenario={"platforms": 2, "pickups_per_platform": 2,
+                                                       "step_size_s": 10, "deadline_s": 120},
                           models={"ppo": models[0]}, variants=[change("model", models[1], "actor")])
     a, b = resolve(root, spec)
     assert (b["before"], b["after"]) == tuple(models)

@@ -79,12 +79,12 @@ def selected_samples(experiment, seed=None, pins=None):
 
 
 def run_samples(experiment, run, pins=None):
-    """Within-condition ledger and summaries. Intervention effects belong to contrasts."""
+    """Return samples for the selected condition and all attempts cited by its decision matrix."""
     key = study.method_id(run)
     selected = selected_samples(experiment, run["seed"], {**(pins or {}), key: run["id"]})
     if run["settings"].get("variant_id"):
-        return [r for r in selected if study.method_id(r) == key]
-    return selected
+        return [r for r in selected if study.method_id(r) == key], selected
+    return selected, selected
 
 
 def comparison(experiment, root=None, baselines=None, selected=None):
@@ -167,13 +167,14 @@ def analysis_data(root: Path, key: str, view=None, pins=None, baselines=None, **
     profile = {k: settings[k] for k in fields if k in settings and settings[k] not in ({}, None)}
     if mode == TARGET:
         profile["primary_platform"] = settings["primary_platform"]
+    samples, _ = run_samples(experiment, run, pins)
     return dict(
         experiment=experiment["name"], experiment_id=experiment["id"],
         run={"id": key, "algorithm": run["algorithm"], "seed": run["seed"], "mode": mode,
                  "dataset": settings["dataset"], "split": settings["split"],
                  "mechanism": settings["cross_mechanism"], "preset": run.get("preset", False)},
         profile=profile, registry=metric_registry(mode), view=view,
-        comparison=comparison(experiment, root, baselines, run_samples(experiment, run, pins)),
+        comparison=comparison(experiment, root, baselines, samples),
         **run_view(root, run, **filters),
     )
 

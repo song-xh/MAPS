@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Download } from 'lucide-react'
-import { label, paymentName, shortDate, type Dict, type Experiment } from './api'
+import { label, methodKey, methodLabel, paymentName, shortDate, type Dict, type Experiment } from './api'
 import { clock, PoolAction, status, words } from './simulationBatch'
 import { runLink, viewQuery, type ProbePosition } from './study'
 import { Button } from './ui'
 
 export type Policy = {
   algorithm: string
+  variant_id?: string | null
+  variant_name?: string | null
   run_id: string | null
   history: string
   version: string | null
@@ -20,6 +22,8 @@ export type Summary = {
   id: string
   run_id: string
   algorithm: string
+  variant_id?: string | null
+  variant_name?: string | null
   seed: number
   batch: number
   platform: string
@@ -134,7 +138,7 @@ export function ProbeReport({
   )
   const outside = parcel_id && !waiting.some((p) => p.parcel_id === parcel_id) ? parcel_id : null
   const [selected, setSelected] = useState(reference)
-  const name = (m: Result) => (mode === 'mechanism' ? paymentName(m.mechanism) : label(m.algorithm))
+  const name = (m: Result) => (mode === 'mechanism' ? paymentName(m.mechanism) : methodLabel(m))
   const policy = label(data.platform_policies[platform] || data.algorithm)
   const visible = new Set(experiment.runs.map((r) => r.id))
   function replay(
@@ -146,7 +150,7 @@ export function ProbeReport({
     if (!query.has('view')) {
       const pins = results
         .filter((m) => m.run_id && visible.has(m.run_id) && m.recorded)
-        .map((m) => [m.algorithm, m.run_id])
+        .map((m) => [methodKey(m), m.run_id])
       query.set('pins', JSON.stringify(Object.fromEntries(pins)))
     }
     query.set('batch', String(at.batch))
@@ -167,7 +171,7 @@ export function ProbeReport({
         <div className="probe-pad between">
           <div>
             <h3 title={data.run_id}>
-              {label(data.algorithm)} · Seed {data.seed} · Batch {batch} · {clock(decision_time_s)}
+              {methodLabel(data)} · Seed {data.seed} · Batch {batch} · {clock(decision_time_s)}
               {reference.outcome && ' – ' + clock(reference.outcome.end_s)}
             </h3>
             <p>
@@ -234,7 +238,7 @@ export function ProbeReport({
                 'Both trials use the recorded pool decisions. Only the global mechanism changes.'
               ) : (
                 <>
-                  Recorded actions use each run’s own inputs. Probe actions use the {label(data.algorithm)}{' '}
+                  Recorded actions use each run’s own inputs. Probe actions use the {methodLabel(data)}{' '}
                   inputs.
                 </>
               )}
