@@ -22,9 +22,11 @@ from . import (
     hub,
     import_jobs,
     mapping_templates,
+    profit,
     replay,
     runs,
     study,
+    trajectory,
 )
 from .spec import ExperimentSpec, resolve
 from .storage import home
@@ -49,6 +51,8 @@ app.include_router(hub.router)
 app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
 app.include_router(study.router)
+app.include_router(trajectory.router)
+app.include_router(profit.router)
 history_api.register(app, home)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
 
