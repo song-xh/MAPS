@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import algorithms, analysis, assets, hub, replay, runs
+from . import algorithms, analysis, assets, history_api, hub, import_jobs, replay, runs
 from .spec import ExperimentSpec, resolve
 from .storage import home
 
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
 app.include_router(hub.router)
 app.include_router(analysis.router)
+history_api.register(app, home)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
 
 
@@ -66,6 +67,28 @@ def networks() -> list[dict]:
     return assets.list_assets(home(), "networks")
 
 
+@app.get("/api/networks/{key}")
+def network_detail(key: str) -> dict:
+    return assets.network_detail(home(), key)
+
+
+@app.get("/api/datasets/{key}")
+def dataset_detail(key: str) -> dict:
+    return assets.dataset_detail(home(), key)
+
+
+@app.get("/api/datasets/{key}/days")
+def dataset_days(key: str) -> list[dict]:
+    return dataset_detail(key).get("days", [])
+
+
+@app.post("/api/scenarios/availability")
+def scenario_availability(scenario: dict) -> dict:
+    from .allocation import availability
+
+    return availability(home(), scenario)
+
+
 @app.get("/api/datasets/{key}/availability")
 def availability(key: str, start: str, end: str) -> dict:
     from .external import available_orders
@@ -89,9 +112,34 @@ def upload(files: list[UploadFile]) -> list[str]:
     return paths
 
 
+@app.post("/api/imports/inspect")
+def inspect_files(options: dict, background: bool = False):
+    from .order_sources import inspect_orders
+
+    if background:
+        return JSONResponse(import_jobs.start(home(), inspect_orders, options), status_code=202)
+    return inspect_orders(options)
+
+
+@app.get("/api/imports/{key}/progress")
+def import_progress(key: str):
+    return import_jobs.status(key)
+
+
+@app.delete("/api/imports/{key}/progress")
+def cancel_import(key: str):
+    return import_jobs.cancel(key)
+
+
 @app.post("/api/imports/{kind}/preview")
-def preview(kind: Literal["datasets", "networks"], options: dict) -> dict:
+def preview(kind: Literal["datasets", "networks"], options: dict, background: bool = False):
     try:
+        if kind == "datasets" and options.get("schema") == "mapped-parcel-v2":
+            from .daily_import import preview_daily
+
+            if background:
+                return JSONResponse(import_jobs.start(home(), preview_daily, home(), options), status_code=202)
+            return preview_daily(home(), options)
         return assets.preview_asset(home(), kind, options)
     except (KeyError, TypeError, OSError) as exc:
         raise ValueError(f"Cannot import {kind}: {exc}") from exc
@@ -108,8 +156,8 @@ def discard_preview(key: str) -> dict:
 
 
 @app.get("/api/assets/{key}/quality.json")
-def quality_report(key: str):
-    path = home() / "assets" / key / "quality.json"
+def quality_report(key: str, kind: str | None = None):
+    path = assets.quality_file(home(), key, kind)
     if not path.is_file():
         raise HTTPException(404, "Quality report unavailable")
     return FileResponse(path, filename=f"quality-{key}.json")
@@ -120,7 +168,7 @@ def remove(key: str):
     used = any(
         key in (s.get("dataset"), s.get("network"), s.get("model"), s.get("plugin_id"))
         or key in s.get("plugin_ids", [])
-        for exp in runs.list_experiments(home())
+        for exp in runs.list_experiments(home(), include_deleted=True)
         for r in exp["runs"]
         for s in (r["settings"],)
     )
