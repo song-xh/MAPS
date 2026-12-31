@@ -1,0 +1,155 @@
+"""Standalone evidence tables from the same scoped credits used by the workbench."""
+
+import csv
+import json
+from html import escape
+from io import StringIO
+from urllib.parse import urlencode
+
+
+def _text(value):
+    return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
+
+
+def _tables(data):
+    yield "Research question", [data["question"]] if data["question"] else []
+    yield "Selection", [dict(**data["filters"], **data["window"], focus=data["focus"],
+                             missing_methods=data["missing_methods"], missing_runs=data["missing_runs"])]
+    for group in data["groups"]:
+        stats, samples, summaries, platforms, parcels, credits, timeline, entries, events = ([] for _ in range(9))
+        name = f'{group["mechanism"]} · {group["mode"]}'
+        for method in group["methods"]:
+            meta = {"method": method["algorithm"], "baseline": group["baseline"]}
+            for metric, values in method["differences"].items():
+                if method["algorithm"] != group["baseline"]:
+                    stats.append(dict(**meta, metric=metric, **values))
+            for sample in method["samples"]:
+                samples.append(dict(**meta, seed=sample["seed"], status=sample["status"], run_id=sample["id"],
+                                    paired=sample["seed"] in group["seeds"],
+                                    **{k: sample.get(k) for k in sample["delta"]},
+                                    **{"delta_" + k: v for k, v in sample["delta"].items()}))
+            if "scope" not in method:
+                continue
+            result = method["scope"]
+            meta["run_id"] = result["run_id"]
+            fields = ("profit", "gap", "ledger", "attributed", "unattributed", "ledger_total", "summary_gap",
+                      "diagnostics")
+            summaries.append(dict(**meta, **{k: result[k] for k in fields}))
+            platforms.extend({**meta, **row} for row in result["platforms"])
+            timeline.extend({**meta, **row} for row in result["timeline"])
+            entries.extend({**meta, **row} for row in result["entries"])
+            for pid, row in result["orders"].items():
+                parcel = data["parcels"][pid]
+                parcels.append({**meta, **parcel, **{k: row[k] for k in (
+                    "status", "serving", "batch", "profit", "gap", "assignment_id", "payment", "contract")}})
+                keys = {**meta, "label": parcel["label"], "parcel_id": pid, "assignment_id": row["assignment_id"]}
+                credits.extend({**keys, "batch": row["batch"], **credit} for credit in row["credits"])
+                for e in row["events"]:
+                    events.append({**keys, "batch": e["frame"], "event": e["type"], "event_time_s": e["sim_time_s"],
+                                   "line": e["line"], "record": e})
+        for title, rows in (
+            ("Selected OP", summaries), ("Platform ledger", platforms), ("Order contributions", parcels),
+            ("Order credits", credits), ("Decision batches", timeline), ("Paired differences", stats),
+            ("Full runs", samples), ("Excluded seeds", group["excluded"]), ("Ledger entries", entries),
+            ("Order events", events),
+        ):
+            if rows:
+                yield f"{title} · {name}", rows
+    yield "Run versions", data["sources"]
+    yield "Metric definitions", [dict(metric=k, **data["registry"][k]) for k in ("profit", "assignment_rate", "bpt_s")]
+
+
+def export_csv(data):
+    buf = StringIO(newline="")
+    tables = list(_tables(data))
+    meta = {"experiment_id": data["experiment_id"], "view": data["view"], "selected_seed": data["seed"],
+                "notes": data["notes"], "filters": _text(data["filters"]), "metric_version": data["registry"]["profit"]["version"]}
+    fields = dict.fromkeys(k for _, rows in tables for row in rows for k in row)
+    writer = csv.DictWriter(buf, fieldnames=["section", *meta, *fields])
+    writer.writeheader()
+    for section, rows in tables:
+        for row in rows:
+            writer.writerow(dict(section=section, **meta, **{k: _text(v) for k, v in row.items()}))
+    return buf.getvalue()
+
+
+def _cell(value):
+    return "—" if value is None else escape(str(_text(value)))
+
+
+def export_html(data, base_url):
+    params = {"view": data["view"]} if data["view"] else {}
+    params["pins"] = _text({r["algorithm"]: r["id"] for r in data["sources"] if r["seed"] == data["seed"]})
+    state = {"filters": data["filters"], "baselines": {g["key"]: g["baseline"] for g in data["groups"]},
+                 "focus": data["focus"]}
+    if not data["view"]:
+        state["selection"] = [r["id"] for r in data["sources"]]
+    link = f'{base_url}#runs/{data["run_id"]}/profit?' + urlencode({**params, "restore": _text(state)})
+    title = _cell(data["experiment"])
+    filters = data["filters"]
+    html = [f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>OP evidence · {title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{{font:14px/1.6 system-ui;color:#172b45;max-width:1240px;margin:3vw auto;padding:0 3vw}}
+h1{{font-size:30px;letter-spacing:-.04em;line-height:1.2}}h2{{font-size:17px;margin:24px 0 6px}}
+p{{color:#495b73;max-width:105ch}}a{{color:#184fb8}}header{{border-top:4px solid #2057cb}}
+section{{overflow:auto;max-height:55vh}}table{{border-collapse:collapse;width:100%;font-size:13px}}
+td,th{{border-bottom:1px solid #dce3ea;padding:7px 12px;text-align:left;white-space:nowrap;font-variant-numeric:tabular-nums}}
+th{{background:#eef4ff;color:#204287;position:sticky;top:0}}td:first-child{{font-weight:600}}
+tr:hover{{background:#f5f8fe}}summary{{cursor:pointer;margin-top:20px;color:#184fb8}}
+@media print{{section{{overflow:visible;max-height:none}}td,th{{white-space:normal;overflow-wrap:anywhere;padding:3px}}
+table{{table-layout:fixed;font-size:9px}}}}</style><body>
+<header><h1>{title}</h1><p>Operating profit · Seed {data["seed"]} · {_cell(data["registry"]["profit"]["version"])}
+ · <a href="{escape(link)}">Reopen this comparison</a></p></header>"""]
+    if data["question"]:
+        html.append(f'<h2>{_cell(data["question"].get("text"))}</h2>')
+    if data["notes"]:
+        html.append(f'<p>Research notes · {_cell(data["notes"])}</p>')
+    for group in data["groups"]:
+        results = []
+        for m in group["methods"]:
+            gap = m.get("scope", {}).get("gap")
+            if gap is not None:
+                results.append(f'{_cell(m["algorithm"])} {gap:+.4f}')
+        if results:
+            html.append(f'<h2>{", ".join(results)} OP vs {_cell(group["baseline"])}</h2>')
+    html.append(f"""<p>Decision window [{filters["start_s"]}, {filters["end_s"]}) in seconds since midnight.
+{len(data["parcels"])} of {data["sample_size"]} orders match the cohort. A platform filter selects its
+ledger. Region and type select origin orders. Status matches the final recorded outcome in any method.
+The divergence filter selects orders with a pool disagreement at any batch.</p>
+<p>Selected OP uses ledger increments, or linked credits when filtering orders. Ledger, attributed and
+unattributed amounts cover the entire selected time and platform range. Summary gap is full recorded OP
+minus all ledger increments. Component differences compare individual ledger entries with credited amounts.
+Transfers appear once in each party’s gain. Receipts document service after the commitment.
+Accounting differences alone do not establish the effect of an earlier decision.</p>
+<p>Full-run differences subtract the baseline on each common successful seed. SD and two-sided
+95% Student t intervals use those differences and require at least two seeds. Rates use fractions,
+times use seconds. A dash denotes unavailable data or a reference method. Event lines count from 1
+in the run’s events.jsonl. Select a batch to inspect its recorded facts in MAPS.</p>""")
+    for section, rows in _tables(data):
+        if not rows:
+            continue
+        long = section.startswith(("Ledger entries", "Order events", "Run versions", "Decision batches"))
+        if long:
+            html.append(f"<details><summary>{_cell(section)} · {len(rows)}</summary>")
+        else:
+            html.append(f"<h2>{_cell(section)}</h2>")
+        html.append("<section><table><tr>")
+        html.extend(f"<th>{_cell(k.replace('_', ' ').capitalize())}</th>" for k in rows[0])
+        html.append("</tr>")
+        for row in rows:
+            html.append("<tr>")
+            for k in rows[0]:
+                value = _cell(row[k])
+                if k == "batch" and row[k] is not None:
+                    query = dict(**params, batch=row[k], stage=1 if row.get("event") == "decision" else 4)
+                    if row.get("parcel_id"):
+                        query["parcel"] = row["parcel_id"]
+                    href = f'{base_url}#runs/{row["run_id"]}/simulation?' + urlencode(query)
+                    value = f'<a href="{escape(href)}">{value}</a>'
+                html.append(f"<td>{value}</td>")
+            html.append("</tr>")
+        html.append("</table></section>")
+        if long:
+            html.append("</details>")
+    return "".join(html) + "</body></html>"

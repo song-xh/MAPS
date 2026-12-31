@@ -16,6 +16,7 @@ COMPONENTS = {
 }
 COUNTS = ("local_count", "cross_count", "collected", "unloaded", "expired")
 EVENTS = {"assignment", "lifecycle", "dynamics", "ledger_delta", "distance", "batch_timing"}
+ORDER_EVENTS = {"assignment", "item_economic_attribution", "origin_receipt", "serving_receipt", "decision"}
 MILESTONES = {
     "pickup_collected": "collected", "pickup_unloaded": "unloaded", "dropoff_delivered": "delivered",
 }
@@ -37,20 +38,26 @@ def _recorded_batches(records, owner, end):
         previous = totals
 
 
-def _event_batches(path, catalog, platforms, first, end, step):
+def _event_batches(path, catalog, platforms, first, end, step, orders):
     """Assign ledger deltas and lifecycle changes to the originating decision frame."""
     batches = [
         {"time_s": second, "timing": None, "rows": {p: Counter() for p in platforms},
-             "ledger": Counter(), "timings": 0, "activity": [], "flow": Counter()}
+             "ledger": Counter(), "entries": {}, "timings": 0, "activity": [], "flow": Counter()}
         for second in range(first, end, step)
     ]
+    if not path.exists():
+        return batches
     with path.open(encoding="utf-8") as stream:
-        for line in stream:
+        for number, line in enumerate(stream, 1):
             event = json.loads(line)
-            if event["frame"] > len(batches):
-                break
             kind = event["type"]
-            if kind not in EVENTS:
+            # Fulfilment can follow the target cutoff. Keep its event reference without extending OP.
+            if event.get("parcel_id") in catalog and (
+                kind in ORDER_EVENTS or event.get("to_status") == "expired"
+                or event.get("event_type") in ("pickup_collected", "dropoff_delivered")
+            ):
+                orders[event["parcel_id"]].append({"line": number, **event})
+            if event["frame"] > len(batches) or kind not in EVENTS:
                 continue
             frame = batches[event["frame"] - 1]
             if kind == "batch_timing":
@@ -66,6 +73,7 @@ def _event_batches(path, catalog, platforms, first, end, step):
                     row["distance_km"] += event["distance_km"]
                 else:
                     frame["ledger"][platform] += 1
+                    frame["entries"][platform] = {"line": number, **event}
                     for name, field in COMPONENTS.items():
                         row[name] += event[field]
             else:
@@ -98,13 +106,14 @@ def _event_batches(path, catalog, platforms, first, end, step):
     return batches
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=6)
 def _read(root: Path, key: str, modified: int):
     shared = replay.shared(root, key)
     meta, catalog = shared["meta"], shared["catalog"]
     settings, owner = meta["settings"], meta["primary_platform"]
     end = meta["analysis_end_s"]
     platforms = [owner] if owner else meta["platforms"]
+    orders = defaultdict(list)
     if key.startswith("preset:"):
         _, raw = replay._source(key)
         initial = raw["batches"][0]
@@ -115,8 +124,17 @@ def _read(root: Path, key: str, modified: int):
         step = settings["step_size_s"]
         hour, minute = map(int, settings["window_start"].split(":"))
         first = 3600 * hour + 60 * minute
-        batches = _event_batches(root / "runs" / key / "events.jsonl", catalog, platforms, first, end, step)
-    return catalog, batches, platforms, meta["platforms"], first, end, step
+        batches = _event_batches(root / "runs" / key / "events.jsonl", catalog, platforms, first, end, step, orders)
+    return catalog, batches, platforms, meta["platforms"], first, end, step, orders
+
+
+def read_facts(root, run):
+    key = run["id"]
+    path = root / "runs" / key / "events.jsonl"
+    if run.get("preset"):
+        name = key.split(":")[1]
+        path = replay.LATEST if name == "latest" else replay.PRESET_ROOT / name / "manifest.json.gz"
+    return _read(root, key, path.stat().st_mtime_ns if path.exists() else None)
 
 
 def _aggregate(batches, catalog, platforms, legacy):
@@ -213,12 +231,8 @@ def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, l
 
 
 def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type=""):
-    key, legacy = run["id"], run.get("preset", False)
-    path = root / "runs" / key / "events.jsonl"
-    if legacy:
-        name = key.split(":")[1]
-        path = replay.LATEST if name == "latest" else replay.PRESET_ROOT / name / "manifest.json.gz"
-    catalog, frames, platforms, platform_order, first, limit, step = _read(root, key, path.stat().st_mtime_ns)
+    legacy = run.get("preset", False)
+    catalog, frames, platforms, platform_order, first, limit, step, _ = read_facts(root, run)
     start = first if start_s is None else start_s
     end = limit if end_s is None else end_s
     if not first <= start < end <= limit or (start-first) % step or (end != limit and (end-first) % step):

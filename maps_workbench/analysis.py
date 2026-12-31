@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from . import replay, runs
+from . import study
 from .analysis_facts import run_view
 from .spec import TARGET
 from .storage import home
@@ -73,18 +73,18 @@ def _statistics(values):
     return {"n": n, "mean": mean, "sd": sd, "lower": mean-radius, "upper": mean+radius}
 
 
-def comparison(experiment):
-    """The experiment fixes the scenario and seed plan. Separate the realized mechanisms."""
-    groups = {}
-    for run in experiment["runs"]:
+def selected_samples(experiment, seed=None, pins=None):
+    seeds = experiment.get("spec", {}).get("seeds") or sorted({r["seed"] for r in experiment["runs"]})
+    return [r for s in seeds for r in study.select_runs(experiment, s, pins if s == seed else None)]
+
+
+def comparison(experiment, root=None, baselines=None, selected=None):
+    """Pair the selected runs once per seed, before estimating any difference."""
+    groups, by_id = {}, {}
+    for run in selected if selected is not None else selected_samples(experiment):
         settings = run["settings"]
-        mode = settings["mode"]
-        owner = settings["primary_platform"] if mode == TARGET else None
-        mechanism = settings["cross_mechanism"]
-        if mechanism == "pool-random":
-            mechanism = "pool-random-fixed"
-        profile = (mode, owner, mechanism)
-        methods = groups.setdefault(profile, {})
+        by_id[run["id"]] = run
+        methods = groups.setdefault(study.group_key(run), {})
         method = methods.setdefault(run["algorithm"], {
             "algorithm": run["algorithm"], "version": settings.get("algorithm_version"),
             "matcher": settings.get("local_matcher", run["algorithm"]),
@@ -95,7 +95,7 @@ def comparison(experiment):
         if run["status"] == "succeeded":
             samples[seed] = dict(id=run["id"], seed=seed, status="succeeded",
                                  **{k: run["summary"][k] for k in COMPARE})
-        elif seed not in samples or samples[seed]["status"] != "succeeded":
+        else:
             samples[seed] = {"id": run["id"], "seed": seed, "status": run["status"]}
 
     result = []
@@ -104,7 +104,17 @@ def comparison(experiment):
             {s for s, item in m["samples"].items() if item["status"] == "succeeded"}
             for m in methods.values()
         ))
-        baseline = next(iter(methods))
+        excluded = []
+        if root is not None and len(methods) > 1:
+            for seed in sorted(common):
+                rows = [by_id[m["samples"][seed]["id"]] for m in methods.values()]
+                reasons = study.input_differences(root, rows)
+                if reasons:
+                    common.remove(seed)
+                    excluded.append({"seed": seed, "reasons": reasons})
+        key = f"{mode}|{owner or ''}|{mechanism}"
+        choice = (baselines or {}).get(key)
+        baseline = choice if choice in methods else next(iter(methods))
         reference = methods[baseline]["samples"]
         for method in methods.values():
             samples = method["samples"]
@@ -113,28 +123,21 @@ def comparison(experiment):
                 row["delta"] = {
                     k: row[k] - reference[seed][k] if seed in paired else None for k in COMPARE
                 }
+            method["differences"] = {
+                k: _statistics([samples[s]["delta"][k] for s in sorted(paired)]) for k in COMPARE
+            }
             method["statistics"] = {
                 k: {**_statistics([samples[s][k] for s in sorted(common)]),
-                    "delta": fmean(samples[s]["delta"][k] for s in paired) if paired else None}
-                for k in COMPARE
+                    "delta": method["differences"][k]["mean"]} for k in COMPARE
             }
             method["samples"] = list(samples.values())
-        result.append({"mode": mode, "owner": owner, "mechanism": mechanism,
+        result.append({"key": key, "mode": mode, "owner": owner, "mechanism": mechanism, "excluded": excluded,
                        "baseline": baseline, "seeds": sorted(common), "methods": list(methods.values())})
     return result
 
 
-def analysis_data(root: Path, key: str, **filters):
-    if key.startswith("preset:"):
-        experiment = next((p for p in replay.presets() if p["id"] == key.rsplit(":", 1)[0]), None)
-        if not experiment:
-            raise ValueError("Unknown preset")
-        for item in experiment["runs"]:
-            _, legacy = replay._source(item["id"])
-            for field in ("dataset", "split", "primary_platform"):
-                item["settings"][field] = legacy["meta"][field]
-    else:
-        experiment = runs.get_experiment(root, runs.get_run(root, key)["experiment_id"])
+def analysis_data(root: Path, key: str, view=None, pins=None, baselines=None, **filters):
+    experiment = study.experiment_for(root, key, view)
     run = next((r for r in experiment["runs"] if r["id"] == key), None)
     if not run or run["status"] != "succeeded":
         raise ValueError("Analysis requires a completed run")
@@ -157,7 +160,10 @@ def analysis_data(root: Path, key: str, **filters):
         run={"id": key, "algorithm": run["algorithm"], "seed": run["seed"], "mode": mode,
                  "dataset": settings["dataset"], "split": settings["split"],
                  "mechanism": settings["cross_mechanism"], "preset": run.get("preset", False)},
-        profile=profile, registry=metric_registry(mode), comparison=comparison(experiment),
+        profile=profile, registry=metric_registry(mode), view=view,
+        comparison=comparison(experiment, root, baselines, selected_samples(
+            experiment, run["seed"], {**(pins or {}), run["algorithm"]: key}
+        )),
         **run_view(root, run, **filters),
     )
 
@@ -168,18 +174,25 @@ def _records(data):
     yield "Platforms", data["platforms"]
     for group in data["comparison"]:
         prefix = group["mechanism"]
-        summary, samples = [], []
+        summary, samples, differences = [], [], []
         for method in group["methods"]:
             for metric, stats in method["statistics"].items():
                 summary.append(dict(algorithm=method["algorithm"], matcher=method["matcher"],
                                     future_orders=method["future_orders"], baseline=group["baseline"],
                                     metric=metric, **stats))
+                if method["algorithm"] != group["baseline"]:
+                    differences.append(dict(algorithm=method["algorithm"], baseline=group["baseline"],
+                                            metric=metric, **method["differences"][metric]))
             for sample in method["samples"]:
                 samples.append({"algorithm": method["algorithm"], "baseline": group["baseline"],
                                 "paired": sample["seed"] in group["seeds"],
                                 **{k: sample.get(k) for k in ("id", "seed", "status", *COMPARE)},
                                 **{f"delta_{k}": v for k, v in sample["delta"].items()}})
         yield f"{prefix} · full run statistics", summary
+        yield f"{prefix} · paired differences", differences
+        yield f"{prefix} · excluded seeds", [
+            {"seed": row["seed"], "reason": " · ".join(row["reasons"])} for row in group["excluded"]
+        ]
         yield f"{prefix} · full runs by seed", samples
     yield "Assignment flows", data["flow"]
     parcels = data["parcels"]
@@ -266,7 +279,7 @@ table{{table-layout:fixed;font-size:10px}}th,td{{padding:3px;overflow-wrap:anywh
 <body><h1>{title}</h1><p>{cell(dataset)} · MAPS experiment report</p><h2>Full run comparison</h2>"""]
     report.extend(_comparison_html(group) for group in data["comparison"])
     report.append("""<p>Operating profit (OP), assignment rate (AR) and batch processing time (BPT)
-use each method’s latest successful run per shared seed. Parentheses show changes from the baseline.
+use the selected successful runs per shared seed. Parentheses show changes from the baseline.
 AR changes use percentage points (pp). Small samples can give wide confidence intervals.</p>""")
     window = data["window"]
     def clock(seconds):
@@ -306,8 +319,10 @@ A dash indicates unavailable data or the baseline itself.</p>""")
 @router.get("/runs/{key}/analysis.{format}")
 def analysis(key: str, format: Literal["csv", "html", "json", "view"] = "view",
              start_s: int | None = None, end_s: int | None = None,
+             view: str | None = None, pins: str = "{}", baselines: str = "{}",
              platform: str = "", region: str = "", parcel_type: str = ""):
-    data = analysis_data(home(), key, start_s=start_s, end_s=end_s, platform=platform,
+    data = analysis_data(home(), key, view=view, pins=json.loads(pins), baselines=json.loads(baselines),
+                         start_s=start_s, end_s=end_s, platform=platform,
                          region=region, parcel_type=parcel_type)
     if format == "view":
         return data
