@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import analysis, study
+from . import analysis, study, trajectory
 from .profit_facts import ledger, scope
 from .storage import home
 
@@ -104,10 +104,12 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
         raise ValueError("Choose a nonempty interval of decision frames inside the evaluation window.")
     divergences = set()
     if filters["divergent"]:
-        from .trajectory import navigator
-
-        divergences = {pid for row in navigator(root, runs)["timeline"] for pid in row["divergences"]}
+        divergences = {pid for row in trajectory.navigator(root, runs)["timeline"] for pid in row["divergences"]}
     options, parcels, size = _cohort(facts, filters, divergences)
+    decisions = []
+    if focus and focus.get("batch") and focus.get("parcel") in parcels:
+        second = first + (focus["batch"] - 1) * step
+        decisions = trajectory.pool_evidence(root, experiment, runs, second, focus["parcel"])
     if filters["platform"] and filters["platform"] not in options["platform"]:
         raise ValueError("This platform is outside the evaluation scope.")
     restricted = any(filters[k] for k in ("region", "parcel_type", "status", "divergent"))
@@ -129,7 +131,7 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
     return {"experiment": experiment["name"], "experiment_id": experiment["id"], "run_id": key,
                 "seed": seed, "seeds": spec.get("seeds") or sorted({r["seed"] for r in selected}),
                 "view": view, "question": experiment.get("question"), "notes": experiment.get("view", {}).get("notes"),
-                "missing_runs": experiment.get("missing_runs", []), "focus": focus or {},
+                "missing_runs": experiment.get("missing_runs", []), "focus": focus or {}, "decisions": decisions,
                 "missing_methods": [a for a in spec.get("algorithms", []) if a not in {r["algorithm"] for r in runs}],
                 "registry": analysis.metric_registry(current["settings"]["mode"]), "groups": groups,
                 "options": options, "filters": filters, "restricted": restricted, "parcels": parcels, "sample_size": size,

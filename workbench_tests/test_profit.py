@@ -74,6 +74,24 @@ def test_paired_ledger_and_report(pair):
     assert "A &amp; B" in report and "/profit?" in report and "restore=" in report and "/simulation?" in report
     assert str(flipped["scope"]["profit"]) in report
 
+    # A focused report must carry the same per-method decisions offline.
+    decision = next(e for e in events[0] if e["type"] == "decision")
+    batch, pid = decision["frame"], decision["parcel_id"]
+    focus = {"focus": json.dumps({"batch": batch, "parcel": pid})}
+    evidence = client.get(url + ".json", params=focus).raise_for_status().json()["decisions"]
+    assert [row["method"] for row in evidence] == ["greedy", "mra"]
+    for row, stream in zip(evidence, events[:2]):
+        facts = [e for e in stream if e["frame"] == batch and e.get("parcel_id") == pid]
+        assert row["action"] == next(e["action"] for e in facts if e["type"] == "decision")
+        assert row["reason"] == next(e["reason"] for e in facts if e.get("kind") == "pool_rule")
+    csv_rows = csv.DictReader(StringIO(client.get(url + ".csv", params=focus).text))
+    assert [r["reason"] for r in csv_rows if r["section"].startswith("Pool actions")] == [
+        item["reason"] for item in evidence
+    ]
+    html = client.get(url + ".html", params=focus).text
+    assert html.index("Pool actions") < html.index("Selected OP ·")
+    assert evidence[0]["reason"] in html and "stage=1" in html
+
     actions = {}
     for run in events[:2]:
         for e in run:

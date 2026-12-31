@@ -220,6 +220,24 @@ def navigator(root: Path, selected_runs: list[dict], scan=False):
     return Trajectory(root, selected_runs, scan).navigation()
 
 
+def pool_evidence(root, experiment, selected, second, pid):
+    """Project a single replay row for an offline report, including methods without an action."""
+    trajectory = Trajectory(root, selected, False, experiment, at=second, trace=False)
+    row = trajectory.batch(second, pid)
+    decisions = []
+    for method, cell in zip(row["methods"], row["cells"]):
+        proof = cell["details"].get("evidence", [])
+        rule = next((fact for fact in proof if fact.get("stage") == "parcel"), {})
+        decisions.append({
+            "method": method["algorithm"], "batch": cell["batch"], "action": cell["action"],
+            "before": cell["state"], "after": (cell["after"] or {}).get("status"),
+            "reason": rule.get("reason"), "mechanism": method["mechanism"],
+            "decision_time_s": second, "divergent": row["divergent"], "evidence": proof,
+            "parcel_id": pid, "run_id": method["id"], "assignment_id": cell["assignment_id"],
+        })
+    return decisions
+
+
 def _query(key, seed, pins, view, scan, **options):
     root = home()
     experiment = study.experiment_for(root, key, view)

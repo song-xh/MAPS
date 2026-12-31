@@ -12,6 +12,10 @@ def _text(value):
 
 
 def _tables(data):
+    if data["decisions"]:
+        parcel = data["parcels"][data["focus"]["parcel"]]
+        second = data["decisions"][0]["decision_time_s"]
+        yield f'Pool actions · {parcel["label"]} · {_clock(second)}', data["decisions"]
     yield "Research question", [data["question"]] if data["question"] else []
     yield "Selection", [dict(**data["filters"], **data["window"], focus=data["focus"],
                              missing_methods=data["missing_methods"], missing_runs=data["missing_runs"])]
@@ -180,7 +184,8 @@ in the run’s events.jsonl. Select a batch to inspect its recorded facts in MAP
                 if k in ("run_id", "id"):
                     value = f'<span title="{value}">{value[:8]}</span>'
                 if k == "batch" and row[k] is not None:
-                    query = dict(**params, batch=row[k], stage=1 if row.get("event") == "decision" else 4)
+                    pool = section.startswith("Pool actions") or row.get("event") == "decision"
+                    query = dict(**params, batch=row[k], stage=1 if pool else 4)
                     if row.get("parcel_id"):
                         query["parcel"] = row["parcel_id"]
                     href = f'{base_url}#runs/{row["run_id"]}/simulation?' + urlencode(query)
