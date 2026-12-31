@@ -1006,7 +1006,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
   const path = '/api/runs/' + run.id + '/analysis'
   const params = '?' + new URLSearchParams(filters)
   const query = useQuery({
-    queryKey: ['analysis', run.id, params, experiment.runs.map((r) => [r.id, r.status])],
+    queryKey: ['analysis', run.id, experiment.name, params, experiment.runs.map((r) => [r.id, r.status])],
     queryFn: () => api<Dict>(path + params),
     placeholderData: keepPreviousData,
   })

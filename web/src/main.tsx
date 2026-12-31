@@ -28,6 +28,7 @@ import { Button, ErrorNotice, Loading } from './ui'
 import { Builder, clearDraft } from './Builder'
 import { Assets, Hub } from './Library'
 import { Experiments, RunPage } from './Experiments'
+import { RecycleBin, useHistorySync } from './History'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, staleTime: 20000, refetchOnWindowFocus: false } },
@@ -55,6 +56,7 @@ const routes = [
   ['replays', 'Replay Library', History],
 ] as const
 function App() {
+  useHistorySync()
   const [route, setRoute] = useState(location.hash.slice(1) || 'experiments')
   const [help, setHelp] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -90,7 +92,13 @@ function App() {
   const exp = [...experiments, ...presets].find((e) => e.runs.some((r) => r.id === id))
   const run = exp?.runs.find((r) => r.id === id)
   const current =
-    page === 'runs' ? (exp?.preset ? 'replays' : 'experiments') : page === 'new' ? 'experiments' : page
+    page === 'runs'
+      ? exp?.preset
+        ? 'replays'
+        : 'experiments'
+      : page === 'new' || page === 'trash'
+        ? 'experiments'
+        : page
   const heading = routes.find((r) => r[0] === current)?.[1] || 'Experiments'
   function create(spec?: Dict) {
     clearDraft()
@@ -214,6 +222,8 @@ function App() {
               <Assets create={create} />
             ) : page === 'algorithms' ? (
               <Hub create={create} />
+            ) : page === 'trash' ? (
+              <RecycleBin />
             ) : loading ? (
               <Loading />
             ) : page === 'runs' ? (
@@ -224,6 +234,7 @@ function App() {
               ) : (
                 <div className="empty">
                   This run is unavailable. <a href="#experiments">View experiments</a>
+                  <a href="#trash">Check recycle bin</a>
                 </div>
               )
             ) : (

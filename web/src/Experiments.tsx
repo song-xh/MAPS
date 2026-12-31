@@ -1,9 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
   ArrowRight,
   ChartNoAxesCombined,
+  ChevronDown,
   ChevronRight,
   CirclePlay,
   Copy,
@@ -13,14 +14,17 @@ import {
   FlaskConical,
   MapPinned,
   NotebookTabs,
+  Pencil,
   Play,
   RefreshCw,
   Search,
   Square,
+  Trash2,
   X,
 } from 'lucide-react'
 import { api, active, post, label, shortDate, modes, type Dict, type Experiment, type Run } from './api'
 import { Button, Loading, Status, ErrorNotice } from './ui'
+import { HistoryDialog, type Change } from './History'
 const Simulation = lazy(() => import('./Simulation'))
 const Analysis = lazy(() => import('./Analysis'))
 
@@ -149,9 +153,11 @@ function latest(e: Experiment) {
   return e.runs.find((r) => r.status === 'running') ?? e.runs.at(-1)!
 }
 function overall(e: Experiment) {
+  if (e.runs.some((r) => r.status === 'running')) return 'running'
+  if (e.runs.some(active)) return 'queued'
   const attempts = new Map(e.runs.map((r) => [r.algorithm + '#' + r.seed, r.status]))
   const states = new Set(attempts.values())
-  return ['running', 'queued', 'failed', 'cancelled'].find((s) => states.has(s)) ?? 'succeeded'
+  return ['failed', 'cancelled'].find((s) => states.has(s)) ?? 'succeeded'
 }
 const col = createColumnHelper<Experiment>()
 export function Experiments({
@@ -169,6 +175,9 @@ export function Experiments({
 }) {
   const [filter, setFilter] = useState(''),
     [status, setStatus] = useState('')
+  const [checked, setChecked] = useState<string[]>([])
+  const [expanded, setExpanded] = useState('')
+  const [change, setChange] = useState<Change>()
   const file = useRef<HTMLInputElement>(null)
   const load = useMutation({
     mutationFn: async (source: File) => post<Dict>('/api/experiments/parse', JSON.parse(await source.text())),
@@ -179,23 +188,48 @@ export function Experiments({
       (replayOnly ? presets : history).filter(
         (e) =>
           (status === '' || overall(e) === status) &&
-          [e.name, ...e.runs.map((r) => label(r.algorithm))]
+          [
+            e.name,
+            e.id,
+            e.spec?.scenario?.dataset,
+            ...e.runs.map((r) => [label(r.algorithm), r.id, r.seed].join(' ')),
+          ]
             .join(' ')
             .toLowerCase()
-            .includes(filter.toLowerCase()),
+            .includes(filter.trim().toLowerCase()),
       ),
     [history, presets, filter, status, replayOnly],
   )
+  const eligible = data.filter((e) => !e.runs.some(active))
+  const selected = eligible.filter((e) => checked.includes(e.id))
+  function toggle(exp: Experiment) {
+    if (exp.preset) open(latest(exp).id)
+    else setExpanded(exp.id === expanded ? '' : exp.id)
+  }
   const cols = [
     col.accessor('name', {
       header: 'Experiment',
       cell: (x) => (
         <div className="exp-name">
           <span>
-            <FlaskConical size={16} />
+            {x.row.original.preset ? (
+              <FlaskConical size={16} />
+            ) : (
+              <button
+                type="button"
+                aria-expanded={expanded === x.row.original.id}
+                aria-label={'Show runs for ' + x.getValue()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  toggle(x.row.original)
+                }}
+              >
+                {expanded === x.row.original.id ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              </button>
+            )}
           </span>
           <div>
-            <b>{x.getValue()}</b>
+            <b title={x.getValue()}>{x.getValue()}</b>
             <small>{x.row.original.preset ? 'Precomputed · P1' : shortDate(x.row.original.created_at)}</small>
           </div>
         </div>
@@ -220,12 +254,16 @@ export function Experiments({
       cell: ({ row }) => modes[latest(row.original).settings.mode],
     }),
     col.display({ id: 'runs', header: 'Runs', cell: ({ row }) => row.original.runs.length }),
-    col.display({ id: 'status', header: 'Status', cell: ({ row }) => <Status status={overall(row.original)} /> }),
+    col.display({
+      id: 'status',
+      header: 'Status',
+      cell: ({ row }) => <Status status={overall(row.original)} />,
+    }),
     col.display({
       id: 'action',
       header: '',
       cell: ({ row }) => (
-        <div className="row-actions">
+        <div className="row-actions" onClick={(event) => event.stopPropagation()}>
           {row.original.runs.some((r) => r.status === 'succeeded') && (
             <Button
               size="icon"
@@ -241,17 +279,38 @@ export function Experiments({
             </Button>
           )}
           {!row.original.preset && (
-            <Button
-              size="icon"
-              variant="ghost"
-              title="Copy configuration"
-              onClick={(e) => {
-                e.stopPropagation()
-                create(row.original.spec)
-              }}
-            >
-              <Copy />
-            </Button>
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                title="Rename experiment"
+                onClick={() => setChange({ action: 'rename', experiment: row.original })}
+              >
+                <Pencil />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                title="Copy configuration"
+                onClick={() => create(row.original.spec)}
+              >
+                <Copy />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="remove-history"
+                title={
+                  row.original.runs.some(active)
+                    ? 'Cancel active runs first'
+                    : 'Move experiment to recycle bin'
+                }
+                disabled={row.original.runs.some(active)}
+                onClick={() => setChange({ action: 'trash', experiments: [row.original] })}
+              >
+                <Trash2 />
+              </Button>
+            </>
           )}
           <Button
             variant="ghost"
@@ -274,11 +333,11 @@ export function Experiments({
           <p>
             {replayOnly
               ? 'Inspect saved city and Dash runs without starting a new simulation.'
-              : 'Run logistics simulations and compare platform decisions.'}
+              : 'Experiments and replays are saved in this local workspace. Expand an experiment to manage its runs.'}
           </p>
         </div>
         {!replayOnly && (
-          <>
+          <div className="row wrap">
             <input
               ref={file}
               hidden
@@ -290,11 +349,17 @@ export function Experiments({
                 e.target.value = ''
               }}
             />
+            <Button asChild variant="outline">
+              <a href="#trash">
+                <Trash2 />
+                Recycle bin
+              </a>
+            </Button>
             <Button variant="outline" onClick={() => file.current?.click()} disabled={load.isPending}>
               <FileUp />
               Import spec
             </Button>
-          </>
+          </div>
         )}
       </div>
       <ErrorNotice error={load.error} />
@@ -302,7 +367,8 @@ export function Experiments({
       <section className="panel history">
         <div className="between table-head">
           <h2>
-            {replayOnly ? 'Saved replays' : 'Experiment history'} <span className="counter">{data.length}</span>
+            {replayOnly ? 'Saved replays' : 'Experiment history'}{' '}
+            <span className="counter">{data.length}</span>
           </h2>
           <div className="row">
             <div className="search">
@@ -310,12 +376,23 @@ export function Experiments({
               <input
                 aria-label="Search experiments"
                 placeholder="Search experiments"
+                title="Search by experiment, dataset, method, seed or ID"
                 value={filter}
-                onChange={(e) => setFilter(e.target.value)}
+                onChange={(e) => {
+                  setFilter(e.target.value)
+                  setChecked([])
+                }}
               />
             </div>
             {!replayOnly && (
-              <select aria-label="Filter status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <select
+                aria-label="Filter status"
+                value={status}
+                onChange={(e) => {
+                  setStatus(e.target.value)
+                  setChecked([])
+                }}
+              >
                 <option value="">All statuses</option>
                 {['running', 'queued', 'succeeded', 'failed', 'cancelled'].map((v) => (
                   <option value={v} key={v}>
@@ -326,11 +403,45 @@ export function Experiments({
             )}
           </div>
         </div>
+        {selected.length > 0 && (
+          <div className="between history-selection">
+            <strong>{selected.length} selected</strong>
+            <div className="row">
+              <Button variant="ghost" size="sm" onClick={() => setChecked([])}>
+                Clear
+              </Button>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setChange({ action: 'trash', experiments: selected })}
+              >
+                <Trash2 />
+                Move to recycle bin
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="scroll">
           <table className="grid-table">
             <thead>
               {table.getHeaderGroups().map((g) => (
                 <tr key={g.id}>
+                  {!replayOnly && (
+                    <th className="select-history">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all finished experiments"
+                        disabled={!eligible.length}
+                        ref={(el) => {
+                          if (el) el.indeterminate = selected.length > 0 && selected.length < eligible.length
+                        }}
+                        checked={eligible.length > 0 && selected.length === eligible.length}
+                        onChange={(event) =>
+                          setChecked(event.target.checked ? eligible.map((e) => e.id) : [])
+                        }
+                      />
+                    </th>
+                  )}
                   {g.headers.map((h) => (
                     <th key={h.id}>{flexRender(h.column.columnDef.header, h.getContext())}</th>
                   ))}
@@ -339,11 +450,94 @@ export function Experiments({
             </thead>
             <tbody>
               {table.getRowModel().rows.map((row) => (
-                <tr key={row.original.id} onClick={() => open(latest(row.original).id)}>
-                  {row.getVisibleCells().map((c) => (
-                    <td key={c.id}>{flexRender(c.column.columnDef.cell, c.getContext())}</td>
-                  ))}
-                </tr>
+                <Fragment key={row.original.id}>
+                  <tr
+                    onClick={() => toggle(row.original)}
+                    className={expanded === row.original.id ? 'history-open' : ''}
+                  >
+                    {!replayOnly && (
+                      <td className="select-history" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={'Select ' + row.original.name}
+                          title={row.original.runs.some(active) ? 'Cancel active runs first' : undefined}
+                          checked={selected.includes(row.original)}
+                          disabled={row.original.runs.some(active)}
+                          onChange={(event) =>
+                            setChecked(
+                              event.target.checked
+                                ? [...checked, row.original.id]
+                                : checked.filter((id) => id !== row.original.id),
+                            )
+                          }
+                        />
+                      </td>
+                    )}
+                    {row.getVisibleCells().map((c) => (
+                      <td key={c.id}>{flexRender(c.column.columnDef.cell, c.getContext())}</td>
+                    ))}
+                  </tr>
+                  {expanded === row.original.id && (
+                    <tr className="history-details">
+                      <td colSpan={row.getVisibleCells().length + 1}>
+                        {row.original.runs.some(active) && (
+                          <small className="history-running">
+                            Wait for active runs to finish or cancel them before removing this experiment.
+                          </small>
+                        )}
+                        {row.original.runs.map((run) => (
+                          <div className="history-run" key={run.id}>
+                            <button onClick={() => open(run.id)}>
+                              <b>
+                                {label(run.algorithm)} · Seed {run.seed}
+                              </b>
+                              <small title={run.id}>
+                                #{run.id.slice(0, 8)} {run.repeat_of && '· Reproduction'}
+                              </small>
+                            </button>
+                            <small>{run.created_at && shortDate(run.created_at)}</small>
+                            <Status status={run.status} />
+                            <div className="row-actions">
+                              {run.status === 'succeeded' && (
+                                <Button size="sm" variant="ghost" onClick={() => open(run.id, 'analysis')}>
+                                  <ChartNoAxesCombined />
+                                  Analysis
+                                </Button>
+                              )}
+                              <Button size="sm" variant="ghost" onClick={() => open(run.id)}>
+                                <CirclePlay />
+                                Open
+                              </Button>
+                              {active(run) ? (
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  disabled={run.cancel_requested}
+                                  onClick={() => setChange({ action: 'cancel', run })}
+                                >
+                                  <Square />
+                                  {run.cancel_requested ? 'Cancelling' : 'Cancel run'}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="icon"
+                                  className="remove-history"
+                                  variant="ghost"
+                                  title="Move run to recycle bin"
+                                  onClick={() =>
+                                    setChange({ action: 'remove', experiment: row.original, run })
+                                  }
+                                >
+                                  <Trash2 />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -364,6 +558,15 @@ export function Experiments({
           </div>
         )}
       </section>
+      {change && (
+        <HistoryDialog
+          change={change}
+          close={(saved) => {
+            if (saved && change.action === 'trash') setChecked([])
+            setChange(undefined)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -444,7 +647,8 @@ export function RunPage({
           </select>
           {exp.preset ? (
             <span className="tag">
-              Precomputed · Target {run.settings.primary_platform} · Analysis through {run.settings.window_end}
+              Precomputed · Target {run.settings.primary_platform} · Analysis through{' '}
+              {run.settings.window_end}
             </span>
           ) : (
             <Status status={run.status} />
@@ -468,7 +672,12 @@ export function RunPage({
                   {run.status === 'failed' ? 'Retry' : 'Reproduce'}
                 </Button>
               )}
-              <Button variant="outline" size="icon" title="Copy configuration" onClick={() => create(exp.spec)}>
+              <Button
+                variant="outline"
+                size="icon"
+                title="Copy configuration"
+                onClick={() => create(exp.spec)}
+              >
                 <Copy />
               </Button>
             </>
@@ -489,7 +698,8 @@ export function RunPage({
             </Button>
           </div>
           <p>
-            {modes[run.settings.mode]} · {run.settings.cross_mechanism} · {exp.preset ? 'Legacy replay' : run.id}
+            {modes[run.settings.mode]} · {run.settings.cross_mechanism} ·{' '}
+            {exp.preset ? 'Legacy replay' : run.id}
           </p>
           {!exp.preset && (
             <div className="row wrap">
@@ -508,7 +718,8 @@ export function RunPage({
                 className="file"
                 download="experiment.json"
                 href={
-                  'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exp.spec, null, 2))
+                  'data:application/json;charset=utf-8,' +
+                  encodeURIComponent(JSON.stringify(exp.spec, null, 2))
                 }
               >
                 <Download size={14} />

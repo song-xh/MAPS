@@ -1,0 +1,111 @@
+.history .grid-table .select-history {
+  width: 28px;
+  padding: 0 0 0 18px;
+}
+.select-history input {
+  cursor: pointer;
+  vertical-align: middle;
+  margin: 0;
+}
+.history .exp-name button {
+  width: 34px;
+  height: 34px;
+  border-radius: inherit;
+}
+.history-open,
+.history-open .exp-name button,
+.history .exp-name button:hover {
+  background: #edf4ff;
+  color: var(--blue);
+}
+.history .row-actions .btn.icon {
+  width: 32px;
+  min-width: 32px;
+}
+.history .remove-history:hover:not(:disabled) {
+  background: #fff0f0;
+  color: #ba303a;
+}
+.history .history-details td:first-child {
+  background: #f8fafe;
+  cursor: default;
+  padding: 0 17px 0 56px;
+  white-space: normal;
+}
+.history-run {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(164px, 1fr) 128px 110px 242px;
+  gap: 10px;
+  padding: 11px 0;
+}
+.history-running {
+  padding-top: 12px;
+  color: #365891;
+}
+.history-run + .history-run,
+.history-bin article + article {
+  border-top: 1px solid #e3eaf3;
+}
+.history-run > button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.history-run > button:hover {
+  color: var(--blue);
+}
+.history-run .status {
+  justify-self: start;
+}
+.history-selection {
+  padding: 8px 22px;
+  color: #2255b0;
+  background: #eef5ff;
+  font-size: 13px;
+}
+.history-bin article {
+  padding: 20px 24px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.history-bin article > div:first-child,
+.history-dialog form {
+  display: grid;
+  gap: 7px;
+}
+.history-bin summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.history-bin details .row {
+  margin-top: 6px;
+}
+.history-dialog {
+  width: min(440px, calc(100% - 32px));
+  padding: 24px;
+  color: var(--ink);
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 16px 70px #162a4630;
+  overflow-wrap: anywhere;
+}
+.history-dialog::backdrop {
+  background: #12254066;
+}
+.history-dialog form {
+  gap: 15px;
+}
+.history-dialog .row {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 5px;
+}
+@media (max-width: 1250px) {
+  .history .grid-table :is(th, td) {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+  .history .exp-name b {
+    max-width: 180px;
+  }
+}
