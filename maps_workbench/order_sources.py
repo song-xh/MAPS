@@ -1,77 +1,10 @@
 """Inspect and stream named or numbered source columns without loading the entire dataset."""
 
-from collections import Counter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .imports import _arrival
+from .order_fields import infer_fields
 from .source_tables import read_tables, source_paths
-
-FIELDS = {
-    "order_id": ("id", "order", "index"),
-    "platform_id": ("platform", "company"),
-    "arrival_time": (
-        "time",
-        "timestamp",
-        "start_epoch_s",
-        "start_time",
-        "datetime",
-        "appear_time",
-    ),
-    "end_time": ("end_epoch_s",),
-    "longitude": ("lon", "lng", "x", "origin_lon"),
-    "latitude": ("lat", "y", "origin_lat"),
-    "destination_lon": ("destination_longitude", "dest_lon"),
-    "destination_lat": ("destination_latitude", "dest_lat"),
-    "parcel_type": ("type", "kind"),
-    "fare_amount": ("fare", "price"),
-    "capacity_units": ("capacity", "demand"),
-    "road_node_id": (
-        "node_id",
-        "road_node",
-        "node",
-        "nodeid",
-        "origin_node_id",
-        "路网节点编号",
-    ),
-}
-
-
-def _mapping(table, options):
-    names = {v.strip().lower(): v for v in table.columns}
-    first = table.example
-    paired_trip = len(first) == 7 and all(
-        v.isdigit() and len(v) in (10, 13) for v in first[1:3]
-    )
-    if not table.header and (table.format == "haikou" or paired_trip):
-        if len(table.columns) != 7:
-            raise ValueError("Haikou records must contain seven columns.")
-        mapping = dict(
-            zip(
-                (
-                    "order_id",
-                    "arrival_time",
-                    "end_time",
-                    "longitude",
-                    "latitude",
-                    "destination_lon",
-                    "destination_lat",
-                ),
-                table.columns,
-            )
-        )
-    else:
-        mapping = {
-            field: names[alias]
-            for field, aliases in FIELDS.items()
-            for alias in [next((a for a in (field, *aliases) if a in names), None)]
-            if alias
-        }
-    mapping.update(options.get("mapping", {}))
-    mapping = {k: str(v) for k, v in mapping.items() if v}
-    for field, col in mapping.items():
-        if col not in table.columns:
-            raise ValueError(f"Unknown column for {field}: {col}")
-    return mapping
+from .source_time import parse_clock, source_day, suggested_day
 
 
 def _zone(options):
@@ -92,6 +25,7 @@ class OrderSource:
             key = (table.format, table.header, tuple(table.columns))
             layouts.setdefault(key, []).append(table)
         self.tables = []
+        self._dates = []
         self._group_ids = []
         self._indices = {}
         self._zones = {}
@@ -110,13 +44,17 @@ class OrderSource:
                     for table in tables
                 ]
             first = tables[0]
-            mapping = _mapping(first, config)
-            self._indices[id_] = {k: first.columns.index(v) for k, v in mapping.items()}
             self._zones[id_] = _zone(config)
+            fields = infer_fields(first, config, self._zones[id_])
+            mapping = {k: field["column"] for k, field in fields.items()}
+            self._indices[id_] = {k: first.columns.index(v) for k, v in mapping.items()}
             self._options[id_] = config
             enabled = override.get("enabled", True)
             files = []
             for table in tables:
+                suggestion = suggested_day(table.sheet or "") or suggested_day(
+                    table.path.stem
+                )
                 selected = (
                     table.sheet is None
                     or "sheets" not in config
@@ -132,9 +70,21 @@ class OrderSource:
                         "header_row": table.header_row,
                         "encoding": table.encoding,
                         "delimiter": table.delimiter,
+                        "suggested_date": suggestion,
                     }
                 )
                 if selected and enabled:
+                    date_source = config.get("date_source", "auto")
+                    fixed = ""
+                    if date_source == "suggestion":
+                        if not suggestion:
+                            raise ValueError(
+                                f"{table.name}: no date found in the file or sheet name."
+                            )
+                        fixed = suggestion
+                    elif date_source == "manual":
+                        fixed = source_day(config.get("date_value", ""))
+                    self._dates.append(fixed)
                     self.tables.append(table)
                     self._group_ids.append(id_)
             self.all_groups.append(
@@ -146,6 +96,7 @@ class OrderSource:
                     "example": first.example,
                     "samples": first.samples[:6],
                     "mapping": mapping,
+                    "fields": fields,
                     "enabled": enabled,
                     "timezone": self._zones[id_].key,
                 }
@@ -179,7 +130,7 @@ class OrderSource:
                 if line % 32768 == 0:
                     progress("Reading files", idx, len(self.tables), table.name)
                 if row is not None:
-                    row.append(self._group_ids[idx])
+                    row.extend((self._dates[idx], self._group_ids[idx]))
                 yield idx, line, row
 
     def raw(self, row):
@@ -192,45 +143,28 @@ class OrderSource:
         indices = self._indices[group]
         if "arrival_time" not in indices:
             raise ValueError("Map an arrival time column.")
-        second, date = _arrival(row[indices["arrival_time"]], self._zones[group])
+        config = self._options[group]
+        second, date = parse_clock(
+            row[indices["arrival_time"]],
+            self._zones[group],
+            config.get("time_format", "auto"),
+        )
+        if row[-2]:
+            date = row[-2]
+        elif "date" in indices:
+            date = source_day(row[indices["date"]], config.get("date_format", "auto"))
         return second, date or "undated"
 
     def end_time(self, row):
         group = row[-1]
-        return _arrival(row[self._indices[group]["end_time"]], self._zones[group])
+        return parse_clock(
+            row[self._indices[group]["end_time"]],
+            self._zones[group],
+            self._options[group].get("time_format", "auto"),
+        )
 
 
 def inspect_orders(options, progress=lambda *_: None):
-    source = OrderSource(options)
-    groups = {
-        g["id"]: dict(g, raw_rows=0, invalid_rows=0, days=Counter(), errors=[])
-        for g in source.all_groups
-    }
-    for idx, line, row in source.rows(progress):
-        group = groups[source.group_id(idx)]
-        group["raw_rows"] += 1
-        try:
-            group["days"][source.arrival(row)[1]] += 1
-        except ValueError as exc:
-            group["invalid_rows"] += 1
-            if len(group["errors"]) < 8:
-                group["errors"].append(f"{source.name(idx)}:{line}: {exc}")
-    report = dict(
-        source.groups[0],
-        files=len(source.paths),
-        groups=list(groups.values()),
-        raw_rows=0,
-        invalid_rows=0,
-        errors=[],
-        days=Counter(),
-    )
-    for group in groups.values():
-        report["raw_rows"] += group["raw_rows"]
-        report["invalid_rows"] += group["invalid_rows"]
-        report["days"].update(group["days"])
-        report["errors"].extend(group["errors"])
-    for item in [report, *groups.values()]:
-        item["days"] = [
-            {"date": k, "raw_rows": v} for k, v in sorted(item["days"].items())
-        ]
-    return report
+    from .order_profiles import profile_orders
+
+    return profile_orders(OrderSource(options), progress)

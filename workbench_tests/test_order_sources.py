@@ -114,3 +114,70 @@ def test_inspect_multiple_sheets_and_parquet_with_group_mapping(client, tmp_path
     )
     assert subset["days"] == [{"date": "2024-03-02", "raw_rows": 1}]
     assert not subset["groups"][1]["enabled"]
+
+
+def test_inspect_recommends_exact_rows_for_reused_ids_and_profiles_mapped_fields(
+    client, tmp_path
+):
+    path = tmp_path / "jobs.csv"
+    path.write_text(
+        "id,platform,time,x,y,type,price,node_id\n"
+        "X,East,08:00,-73.9,40.8,0,0,a\n"
+        "X,East,08:00,-73.9,40.8,0,0,a\n"
+        "X,East,08:01,-73.8,40.7,1,,b\n"
+        ",West,08:02,-73.7,40.6,1,1,c\n"
+    )
+    report = inspect(client, path)
+    (group,) = report["groups"]
+    assert group["fields"]["arrival_time"]["confidence"] == "high"
+    assert group["fields"]["arrival_time"]["evidence"]
+    assert group["recommended"]["deduplication"] == "exact"
+    assert group["recommended"]["pickup_value"] == "0"
+    stats = group["stats"]
+    assert stats["duplicate_rows"] == 1 and stats["duplicate_ids"] == 2
+    assert stats["distinct_ids"] == stats["missing_ids"] == 1
+    assert stats["missing"]["fare_amount"] == 1
+    assert stats["platforms"] == {"East": 3, "West": 1}
+    assert stats["bounds"] == [-73.9, 40.6, -73.7, 40.8]
+    assert report["points"][0] == [-73.9, 40.8] and "a" in report["node_ids"]
+
+
+def test_group_timezones_date_clock_combinations_and_millisecond_epochs(
+    client, tmp_path
+):
+    separate = tmp_path / "by_day.csv"
+    separate.write_text("date;time;node\n31/12/2025;11:20 PM;a\n")
+    ticks = tmp_path / "ticks.tsv"
+    ticks.write_text("timestamp\tx\ty\n1451606400123\t-73.91\t40.78\n")
+    report = inspect(
+        client,
+        separate,
+        ticks,
+        groups=[
+            {"id": "g1", "date_format": "%d/%m/%Y", "time_format": "%I:%M %p"},
+            {"id": "g2", "timezone": "America/New_York"},
+        ],
+    )
+    first, second = report["groups"]
+    assert first["stats"]["min_time"] == "2025-12-31 23:20:00"
+    assert second["stats"]["max_time"] == "2015-12-31 19:00:00"
+    assert report["invalid_rows"] == 0
+
+
+def test_infer_numbered_clock_and_points_with_opt_in_file_dates(client, tmp_path):
+    folder = tmp_path / "jobs"
+    folder.mkdir()
+    for day in (11, 12):
+        (folder / f"batch_202402{day}").write_text(
+            "07:12,113.8,21.52\n07:13,113.9,21.49\n"
+        )
+    auto = inspect(client, folder)
+    assert auto["mapping"] == {"arrival_time": "1", "longitude": "2", "latitude": "3"}
+    assert auto["days"] == [{"date": "undated", "raw_rows": 4}]
+    assert auto["groups"][0]["files"][0]["suggested_date"] == "2024-02-11"
+    dated = inspect(client, folder, groups=[{"id": "g1", "date_source": "suggestion"}])
+    assert dated["days"] == [
+        {"date": f"2024-02-{day}", "raw_rows": 2} for day in (11, 12)
+    ]
+    manual = inspect(client, folder, date_source="manual", date_value="2024-06-20")
+    assert manual["days"] == [{"date": "2024-06-20", "raw_rows": 4}]
