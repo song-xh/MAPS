@@ -16,11 +16,18 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from mpcs.core.RoadArtifact import load_road_network_artifact
-from mpcs.core.TaskUtils import _gcj02_to_wgs84
 from mpcs.utils.Economics import haversine_distance
 
 from . import assets
-from .imports import _arrival, _parcel_fields, _point
+from .imports import _parcel_fields
+from .order_review import (
+    AcceptedProfile,
+    identity,
+    identity_rules,
+)
+from .order_review import (
+    location as order_location,
+)
 from .order_sources import OrderSource
 from .roads import bounds, preview_indices
 from .storage import database
@@ -36,14 +43,37 @@ class Adaptation:
         for key, mode in self.modes.items():
             if mode not in ("source", "fill", "generate"):
                 raise ValueError(f"Unknown adaptation for {key}")
-            if mode == "source" and key not in source.indices:
+            if mode == "source" and any(
+                not g["mapping"].get(key) for g in source.groups
+            ):
                 raise ValueError(f"Map {key} or choose a generation rule.")
-        self.labels = {
-            str(options.get(kind + "_value", kind)).strip().lower(): kind
-            for kind in ("pickup", "dropoff")
+        options = dict(options)
+        disabled = {
+            "parcel_type": ("pickup_probability",),
+            "fare_amount": ("pickup_fare", "dropoff_fare"),
+            "capacity_units": ("capacity_units",),
         }
-        if "" in self.labels or len(self.labels) != 2:
-            raise ValueError("Use distinct pickup and dropoff labels.")
+        for key, names in disabled.items():
+            if self.modes[key] == "source":
+                for name in names:
+                    options.pop(name, None)
+        self.labels = {}
+        overrides = {g["id"]: g for g in options.get("groups", [])}
+        for group in source.groups:
+            if self.modes["parcel_type"] == "generate" or not group["mapping"].get(
+                "parcel_type"
+            ):
+                continue
+            settings = {**options, **overrides.get(group["id"], {})}
+            labels = {
+                str(settings.get(kind + "_value", kind)).strip().lower(): kind
+                for kind in ("pickup", "dropoff")
+            }
+            if "" in labels or len(labels) != 2:
+                raise ValueError(
+                    f"{group['id']}: use distinct pickup and dropoff labels."
+                )
+            self.labels[group["id"]] = labels
         self.probability = float(options.get("pickup_probability", 0.7))
         self.fares = [
             round(float(v) * 100) for v in options.get("pickup_fare", [10, 15])
@@ -68,7 +98,7 @@ class Adaptation:
             )
         self.rng = random.Random(int(options.get("seed", 42)))
 
-    def apply(self, raw):
+    def apply(self, raw, group):
         generated = [
             k
             for k, mode in self.modes.items()
@@ -77,7 +107,7 @@ class Adaptation:
         if "parcel_type" in generated:
             kind = "pickup" if self.rng.random() < self.probability else "dropoff"
         else:
-            kind = self.labels.get(raw["parcel_type"].lower())
+            kind = self.labels[group].get(raw.get("parcel_type", "").lower())
             if not kind:
                 raise ValueError(
                     "Unknown or missing parcel type. Check the label mapping."
@@ -113,51 +143,50 @@ def _partition(source, folder, progress, days, invalid):
             days[day]["raw_rows"] += 1
 
 
-def _unique_orders(path, source, stats, invalid):
+def _unique_orders(path, source, stats, invalid, rules, missing):
     orders = {}
-    indices = source.indices
     with path.open(encoding="utf-8", newline="") as handle:
         for second, idx, line, *row in csv.reader(handle):
-            raw = {k: row[i].strip() for k, i in indices.items()}
+            raw = source.raw(row)
+            missing.update(k for k, v in raw.items() if not v)
             idx, line, second = int(idx), int(line), int(second)
             owner = raw.get("platform_id", "")
-            if "platform_id" in indices and not owner:
-                invalid(idx, line, "Missing source platform")
-                continue
             if raw.get("end_time"):
                 try:
-                    end, date = _arrival(raw["end_time"], source.zone)
+                    end, date = source.end_time(row)
                     if (date or path.name, end) < (path.name, second):
                         stats["reversed_timestamps"] += 1
                 except ValueError:
                     stats["invalid_end_times"] += 1
-            identifier = raw.get("order_id", "")
-            if not identifier:
-                identifier = f"anon-{idx + 1}-{line}"
+            group = source.group_id(idx)
+            rule = rules[group]
+            if not raw.get("order_id"):
                 stats["anonymous_rows"] += 1
-            key = (owner, identifier)
+            key = owner, identity(rule, raw, group, row, idx, line)
             if key in orders:
                 stats["duplicate_rows"] += 1
                 if orders[key][0] <= second:
                     continue
-            orders[key] = (second, idx, line, raw)
-    return sorted(orders.items(), key=lambda item: (item[1][0], item[0]))
+            identifier = raw.get("order_id") if rule["method"] == "order_id" else None
+            identifier = identifier or f"row-{idx + 1}-{line}"
+            if len(rules) > 1:
+                identifier = f"{group}:{identifier}"
+            orders[key] = (second, idx, line, owner, identifier, raw)
+    return sorted(orders.values(), key=lambda item: item[:3])
 
 
 def _prepare(options, source, output, network, progress):
-    required = {"longitude", "latitude", "arrival_time"}
-    if required - source.indices.keys():
-        raise ValueError("Map arrival time, longitude and latitude before validating.")
-    destinations = {"destination_lon", "destination_lat"} & source.indices.keys()
-    if len(destinations) == 1:
-        raise ValueError("Map both destination coordinates or leave both blank.")
+    identity_by_group = identity_rules(options, source.groups)
+    missing = Counter()
+    profile = AcceptedProfile()
+    destinations = "destination_lon" in source.indices
     adaptation = Adaptation(options, source)
     crs = options.get(
         "crs", "GCJ-02" if options.get("format") == "haikou" else "EPSG:4326"
     )
     radius = float(options.get("max_distance_m", 1000))
-    if crs not in ("EPSG:4326", "GCJ-02") or not isfinite(radius) or radius <= 0:
-        raise ValueError("Choose EPSG:4326 or GCJ-02 and a positive snap distance.")
+    if not isfinite(radius) or radius <= 0:
+        raise ValueError("Choose a positive snap distance.")
     invalid_rows = options.get("invalid_rows", "filter")
     unmatched = options.get("unmatched", "filter")
     if invalid_rows not in ("filter", "reject") or unmatched not in (
@@ -183,7 +212,7 @@ def _prepare(options, source, output, network, progress):
     errors, warnings, samples, points, extents = [], [], [], [], []
 
     def invalid(idx, line, reason):
-        message = f"{source.paths[idx].name}:{line}: {reason}"
+        message = f"{source.name(idx)}:{line}: {reason}"
         if invalid_rows == "reject":
             raise ValueError(message)
         stats["invalid_rows"] += 1
@@ -199,15 +228,29 @@ def _prepare(options, source, output, network, progress):
         "pickup_point": "origin",
         "dropoff_point": "destination" if destinations else "origin",
     }
+    if adaptation.modes["parcel_type"] != "generate":
+        rules["labels"] = adaptation.labels
+    if adaptation.modes["parcel_type"] == "source":
+        del rules["pickup_probability"]
+    if adaptation.modes["fare_amount"] == "source":
+        del rules["pickup_fare"], rules["dropoff_fare"]
+    if adaptation.modes["capacity_units"] == "source":
+        del rules["capacity_units"]
+    zones = sorted({g["timezone"] for g in source.groups})
     metadata = {
+        "deduplication": identity_by_group,
         "schema": "mapped-parcel-v2",
-        "format": options.get("format", "csv"),
+        "format": options.get("format", "auto"),
         "seed": int(options.get("seed", 42)),
         "crs": crs,
         "normalized_crs": "EPSG:4326",
         "network_path": network["path"],
         "network": network["id"],
-        "timezone": source.zone.key,
+        "timezone": zones[0] if len(zones) == 1 else source.zone.key,
+        "source_timezones": zones,
+        "formats": sorted(
+            {f["format"] for g in source.groups for f in g["files"] if f["selected"]}
+        ),
         "window_start": "00:00",
         "window_end": "24:00",
         "derivation": rules,
@@ -228,20 +271,13 @@ def _prepare(options, source, output, network, progress):
         )
         for index, (date, day) in enumerate(sorted(days.items())):
             progress("Matching days", index, len(days), date)
-            rows, coords = [], []
-            for (owner, identifier), (second, idx, line, raw) in _unique_orders(
-                folder / date, source, stats, invalid
+            rows, coords, nodes = [], [], []
+            for second, idx, line, owner, identifier, raw in _unique_orders(
+                folder / date, source, stats, invalid, identity_by_group, missing
             ):
                 try:
-                    fields, derived = adaptation.apply(raw)
-                    destination = destinations and fields["parcel_type"] == "dropoff"
-                    point = (
-                        _point(raw["destination_lon"], raw["destination_lat"])
-                        if destination
-                        else _point(raw["longitude"], raw["latitude"])
-                    )
-                    if crs == "GCJ-02":
-                        point = _gcj02_to_wgs84(point)
+                    fields, derived = adaptation.apply(raw, source.group_id(idx))
+                    point, node = order_location(raw, fields["parcel_type"], road, crs)
                 except ValueError as exc:
                     invalid(idx, line, exc)
                     continue
@@ -254,17 +290,21 @@ def _prepare(options, source, output, network, progress):
                         source_date=date,
                         arrival_time_s=second,
                         end_time=raw.get("end_time", ""),
-                        source=source.paths[idx].name,
+                        source=source.name(idx),
                         source_row=line,
+                        source_group=source.group_id(idx),
                         generated=derived,
                         **fields,
                     )
                 )
                 coords.append(point)
+                nodes.append(node)
             valid = []
-            for row, point, node in zip(
-                rows, coords, road.nearest_node_ids(coords), strict=True
-            ):
+            pending = [p for p, node in zip(coords, nodes, strict=True) if node is None]
+            nearest = iter(road.nearest_node_ids(pending)) if pending else iter(())
+            for row, point, node in zip(rows, coords, nodes, strict=True):
+                if node is None:
+                    node = next(nearest)
                 location = road.location(node)
                 distance = haversine_distance(point, location, 6371008.8)
                 if distance > radius:
@@ -294,6 +334,7 @@ def _prepare(options, source, output, network, progress):
             day["valid_rows"] = len(valid)
             stats["valid_rows"] += len(valid)
             if valid:
+                profile.add_day(valid)
                 table = pa.Table.from_pylist(valid)
                 pq.write_table(
                     table.replace_schema_metadata(
@@ -317,24 +358,59 @@ def _prepare(options, source, output, network, progress):
         warnings.append(
             "The arrival column sets the local day. Inconsistent end times are retained for audit."
         )
+    if len(zones) > 1:
+        warnings.append(
+            "Days and times use each group's local clock. The simulation compares local hours across groups."
+        )
     if crs == "GCJ-02" and metadata["format"] == "haikou":
         warnings.append(
             "GCJ-02 is inferred from local map matching. The source has no declared CRS."
         )
     if stats["duplicate_rows"]:
         warnings.append(
-            "Kept the earliest arrival per day, source platform and nonempty order ID."
+            "Kept the earliest arrival for each reviewed key within its layout, source platform and day."
         )
     sources = sorted(k for k, v in days.items() if v["valid_rows"])
-    owners = {k: f"P{i + 1}" for i, k in enumerate(sorted(counts)) if k}
+    owners = {k: f"P{i + 1}" for i, k in enumerate(sorted(set(counts) - {""}))}
+    stats["unowned_rows"] = sum(counts.get("", {}).values())
+    if owners and stats["unowned_rows"]:
+        warnings.append(
+            f"{stats['unowned_rows']:,} orders have no platform. Split daily orders to include all sources."
+        )
     platforms = min(16, max(2, len(owners)))
     defaults = (
         {platform: first_day[name] for name, platform in owners.items()}
-        if 2 <= len(owners) <= 16
+        if 2 <= len(owners) <= 16 and not stats["unowned_rows"]
         else {f"P{i + 1}": sources[i % len(sources)] for i in range(platforms)}
+    )
+    summary = profile.summary(stats["valid_rows"], generated)
+    summary.update(missing=dict(missing), groups=source.groups)
+    (output.parent / "profile.json").write_text(
+        json.dumps(
+            {
+                **summary,
+                "days": days,
+                "stats": stats,
+                "deduplication": identity_by_group,
+                "generated": generated,
+                "derivation": rules,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
     )
     return {
         **metadata,
+        "profile": {k: v for k, v in summary.items() if k != "groups"},
+        "groups": [
+            {
+                k: g[k]
+                for k in ("id", "columns", "mapping", "header", "timezone")
+                if k in g
+            }
+            for g in source.groups
+        ],
         "path": str(output),
         "options": options,
         "fields": source.columns,
@@ -367,7 +443,6 @@ def preview_daily(root, options, progress=lambda *_: None):
     options = {
         **options,
         "paths": [str(p) for p in source.paths],
-        "header": source.header,
     }
     reuse = assets._import_key(options, source.paths)
     with database(root) as db:
@@ -387,6 +462,11 @@ def preview_daily(root, options, progress=lambda *_: None):
     output.mkdir(parents=True)
     try:
         report = _prepare(options, source, output, network, progress)
+        from .allocation import suggest
+
+        report["suggestion"] = suggest(
+            {**report, "id": key, "available": True, "builtin": False}
+        )
         progress("Saving quality report", 1, 1, "")
         return assets.register(
             root, "datasets", name, report, key=key, preview=True, reuse_key=reuse

@@ -42,8 +42,10 @@ def plan(dataset, scenario):
                 and len(set(sources.values())) == scenario.platforms):
             return dict(scenario.model_dump(), sources=sources)
         allocation = allocation or "weighted"
-    elif not legacy and not allocation:
-        allocation = "original" if 2 <= len(owners) <= 16 else "weighted"
+    elif not legacy:
+        allocation = allocation or default_ownership(dataset)
+        if allocation == "original" and dataset["stats"].get("unowned_rows"):
+            raise ValueError("Some orders have no source platform. Choose a weighted split.")
     if allocation != "weighted" and (set(owners) != platforms or scenario.weights or legacy and sources != owners):
         raise ValueError("Choose weighted allocation to change original order ownership.")
     return dict(scenario.model_dump(), sources=sources, dataset_path=dataset["path"],
@@ -202,7 +204,7 @@ def counts(settings):
         from maps_demo.engine import available_orders
 
         generated = available_orders(settings)
-        return dict(daily=generated, available=generated, sampled=generated, errors=[])
+        return {"daily": generated, "available": generated, "sampled": generated, "errors": []}
     daily, available, sampled = defaultdict(dict), defaultdict(dict), defaultdict(dict)
     for _, platform, kind, total, rows in _windows(settings):
         daily[platform][kind] = total
@@ -211,7 +213,7 @@ def counts(settings):
         sampled[platform][kind] = len(rows) if quota == "all" else min(quota, len(rows))
     errors = [f"{p} has no tasks. Check the arrival window and pickup or dropoff limits."
               for p, counts in sampled.items() if not sum(counts.values())]
-    return dict(daily=daily, available=available, sampled=sampled, errors=errors)
+    return {"daily": daily, "available": available, "sampled": sampled, "errors": errors}
 
 
 def allocated_orders(settings):
@@ -240,3 +242,42 @@ def availability(root: Path, scenario: dict) -> dict:
     config = ScenarioConfig.model_validate(scenario)
     dataset = assets.get_asset(root, "datasets", config.dataset)
     return counts(plan(dataset, config))
+
+
+def default_ownership(dataset):
+    if 2 <= len(dataset["platform_map"]) <= 16 and not dataset["stats"].get("unowned_rows"):
+        return "original"
+    return "weighted"
+
+
+def suggest(dataset: dict) -> dict:
+    """Select the first hour meeting the sample caps, using the experiment's actual partition."""
+    if dataset.get("schema") != "mapped-parcel-v2":
+        raise ValueError("Select a day-partitioned order dataset.")
+    sources = dataset["default_sources"]["test"]
+    scenario = ScenarioConfig(
+        dataset=dataset["id"], network=dataset["network"], sources=sources, platforms=len(sources),
+        allocation=default_ownership(dataset), partition_seed=42, window_end="24:00",
+        pickups_per_platform=20, dropoffs_per_platform=5, vehicles_per_platform=5, vehicle_capacity=30,
+        step_size_s=20, deadline_s=720, service_radius_km=4,
+    )
+    settings = plan(dataset, scenario)
+    best, best_count = None, 0
+    for hour in range(24):
+        interval = {"window_start": f"{hour:02}:00", "window_end": f"{hour + 1:02}:00"}
+        supply = counts({**settings, **interval})
+        if supply["errors"]:
+            continue
+        total = sum(sum(values.values()) for values in supply["sampled"].values())
+        if total > best_count:
+            best, best_count = interval, total
+        if total == 25 * len(sources):
+            break
+    if best:
+        scenario = scenario.model_copy(update=best)
+        reason = (f"{best_count} orders across {len(sources)} platforms in the suggested hour. "
+                  "Up to 20 pickups and 5 drop-offs per platform.")
+    else:
+        reason = ("No single hour supplies every platform. Review the full day and change dates or "
+                  "allocation if any platform has no orders.")
+    return {"scenario": scenario.model_dump(), "reason": reason}

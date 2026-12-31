@@ -52,7 +52,8 @@ def main() -> int:
         from .assets import builtins
 
         checks = {name: find_spec(name) is not None for name in
-                  ("fastapi", "uvicorn", "pyarrow", "websockets", "psutil", "torch")}
+                  ("fastapi", "uvicorn", "pyarrow", "websockets", "psutil", "torch",
+                   "pyproj", "shapely", "xlrd", "openpyxl", "charset_normalizer")}
         checks["web bundle"] = Path(__file__).with_name("static").joinpath("index.html").is_file()
         print("Workspace", home())
         print("Node", shutil.which("node") or "not installed (build only)")

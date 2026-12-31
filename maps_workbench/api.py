@@ -14,7 +14,17 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import algorithms, analysis, assets, history_api, hub, import_jobs, replay, runs
+from . import (
+    algorithms,
+    analysis,
+    assets,
+    history_api,
+    hub,
+    import_jobs,
+    mapping_templates,
+    replay,
+    runs,
+)
 from .spec import ExperimentSpec, resolve
 from .storage import home
 
@@ -23,6 +33,7 @@ from .storage import home
 async def lifespan(app: FastAPI):
     root = home()
     assets.initialize(root)
+    mapping_templates.initialize(root)
     runs.initialize(root)
     scheduler = runs.Scheduler(root, concurrency=int(os.getenv("MAPS_WORKERS", "1")))
     scheduler.start()
@@ -34,6 +45,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
 app.include_router(hub.router)
+app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
 history_api.register(app, home)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
@@ -59,7 +71,16 @@ def stop():
 
 @app.get("/api/datasets")
 def datasets() -> list[dict]:
-    return assets.list_assets(home(), "datasets")
+    entries = assets.list_assets(home(), "datasets")
+    for item in entries:
+        if item.get("schema") == "mapped-parcel-v2" and item["available"] and "suggestion" not in item:
+            from .allocation import suggest
+
+            try:
+                item["suggestion"] = suggest(item)
+            except (ValueError, OSError) as exc:
+                item["warnings"] = [*item.get("warnings", []), str(exc)]
+    return entries
 
 
 @app.get("/api/networks")
@@ -82,11 +103,30 @@ def dataset_days(key: str) -> list[dict]:
     return dataset_detail(key).get("days", [])
 
 
+@app.get("/api/datasets/{key}/profile")
+def dataset_profile(key: str) -> dict:
+    import json
+
+    dataset = dataset_detail(key)
+    path = home() / "assets" / key / "profile.json"
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {k: dataset.get(k) for k in ("stats", "days", "fields", "mapping", "generated", "bounds")}
+
+
 @app.post("/api/scenarios/availability")
 def scenario_availability(scenario: dict) -> dict:
     from .allocation import availability
 
     return availability(home(), scenario)
+
+
+@app.post("/api/scenarios/suggest")
+def suggest_scenario(options: dict) -> dict:
+    from .allocation import suggest
+
+    dataset = assets.get_asset(home(), "datasets", options.get("dataset"))
+    return dataset.get("suggestion") or suggest(dataset)
 
 
 @app.get("/api/datasets/{key}/availability")
@@ -112,6 +152,20 @@ def upload(files: list[UploadFile]) -> list[str]:
     return paths
 
 
+@app.post("/api/imports/networks/inspect")
+def inspect_network_file(options: dict) -> dict:
+    from .roads import inspect_network
+
+    return inspect_network(options)
+
+
+@app.post("/api/imports/network-candidates")
+def network_candidates(options: dict) -> dict:
+    from .roads import network_candidates
+
+    return network_candidates(home(), options)
+
+
 @app.post("/api/imports/inspect")
 def inspect_files(options: dict, background: bool = False):
     from .order_sources import inspect_orders
@@ -134,7 +188,11 @@ def cancel_import(key: str):
 @app.post("/api/imports/{kind}/preview")
 def preview(kind: Literal["datasets", "networks"], options: dict, background: bool = False):
     try:
-        if kind == "datasets" and options.get("schema") == "mapped-parcel-v2":
+        if kind == "datasets" and (
+            options.get("schema") == "mapped-parcel-v2"
+            or "groups" in options
+            or options.get("format", "auto") in ("auto", "xlsx", "xls", "txt", "tsv")
+        ):
             from .daily_import import preview_daily
 
             if background:
@@ -207,9 +265,13 @@ def methods() -> list[dict]:
 def parse_spec(spec: ExperimentSpec) -> ExperimentSpec:
     """Expand optional CLI fields before editing the design in the workbench."""
     scenario = spec.scenario
-    if not scenario.sources and scenario.dataset in {"chengdu", "shanghai", "shanghai16"}:
+    if scenario.dataset != "synthetic":
+        from .allocation import plan
+
         dataset = assets.get_asset(home(), "datasets", scenario.dataset)
-        scenario.sources = dataset["default_sources"].get(scenario.split, {})
+        resolved = plan(dataset, scenario)
+        scenario.sources = resolved["sources"]
+        scenario.allocation = resolved["allocation"]
     return spec
 
 
