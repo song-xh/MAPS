@@ -39,6 +39,7 @@ export function DecisionFinder({
     const row = choices[i]
     if (row) update({ focus: { parcel: row.parcel, batch: row.batch }, page: undefined })
   }
+  const first = data.patterns.first[0]
   const hit = choices[index]
   const pair = kind === 'agreement' && hit
   if (pair)
@@ -99,6 +100,16 @@ export function DecisionFinder({
                 : t('No matching pair. Save a one-batch probe on each history.')
               : t('No matching orders in this selection.')}
         </span>
+      )}
+      {kind === 'agreement' && !fetching && !choices.length && first && (
+        <button
+          onClick={() =>
+            update({ find: 'first', focus: { parcel: first.parcel, batch: first.batch }, page: undefined })
+          }
+        >
+          {t('Inspect first divergence')}
+          <ChevronRight size={16} />
+        </button>
       )}
     </section>
   )

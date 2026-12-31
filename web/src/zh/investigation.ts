@@ -13,6 +13,7 @@ export default {
   'Explore recorded decisions without starting another run.': '直接查看所选实验已记录的决策，无需重新运行。',
   'Four platforms, 40 pickups and a shared fixed-payment mechanism. Edit any setting before running.':
     '四个平台、40 件取件，采用同一固定支付机制。运行前可修改任意实验设置。',
+  'Inspect first divergence': '查看首处分歧',
   'Find a decision': '查找决策',
   'Largest absolute contribution': '按贡献差额绝对值排序',
   'Different actions · same selected OP': '动作不同 · 所选范围收益相同',
