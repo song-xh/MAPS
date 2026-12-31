@@ -5,6 +5,13 @@ from pathlib import Path
 from . import assets
 from .spec import ALL, MIXED, TARGET
 
+_POLICY_EVIDENCE = {
+    "greedy": "Fare rank and feasible courier options",
+    "rl-capa": "Revenue score, threshold and local checks",
+    "ramcom": "Fare and sampled threshold",
+    "ppo": "Chosen action and execution only",
+}
+
 
 def _builtins() -> list[dict]:
     def method(key, label, modes, mechanism, description, *, category="Baseline", schema=None):
@@ -12,6 +19,7 @@ def _builtins() -> list[dict]:
             "id": key, "name": label, "version": "1", "modes": modes, "category": category,
             "mechanism": mechanism, "description": description, "builtin": True,
             "needs_model": key == "ppo", "future_orders": key == "impgta",
+            "evidence": _POLICY_EVIDENCE.get(key, "Local plan selection and execution"),
             "schema": {"type": "object", "properties": schema or {}, "additionalProperties": False},
         }
 
@@ -52,7 +60,10 @@ def _extensions(root, group):
 
 
 def catalog(root: Path) -> list[dict]:
-    return _builtins() + list(_extensions(root, "algorithms"))
+    return _builtins() + [
+        {**m, "evidence": "Action and execution, plus any observations supplied by the plugin"}
+        for m in _extensions(root, "algorithms")
+    ]
 
 
 def mechanisms(root: Path) -> list[dict]:

@@ -29,6 +29,8 @@ def run(settings):
 
 def test_modes_parameters_and_mixed_pool_rules(root):
     methods = algorithms.catalog(root)
+    recorded = {m["id"]: m["evidence"] for m in methods}
+    assert "threshold" in recorded["rl-capa"] and "threshold" not in recorded["ppo"]
     assert {m["id"] for m in methods if TARGET in m["modes"]} == {
         "greedy", "rl-capa", "impgta", "mra", "ramcom",
     }
@@ -49,6 +51,7 @@ def test_schema_controls_real_plugin_and_preserves_legacy_registration(root):
     threshold = hub.register_plugin(hub.LocalFile(path="examples/threshold_policy.py"))
     local = hub.register_plugin(hub.LocalFile(path="examples/custom_policy.py"))
     policy = next(m for m in algorithms.catalog(root) if m["id"] == "fare-threshold")
+    assert "plugin" in policy["evidence"]
     assert policy["plugin_id"] == threshold["id"] and policy["modes"] == [ALL, MIXED]
     assert Path(threshold["path"]).parent.name == threshold["id"]
 

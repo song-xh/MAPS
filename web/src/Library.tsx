@@ -644,6 +644,7 @@ export function Hub({ create }: { create: Create }) {
                 </span>
               </div>
               <p>{m.description}</p>
+              <small>Standalone evidence · {m.evidence}</small>
               <div className="row wrap">
                 {m.modes.map((mode: string) => (
                   <span key={mode} className="tag">

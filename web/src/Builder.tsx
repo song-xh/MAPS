@@ -900,6 +900,12 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         · {paymentName(r.cross_mechanism)}
                       </small>
                       {r.future_orders && <small>Uses future orders</small>}
+                      <small>
+                        Evidence ·{' '}
+                        {mixed
+                          ? 'Platform actions, shared matching and settlement'
+                          : methods.find((m) => m.id === r.algorithm)?.evidence}
+                      </small>
                       {Object.keys(r.params ?? {}).length > 0 && (
                         <small>
                           {Object.entries(r.params)
