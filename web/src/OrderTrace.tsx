@@ -4,6 +4,7 @@ import { api, label, paymentName, type Dict } from './api'
 import { clock, PoolAction } from './simulationBatch'
 import { pinRuns, runLink } from './study'
 import { t } from './i18n'
+import { OrderLineage } from './OrderLineage'
 import './orderTrace.css'
 
 type Props = {
@@ -226,6 +227,7 @@ export function OrderTrace({ data, focus, inspect, change, money }: Props) {
               'Select an action, assignment or outcome to replay it. Gaps use the baseline within each group.',
             )}
       </footer>
+      <OrderLineage runId={data.run_id} parcelId={pid} />
     </section>
   )
 }

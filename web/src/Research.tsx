@@ -337,7 +337,7 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
                 <ArrowUpRight />
               </Button>
               <CopyLink route={link} />
-              {v.attempts.some((r: Dict) => r.status === 'succeeded') && (
+              {current?.status === 'succeeded' && (
                 <Button size="sm" variant="outline" asChild>
                   <a href={'/api/views/' + v.id + '/package.zip'} download>
                     <Download /> {t('Evidence ZIP')}

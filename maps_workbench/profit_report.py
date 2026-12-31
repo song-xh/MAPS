@@ -114,6 +114,7 @@ def export_html(data, base_url):
     if not data["view"]:
         state["selection"] = [r["id"] for r in data["sources"]]
     link = f'{base_url}#runs/{data["run_id"]}/profit?' + urlencode({**params, "restore": _text(state)})
+    reopen = f' · <a href="{escape(link)}">Reopen this comparison</a>' if base_url else ""
     title = _cell(data["experiment"])
     filters = data["filters"]
     html = [f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>OP evidence · {title}</title>
@@ -131,7 +132,7 @@ tr:hover{{background:#f5f8fe}}summary{{cursor:pointer;margin-top:20px;color:#184
 @media print{{section{{overflow:visible;max-height:none}}td,th{{white-space:normal;overflow-wrap:anywhere;padding:3px}}
 table{{table-layout:fixed;font-size:9px}}}}</style><body>
 <header><h1>{title}</h1><p>Operating profit · Seed {data["seed"]} · {_cell(data["registry"]["profit"]["version"])}
- · <a href="{escape(link)}">Reopen this comparison</a></p></header>"""]
+{reopen}</p></header>"""]
     if data.get("variant_name"):
         html.append(f'<h2>Condition · {_cell(data["variant_name"])}</h2>')
     if data["question"]:
@@ -186,7 +187,7 @@ in the run’s events.jsonl. Select a batch to inspect its recorded facts in MAP
                     value = f'<span title="{value}">{row[k]:.4f}</span>'
                 if k in ("run_id", "id"):
                     value = f'<span title="{value}">{value[:8]}</span>'
-                if k == "batch" and row[k] is not None:
+                if base_url and k == "batch" and row[k] is not None:
                     pool = section.startswith("Pool actions") or row.get("event") == "decision"
                     query = dict(**params, batch=row[k], stage=1 if pool else 4)
                     if row.get("parcel_id"):

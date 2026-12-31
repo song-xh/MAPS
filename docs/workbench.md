@@ -215,6 +215,20 @@ The API exposes `POST /api/training/validate`, `GET` and `POST /api/training`, a
 
 In **Data Center**, open a dataset to inspect its version, source, spatial coverage, daily and hourly counts, parcel properties, sample, field mapping and quality report. Built-in and imported assets share this view. Older imports compute unavailable profiles from their saved orders on first access. Synthetic describes its generator. Preview the selected time window and sample limits in the builder to see how many eligible records the experiment will use.
 
+## Investigate and share a finding
+
+Open **Experiments → Investigate a question**. Choose a new editable example or a completed study, then choose the question. The public example uses the Synthetic workload, seed 11, Greedy and MRA with a shared random pool and fixed payment. The [CLI example](../examples/experiment.json) also includes seed 17.
+
+In **OP gap**, choose the largest signed contribution by absolute value, the first disagreement, different actions with the same selected OP, or the same action with a different outcome. The last option compares assignment status, serving platform and physical outcome. An absent action never counts as a wait. The OP filter follows the selected posting window and ledger. Action filters use recorded decisions throughout the run. A separate group label identifies descriptive comparisons that cross a mechanism or evaluation boundary.
+
+For **Disagreement disappears in both probes**, select a result and open its verified pair. If no pair qualifies, inspect the first divergence, choose **Probe this decision**, then run **One batch · platform policy** once on each of the two reference runs. Keep the same batch, platform, pickup and information permissions. The selector only lists a pickup when the two original actions differ and the two methods agree within each saved history.
+
+In **Simulation**, select an order and open **Compare reads**. Try all four evidence questions or choose a single query. The result separates server readings from browser time. [Measurements](probe-performance.md) describe construction, fresh reads and reuse. Open **Order source and preparation** in the profit trace to see the origin of an attribute or [compare preparation rules](order-lineage.md) in Data Center.
+
+With both histories visible, open **Question & findings**, enter a title and interpretation, and save. **View records** and the copied link keep the reference order and trial IDs. Another trial leaves the finding intact. **Evidence ZIP** downloads a local package. Extract the folder and open `index.html` offline. The ledger, experiment settings, chosen events and cited versions travel with the finding. A paired finding also includes the two histories. The package lists required inputs for re-execution. Review permissions and study notes before sharing any exported records.
+
+In a new installation, **Import spec** reads the extracted `experiment.json`. The Synthetic example needs no external files. Imported datasets, networks, custom policies and learned models require the corresponding registrations. Review missing inputs before launching another run. The original Dash archives support review using the evidence present in each recording.
+
 ## Follow one decision across methods
 
 1. In **Analysis**, click one batch or drag over several. Switch between **OP per batch** and **Assignments per batch** without changing the selection. The faded bars keep the rest of the run in view. **Full range** resets the time selection.

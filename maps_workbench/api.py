@@ -22,7 +22,9 @@ from . import (
     history_api,
     hub,
     import_jobs,
+    lineage,
     mapping_templates,
+    packages,
     probes,
     profit,
     replay,
@@ -53,6 +55,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="MAPS Logistics Lab", lifespan=lifespan)
 app.include_router(hub.router)
 app.include_router(mapping_templates.router)
+app.include_router(lineage.router)
 app.include_router(analysis.router)
 app.include_router(contrasts.router)
 app.include_router(study.router)
@@ -61,6 +64,7 @@ app.add_exception_handler(training.TrainingError, training_api.invalid)
 app.include_router(probes.router)
 app.include_router(trajectory.router)
 app.include_router(profit.router)
+app.include_router(packages.router)
 history_api.register(app, home)
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=2)
 
