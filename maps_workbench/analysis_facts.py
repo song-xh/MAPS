@@ -109,7 +109,11 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
 
 @lru_cache(maxsize=6)
 def _read(root: Path, key: str, modified: tuple):
-    meta, catalog = frame_index.read_catalog(root, key)
+    return _read_sources(root, key)
+
+
+def _read_sources(root, key, scan_stats=None):
+    meta, catalog = frame_index.read_catalog(root, key, scan_stats, scan=scan_stats is not None)
     if not meta and key.startswith("preset:"):
         _, raw = replay._source(key)
         meta = raw["meta"]
@@ -137,12 +141,17 @@ def _read(root: Path, key: str, modified: tuple):
         step = settings["step_size_s"]
         hour, minute = map(int, settings["window_start"].split(":"))
         first = 3600 * hour + 60 * minute
-        batches = _event_batches(root / "runs" / key / "events.jsonl", catalog, platforms, first, end, step, orders)
+        events = root / "runs" / key / "events.jsonl"
+        batches = _event_batches(events, catalog, platforms, first, end, step, orders)
+        if scan_stats is not None and events.exists():
+            scan_stats["bytes_read"] += events.stat().st_size
     return catalog, batches, platforms, meta["platforms"], first, end, step, orders
 
 
-def read_facts(root, run):
+def read_facts(root, run, *, scan_stats=None):
     key = run["id"]
+    if scan_stats is not None:
+        return _read_sources(root, key, scan_stats)
     path = root / "runs" / key / "events.jsonl"
     shared = path.with_name("shared.json.gz")
     if run.get("preset"):

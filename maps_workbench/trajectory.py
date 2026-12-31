@@ -73,7 +73,7 @@ def _location(record, pid, second):
 
 
 def _statistics(start, stats, scan):
-    counts = {k: stats[k] for k in ("blocks_read", "index_read_bytes", "index_bytes", "built_blocks",
+    counts = {k: stats[k] for k in ("blocks_read", "partitions_decoded", "index_read_bytes", "index_bytes", "built_blocks",
                                     "write_bytes", "tail_frames", "build_ms")}
     return {
         **counts, "source": "scan" if scan else "index", "query_ms": (perf_counter() - start) * 1000,
@@ -82,7 +82,7 @@ def _statistics(start, stats, scan):
 
 
 class Trajectory:
-    def __init__(self, root, selected, scan, experiment=None, *, at=None, trace=True):
+    def __init__(self, root, selected, scan, experiment=None, *, at=None, trace=True, parcel=None):
         self.start = perf_counter()
         self.stats = Counter()
         self.scan = scan
@@ -92,7 +92,7 @@ class Trajectory:
         self.catalog = {}
         self.conflicts = set()
         self.provisional = any(r["status"] in ("queued", "running") for r in selected)
-        records = [read_run(root, r, self.stats, scan, at=at, trace=trace) for r in selected]
+        records = [read_run(root, r, self.stats, scan, at=at, trace=trace, parcel=parcel) for r in selected]
         self.diagnostics = study.input_differences(root, selected, records)
         by_method = {study.method_id(run): (run, record) for run, record in zip(selected, records)}
         design = experiment or {"runs": selected}
@@ -117,9 +117,9 @@ class Trajectory:
                 self.diagnostics.append(f"{name}: replay blocks unavailable {record.missing}")
             if record.batches and not record.meta:
                 self.diagnostics.append(f"{name}: recorded catalog unavailable")
-            for pid, parcel in record.catalog.items():
-                previous = self.catalog.setdefault(pid, parcel)
-                if any(previous.get(k) != parcel.get(k) for k in identity):
+            for pid, entry in record.catalog.items():
+                previous = self.catalog.setdefault(pid, entry)
+                if any(previous.get(k) != entry.get(k) for k in identity):
                     self.conflicts.add(pid)
         if self.conflicts:
             self.diagnostics.append("Conflicting parcel identities are excluded from pool comparisons.")
@@ -249,7 +249,7 @@ def pool_evidence(root, experiment, selected, second, pid):
     return decisions
 
 
-def _query(key, seed, pins, view, scan, **options):
+def _selection(key, seed, pins, view):
     root = home()
     experiment = study.experiment_for(root, key, view)
     current = next(r for r in experiment["runs"] if r["id"] == key)
@@ -260,6 +260,11 @@ def _query(key, seed, pins, view, scan, **options):
     selected = study.select_runs(experiment, seed, pinned)
     if not selected:
         raise ValueError("No visible runs for this seed.")
+    return root, experiment, selected
+
+
+def _query(key, seed, pins, view, scan, **options):
+    root, experiment, selected = _selection(key, seed, pins, view)
     return Trajectory(root, selected, scan, experiment, **options)
 
 
@@ -267,6 +272,19 @@ def _query(key, seed, pins, view, scan, **options):
 def trajectory(key: str, seed: int | None = None, pins: str | None = None,
                view: str | None = None, scan: bool = False):
     return _query(key, seed, pins, view, scan).navigation()
+
+
+@router.get("/runs/{key}/trajectory/compare")
+def compare(key: str, seed: int | None = None, pins: str | None = None, view: str | None = None,
+            parcel: str | None = None, start_s: int | None = None, end_s: int | None = None,
+            platform: str = "", kind: str | None = None):
+    from .query_evidence import KINDS, compare_queries
+
+    root, experiment, selected = _selection(key, seed, pins, view)
+    if kind in ("parcel", "assignment") and not parcel:
+        raise ValueError("Select a parcel to compare its evidence.")
+    return compare_queries(root, experiment, selected, parcel=parcel, start_s=start_s, end_s=end_s,
+                           platform=platform, kinds=(kind,) if kind else KINDS)
 
 
 @router.get("/runs/{key}/trajectory/batch")
@@ -278,7 +296,7 @@ def batch(key: str, decision_time_s: int, seed: int | None = None, pins: str | N
 @router.get("/runs/{key}/trajectory/evidence")
 def evidence(key: str, decision_time_s: int, parcel: str, seed: int | None = None,
              pins: str | None = None, view: str | None = None, scan: bool = False, trace: bool = True):
-    comparison = _query(key, seed, pins, view, scan, at=decision_time_s, trace=trace)
+    comparison = _query(key, seed, pins, view, scan, at=decision_time_s, trace=trace, parcel=parcel)
     return comparison.batch(decision_time_s, parcel, trace)
 
 
@@ -289,7 +307,7 @@ def assignment(key: str, assignment_id: str, view: str | None = None, scan: bool
     experiment = study.experiment_for(root, key, view)
     run = next(r for r in experiment["runs"] if r["id"] == key)
     start, stats = perf_counter(), Counter()
-    record = read_run(root, run, stats, scan)
+    record = read_run(root, run, stats, scan, assignment=assignment_id)
     locations = [{"parcel_id": pid, **_location(record, pid, t)}
                  for t, pid in record.assignments.get(assignment_id, ())]
     return {"run_id": key, "assignment_id": assignment_id, "locations": locations,

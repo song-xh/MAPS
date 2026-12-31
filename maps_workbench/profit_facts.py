@@ -43,8 +43,8 @@ def _item(parcel, events, platforms, complete):
                 "contract": posting.get("economics_contract_version"), "events": events}
 
 
-def ledger(root, run):
-    catalog, frames, platforms, _, first, limit, step, events = read_facts(root, run)
+def ledger(root, run, *, scan_stats=None):
+    catalog, frames, platforms, _, first, limit, step, events = read_facts(root, run, scan_stats=scan_stats)
     legacy = run.get("preset", False)
     diagnostics = []
     missing_catalog = not catalog and run["summary"]["total"] > 0

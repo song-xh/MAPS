@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { api, methodLabel, methodKey, paymentName, type Dict } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
+import QueryComparison from './QueryComparison'
 import './simulationBatch.css'
 
 export const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
@@ -241,6 +242,9 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
 type MatrixProps = NavigationProps & {
   url: string
   runId: string
+  pause: () => void
+  platforms: string[]
+  catalog?: Dict
   stage: number
   onMap: (id: string) => void
   onPick: (id: string) => void
@@ -387,6 +391,12 @@ export function Matrix(props: MatrixProps) {
             ))}
           </div>
         </details>
+        <QueryComparison
+          {...props}
+          parcel={selected ?? data.first?.parcel_id}
+          clock={clock}
+          status={status}
+        />
         <Divergences
           {...props}
           go={(...args) => {

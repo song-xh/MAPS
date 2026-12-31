@@ -165,6 +165,7 @@ def _partition(root, run, index, stats, scan):
     if sealed and not scan:
         rows = _stored(source, directory / "index" / f"part-{index:04d}.json.gz", stats)
         if rows is not None:
+            stats["partitions_decoded"] += 1
             return rows[:size], []
     start = perf_counter()
     raw = _raw(root, run, index, stats)
@@ -178,6 +179,79 @@ def _partition(root, run, index, stats, scan):
         stats["index_bytes"] += size
         stats["build_ms"] += (perf_counter() - start) * 1000
     return rows, raw
+
+
+def block_count(run):
+    return (run["frames"] + CHUNK_FRAMES - 1) // CHUNK_FRAMES
+
+
+def _sources(root, run, missing):
+    stamps = []
+    for index in range(block_count(run)):
+        source = replay.chunk_path(root, run["id"], index)
+        try:
+            stamp = source.stat().st_mtime_ns if source is not None else None
+        except FileNotFoundError:
+            stamp = None
+        if stamp is None:
+            missing.append(index)
+        stamps.append(stamp)
+    return stamps
+
+
+def locate(root, run, stats, missing, *, parcel=None, assignment=None, settlement=False):
+    """One run-local directory for sealed blocks. Always examine the published tail."""
+    key = run["id"]
+    stamps = _sources(root, run, missing)
+    tail = run["frames"] % CHUNK_FRAMES and run["status"] in ("queued", "running")
+    if tail:
+        stamps.pop()
+    blocks = {len(stamps)} if tail and len(stamps) not in missing else set()
+    if not any(stamps):
+        return blocks
+    path = _directory(root, key) / "index" / "locations.json.gz"
+    source = replay.chunk_path(root, key, next(i for i, stamp in enumerate(stamps) if stamp))
+    directory = _stored(source, path, stats)
+    if not directory or directory["sources"] != stamps:
+        started, prior = perf_counter(), stats["build_ms"]
+        parcels, assignments, ids = defaultdict(set), defaultdict(set), defaultdict(set)
+        for i, stamp in enumerate(stamps):
+            if stamp is None:
+                continue
+            rows, _ = _partition(root, run, i, stats, False)
+            for row in rows:
+                for pid, item in row["items"].items():
+                    parcels[pid].add(i)
+                    aid = item["assignment_id"]
+                    if aid:
+                        ids[pid].add(aid)
+                        assignments[aid].add(i)
+        directory = {"sources": stamps, **{
+            name: {k: sorted(v) for k, v in values.items()}
+            for name, values in (("parcels", parcels), ("assignments", assignments), ("ids", ids))
+        }}
+        size = _write(path, directory)
+        stats["write_bytes"] += size
+        stats["index_bytes"] += size
+        stats["build_ms"] = prior + (perf_counter() - started) * 1000
+    if assignment:
+        blocks.update(directory["assignments"].get(assignment, ()))
+    elif settlement and not key.startswith("preset:"):
+        for aid in directory["ids"].get(parcel, ()):
+            blocks.update(directory["assignments"][aid])
+    else:
+        blocks.update(directory["parcels"].get(parcel, ()))
+    return blocks
+
+
+def start_second(settings):
+    hour, minute = map(int, settings["window_start"].split(":"))
+    return hour * 3600 + minute * 60
+
+
+def decision_block(meta, second):
+    settings = meta["settings"]
+    return (second - start_second(settings)) // settings["step_size_s"] // CHUNK_FRAMES
 
 
 @dataclass
@@ -205,7 +279,7 @@ class RunIndex:
 
 
 def read_run(root: Path, run: dict, stats=None, scan=False, *, initial_only=False,
-             at=None, trace=True) -> RunIndex:
+             at=None, trace=True, parcel=None, assignment=None) -> RunIndex:
     """Read one publication. Only the selected decision needs a full world snapshot."""
     result = RunIndex()
     if not run["frames"]:
@@ -213,16 +287,27 @@ def read_run(root: Path, run: dict, stats=None, scan=False, *, initial_only=Fals
     if stats is None:
         stats = Counter()
     result.meta, result.catalog = read_catalog(root, run["id"], stats, scan)
-    blocks = range((run["frames"] + CHUNK_FRAMES - 1) // CHUNK_FRAMES)
+    blocks = range(block_count(run))
     if initial_only:
         blocks = [0]
-    elif at is not None and not trace and not scan and run["id"].startswith("preset:"):
-        # The archived ledger contains physical timestamps, including empty batches.
-        timeline = replay.timeline(root, run["id"])
-        if timeline:
-            result.last = timeline[-1]["decision_time_s"]
-        blocks = sorted({0} | {(b["batch"] - 1) // CHUNK_FRAMES for b in timeline
-                               if b["decision_time_s"] == at and b["batch"] <= run["frames"]})
+    elif not scan and assignment:
+        blocks = sorted(locate(root, run, stats, result.missing, assignment=assignment))
+    elif at is not None and not scan and result.meta and (not trace or parcel):
+        needed = {0}
+        if trace:
+            needed.update(locate(root, run, stats, result.missing, parcel=parcel))
+        else:
+            _sources(root, run, result.missing)
+        if run["id"].startswith("preset:"):
+            timeline = replay.timeline(root, run["id"])[:run["frames"]]
+            if timeline:
+                result.last = timeline[-1]["decision_time_s"]
+            needed.update((b["batch"] - 1) // CHUNK_FRAMES for b in timeline if b["decision_time_s"] == at)
+        else:
+            settings = result.meta["settings"]
+            result.last = start_second(settings) + (run["frames"] - 1) * settings["step_size_s"]
+            needed.add(decision_block(result.meta, at))
+        blocks = sorted(needed.intersection(blocks).difference(result.missing))
     for index in blocks:
         rows, raw = _partition(root, run, index, stats, scan)
         if not rows:
@@ -251,8 +336,11 @@ def find_receipt(root, run, pid, batch):
     if batch < 1:
         raise ValueError("Batch numbers start at one.")
     stats = Counter()
-    last = (run["frames"] + CHUNK_FRAMES - 1) // CHUNK_FRAMES
-    for i in range((batch - 1) // CHUNK_FRAMES, last):
+    start = (batch - 1) // CHUNK_FRAMES
+    blocks = range(start, block_count(run))
+    if (_directory(root, run["id"]) / "index" / "locations.json.gz").is_file():
+        blocks = sorted(i for i in locate(root, run, stats, [], parcel=pid) if i >= start)
+    for i in blocks:
         rows, raw = _partition(root, run, i, stats, False)
         for row in rows:
             item = row["items"].get(pid)

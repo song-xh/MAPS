@@ -402,6 +402,9 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
       {comparison && (
         <Matrix
           runId={run.id}
+          pause={pause}
+          platforms={meta?.primary_platform ? [meta.primary_platform] : (meta?.platforms ?? [])}
+          catalog={shared.data?.catalog}
           data={comparison}
           url={point ? url + '/batch?' + params : ''}
           moment={point}

@@ -1,0 +1,108 @@
+.query-dialog {
+  width: min(980px, 96vw);
+  max-height: 90dvh;
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.query-dialog::backdrop {
+  background: #11213766;
+}
+.query-dialog header,
+.query-dialog h3,
+.query-result,
+.query-dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.query-dialog header {
+  justify-content: space-between;
+}
+.query-dialog h2,
+.query-dialog h3 {
+  margin: 0;
+}
+.query-dialog h3 {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.query-dialog p {
+  margin: 5px 0 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.query-dialog fieldset {
+  background: #f2f6fc;
+  border: 0;
+  border-radius: 9px;
+  padding: 12px;
+  margin: 0;
+  align-items: flex-end;
+}
+.query-dialog label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+.query-dialog fieldset select {
+  width: 100%;
+}
+.query-dialog section {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.query-dialog section p[role='status'],
+.query-dialog h3 span {
+  color: #9e5a06;
+  font-size: 12px;
+}
+.query-dialog h3 span[data-ok='true'] {
+  color: #087156;
+}
+.query-result {
+  gap: 1px 10px;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.query-result span {
+  color: #43536a;
+}
+.query-table {
+  margin-block: 10px;
+  overflow: auto;
+}
+.query-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.query-table td,
+.query-table th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+.query-table thead {
+  background: #f4f7fc;
+}
+.query-table th:first-child {
+  text-align: left;
+}
+.query-dialog summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+.query-dialog pre {
+  overflow: auto;
+  max-height: 240px;
+  font-size: 12px;
+  background: #f4f7fc;
+  padding: 10px;
+}
