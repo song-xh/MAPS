@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Download, Save, Trash2, Upload } from 'lucide-react'
 import { api, type Dict } from './api'
 import { Button, ErrorNotice } from './ui'
-import { fields } from './OrderMapping'
+import { fields, groupLabel } from './OrderMapping'
 
 const attributes = ['parcel_type', 'fare_amount', 'capacity_units']
 const defaults: Dict = {
@@ -12,8 +12,14 @@ const defaults: Dict = {
   pickup_fare: [10, 15],
   dropoff_fare: 0,
   capacity_units: [2, 10],
-  pickup_value: 'pickup',
-  dropoff_value: 'dropoff',
+}
+
+export function groupLabels(group: Dict, edit: Dict, mode: string): Dict {
+  if (mode === 'generate' || !group.mapping.parcel_type) return {}
+  return {
+    pickup_value: edit.pickup_value ?? group.recommended.pickup_value ?? 'pickup',
+    dropoff_value: edit.dropoff_value ?? group.recommended.dropoff_value ?? 'dropoff',
+  }
 }
 
 export function attributePolicy(groups: Dict[], options: Dict) {
@@ -26,18 +32,9 @@ export function attributePolicy(groups: Dict[], options: Dict) {
         ? 'fill'
         : 'source'
   }
-  const labels = groups.find((g) => g.recommended?.pickup_value != null)?.recommended
-  const values = {
-    ...defaults,
-    ...(labels && { pickup_value: labels.pickup_value, dropoff_value: labels.dropoff_value }),
-    ...options,
-  }
+  const values = { ...defaults, ...options }
   const adaptation = { ...rules, ...options.adaptation }
   const selected: Dict = { adaptation }
-  if (adaptation.parcel_type !== 'generate') {
-    selected.pickup_value = values.pickup_value
-    selected.dropoff_value = values.dropoff_value
-  }
   if (adaptation.parcel_type !== 'source') selected.pickup_probability = values.pickup_probability
   if (adaptation.fare_amount !== 'source') {
     selected.pickup_fare = values.pickup_fare
@@ -48,11 +45,19 @@ export function attributePolicy(groups: Dict[], options: Dict) {
   return { selected, rules }
 }
 
-type Props = { groups: Dict[]; options: Dict; patch: (v: Dict) => void }
-export function Adaptation({ groups, options, patch }: Props) {
+type Props = {
+  groups: Dict[]
+  options: Dict
+  patch: (v: Dict) => void
+  group: Dict
+  edit: Dict
+  change: (v: Dict) => void
+}
+export function Adaptation({ groups, options, patch, group, edit, change }: Props) {
   const { selected, rules } = attributePolicy(groups, options)
   const modes = selected.adaptation
-  const types = new Set(groups.flatMap((g) => Object.keys(g.stats.parcel_types ?? {})))
+  const types = Object.keys(group.stats.parcel_types)
+  const labels = groupLabels(group, edit, modes.parcel_type)
   const pct = Math.round(100 * selected.pickup_probability)
   function range(key: string, title: string) {
     const units = key === 'capacity_units'
@@ -134,8 +139,9 @@ export function Adaptation({ groups, options, patch }: Props) {
           )
         })}
       </div>
-      {modes.parcel_type !== 'generate' && (
+      {'pickup_value' in labels && (
         <div className="oi-stack">
+          <h3>Source labels · {groupLabel(group)}</h3>
           <div className="form-grid">
             {['pickup', 'dropoff'].map((kind, i) => (
               <label key={kind}>
@@ -143,20 +149,20 @@ export function Adaptation({ groups, options, patch }: Props) {
                 <input
                   required
                   list="oi-types"
-                  value={selected[kind + '_value'] ?? ''}
-                  onChange={(e) => patch({ [kind + '_value']: e.target.value })}
+                  value={labels[kind + '_value']}
+                  onChange={(e) => change({ [kind + '_value']: e.target.value })}
                 />
               </label>
             ))}
             <datalist id="oi-types">
-              {[...types].map((t) => (
+              {types.map((t) => (
                 <option key={t} value={t} />
               ))}
             </datalist>
           </div>
-          {!!types.size && (
+          {!!types.length && (
             <small>
-              Observed codes · {[...types].slice(0, 10).join(', ')}. Check the label meaning in your source.
+              Observed codes · {types.slice(0, 10).join(', ')}. These labels apply to this group only.
             </small>
           )}
         </div>
@@ -281,6 +287,7 @@ export function Templates({
               settings: {
                 ...rules,
                 ...pick(settings, policyKeys),
+                ...groupLabels(group, edit, settings.adaptation.parcel_type),
                 columns: group.columns,
                 header: group.header,
                 mapping: { ...group.mapping, ...edit.mapping },
@@ -342,7 +349,13 @@ export function Templates({
           onClick={() => {
             const source = selected!.settings
             apply(
-              { ...pick(source, structureKeys), header: source.header, mapping: source.mapping },
+              {
+                ...pick(source, structureKeys),
+                header: source.header,
+                mapping: source.mapping,
+                pickup_value: source.pickup_value,
+                dropoff_value: source.dropoff_value,
+              },
               pick(source, policyKeys),
             )
             notify('Template applied. Reinspect to check the mapped columns.')

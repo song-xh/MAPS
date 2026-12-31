@@ -13,7 +13,7 @@ import {
   groupLabel,
   quantity,
 } from './OrderMapping'
-import { Adaptation, Templates, attributePolicy } from './OrderPolicies'
+import { Adaptation, Templates, attributePolicy, groupLabels } from './OrderPolicies'
 import './order-import.css'
 
 export function DailyCounts({ days }: { days: Dict[] }) {
@@ -242,7 +242,7 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
   const edit = edits[group?.id] ?? {}
   const policy = attributePolicy(selected, options).selected
   const mappings: Dict[] = groups.map((g) => {
-    const change = edits[g.id]
+    const { pickup_value, dropoff_value, ...change } = edits[g.id] ?? {}
     return {
       id: g.id,
       ...change,
@@ -252,7 +252,12 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
   })
   function change(values: Dict, id = group.id) {
     setEdits((previous) => ({ ...previous, [id]: { ...previous[id], ...values } }))
-    if (Object.keys(values).some((k) => !['deduplication', 'dedup_fields'].includes(k))) mark(true)
+    if (
+      Object.keys(values).some(
+        (k) => !['deduplication', 'dedup_fields', 'pickup_value', 'dropoff_value'].includes(k),
+      )
+    )
+      mark(true)
     fail(undefined)
   }
   const discard = async () => {
@@ -369,7 +374,11 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
             ...policy,
             schema: 'mapped-parcel-v2',
             timezone: zones.size === 1 ? selected[0].timezone : undefined,
-            groups: mappings.map((m, i) => ({ ...m, mapping: groups[i].mapping })),
+            groups: mappings.map((m, i) => ({
+              ...m,
+              mapping: groups[i].mapping,
+              ...groupLabels(groups[i], edits[m.id] ?? {}, policy.adaptation.parcel_type),
+            })),
           },
           signal,
         )
@@ -683,7 +692,14 @@ export function OrderImport({ networks, networkId, close, done, report }: Props)
               {step === 3 && (
                 <>
                   <DuplicateRules {...{ group, edit, patch: change }} />
-                  <Adaptation groups={selected} options={options} patch={patch} />
+                  <Adaptation
+                    groups={selected}
+                    options={options}
+                    patch={patch}
+                    group={group}
+                    edit={edit}
+                    change={change}
+                  />
                 </>
               )}
               {dirty && (

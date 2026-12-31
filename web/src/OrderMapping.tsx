@@ -344,6 +344,7 @@ export function DuplicateRules({ group, edit, patch }: GroupProps) {
       <div className="between">
         <div>
           <h3>Duplicate handling</h3>
+          <small>Only orders in the same group, source day and source platform are compared.</small>
           <small>
             {quantity(group.stats.duplicate_rows, 'exact repeat')} ·{' '}
             {quantity(group.stats.duplicate_ids, 'repeated ID')}
