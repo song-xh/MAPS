@@ -154,9 +154,10 @@ def city(tmp_path, monkeypatch):
     for day in (19, 21, 25, 26):
         (sources / f"order_202606{day}").write_text(
             f"{day}a,1781823600,1781823600,103.840,1.292,103.844,1.288,0,10,2\n"
-            f"{day}b,1781823601,1781823601,103.842,1.290,103.842,1.290,0,11,2\n"
+            f"{day}a,1781823601,1781823601,103.842,1.290,103.842,1.290,0,11,2\n"
+            f"{day}a,1781823601,1781823610,103.842,1.290,103.842,1.290,0,11,2\n"
             f"{day}c,1781823602,1781823602,103.842,1.290,103.842,1.290,1,0,3\n"
-            f"{day}d,1781823660,1781823660,103.842,1.290,103.842,1.290,0,12,2\n")
+            f"{day}a,1781823660,1781823660,103.842,1.290,103.842,1.290,0,12,2\n")
     with TestClient(app) as api:
         yield api
 
@@ -164,7 +165,7 @@ def city(tmp_path, monkeypatch):
 def test_repartition_builtin_order_files_through_worker(city):
     scenario = dict(dataset="shanghai", network="shanghai", platforms=2,
                     sources={"P1": "order_20260619", "P2": "order_20260619"}, allocation="weighted",
-                    window_start="07:00", window_end="07:02", pickups_per_platform=1, dropoffs_per_platform="all")
+                    window_start="07:00", window_end="07:02", pickups_per_platform="all", dropoffs_per_platform="all")
     result = city.post("/api/scenarios/availability", json=scenario)
     assert result.status_code == 200, result.text
     assert result.json()["available"] == {
@@ -179,7 +180,8 @@ def test_repartition_builtin_order_files_through_worker(city):
     assert state["status"] == "succeeded", city.get(path).json()["error"]
     catalog = city.get(path + "/shared").raise_for_status().json()["catalog"]
     assert sorted((r["origin"], r["parcel_type"]) for r in catalog.values()) == [
-        ("P1", "dropoff"), ("P1", "pickup"), ("P2", "pickup")]
+        ("P1", "dropoff"), ("P1", "pickup"), ("P1", "pickup"), ("P2", "pickup")]
+    assert sorted(row["fare"] for row in catalog.values()) == [0, 10, 11, 12]
 
 
 def test_native_city_preview_uses_the_station_grid_and_clips_requested_counts(city):

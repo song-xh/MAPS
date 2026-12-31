@@ -8,6 +8,7 @@ from math import isclose
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from . import assets
@@ -77,13 +78,21 @@ def _local_time(epoch):
     return (epoch + 8 * 3600) % 86400
 
 
+def unique_order_rows(table: pa.Table) -> np.ndarray:
+    """Keep the first source row of each MPCS parcel-v2 order, ignoring trip end time."""
+    fields = table.drop_columns(["end_epoch_s"])
+    indexed = fields.append_column("row", pa.array(np.arange(len(fields))))
+    first = indexed.group_by(fields.column_names).aggregate([("row", "min")])
+    return np.sort(first["row_min"].to_numpy())
+
+
 @lru_cache(maxsize=32)
 def _city_arrivals(path, modified, bounds, transform):
     """Match the preset's service grid and semantic order identity before counting."""
     from mpcs.core.TaskUtils import gcj02_columns_to_wgs84
 
-    table = assets.read_parcel_day(path).drop_columns(["end_epoch_s"])
-    table = table.group_by(table.column_names).aggregate([])
+    table = assets.read_parcel_day(path)
+    table = table.take(unique_order_rows(table))
     arrivals = _local_time(table["start_epoch_s"].to_numpy())
     kinds = table["parcel_type"].to_numpy()
     west, south, east, north = bounds
@@ -131,8 +140,9 @@ def _city_windows(settings, start, end):
 def _day(path, owners, platforms, shares, seed, native_mtime):
     if native_mtime is not None:
         table = assets.read_parcel_day(path)
+        unique = unique_order_rows(table)
         arrivals = _local_time(table["start_epoch_s"].to_numpy())
-        kinds = table["parcel_type"].to_numpy()
+        kinds = table["parcel_type"].to_numpy()[unique]
     else:
         table = pq.read_table(path, columns=["source_platform", "parcel_type", "arrival_time_s"])
         arrivals = table["arrival_time_s"].to_numpy()
@@ -147,6 +157,8 @@ def _day(path, owners, platforms, shares, seed, native_mtime):
             if owners:
                 eligible &= origins == owners[0]
             indices = np.flatnonzero(eligible)
+            if native_mtime is not None:
+                indices = unique[indices]
             if len(platforms) > 1:
                 np.random.default_rng([seed, number]).shuffle(indices)
             sizes = _sizes(len(indices), shares)
@@ -208,9 +220,10 @@ def allocated_orders(settings):
         count = settings["sample_counts"][platform][kind]
         if count < len(indices):
             indices = indices[rng.sample(range(len(indices)), count)]
-        for row in table.take(indices).to_pylist():
+        for index, row in zip(indices, table.take(indices).to_pylist(), strict=True):
             if native:
-                row.update(parcel_type=kind, arrival_time_s=_local_time(row["start_epoch_s"]))
+                row.update(order_id=f"{path.name}:{index + 1}:{row['order_id']}",
+                           parcel_type=kind, arrival_time_s=_local_time(row["start_epoch_s"]))
             row["platform_id"] = platform
             selected[platform].append(row)
     return selected
