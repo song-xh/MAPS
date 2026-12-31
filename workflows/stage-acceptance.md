@@ -45,6 +45,43 @@ Run `python -m pytest -q workbench_tests/test_order_sources.py workbench_tests/t
 
 Follow the [New York procedure](../docs/workbench.md#new-york-trips). Check 4,574 distinct first-column values and 15,514 repeated occurrences with zero exact repeats. Confirm that both the accepted count and source day survive a reload. Switch a weighted three-platform draft back to two source platforms on a dataset with two known owners. Only P1 and P2 should remain. For the New York short run, verify 50 distinct orders, 216 frames, entry into the second replay chunk and a matched reconciliation. Reuse the exported design with the CLI in the same test workspace.
 
+## Compare pool decisions and profit
+
+Use **Investigate a question** with the [full Haikou import](../docs/workbench.md#haikou-full-dataset) and its directed network. Choose joint evaluation. Assign the May 8, 2017 source to both platforms in Asia/Shanghai. Set P1 and P2 shares to 60 and 40, partition seed 42 and arrivals from 09:00 to 09:20. The preview contains 742 pickups and 292 drop-offs. Sample ten pickups and two drop-offs per platform. Use five couriers per platform, capacity 30, 36 km/h, radius 4 km, share 0.3, deadline 720 seconds and 20-second frames.
+
+Select Greedy with random pooling, MRA, ImpGTA and RL-CAPA in that order, with seeds 11 and 42. Expect eight successful runs of 96 batches each. The first three methods share fixed payments in the random pool. ImpGTA can observe future orders. RL-CAPA uses regional fixed payments and has a separate baseline.
+
+| Seed | First differing batch | Parcel-batch disagreements | Greedy OP | MRA OP | ImpGTA OP | RL-CAPA OP | MRA minus Greedy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 11 | 9 | 7 | 209.3918 | 185.9856 | 209.3918 | 209.3918 | −23.4063 |
+| 42 | 4 | 12 | 124.9520 | 124.3548 | 124.9520 | 124.9520 | −0.5972 |
+
+1. Reload during the queue. Pause on a published batch and allow another method to catch up. Confirm the matrix can update its first disagreement while retaining the current batch. Check that a method awaiting a frame shows its status.
+2. Open **First pool divergence** on seed 11. At 09:02:40, P2 #03 is RELEASE for Greedy, MRA and ImpGTA, and WAIT for RL-CAPA. Switch the map to RL-CAPA and inspect the score 8.624, threshold 6.6052 and lack of a feasible insertion. Greedy commits in batch 9 and receives confirmation in 15. RL-CAPA commits in 14 and receives confirmation in 20. Each transfer is 3.234. Both trajectories earn 10.1020 on this order.
+3. Open **Explain OP gap**. The seed 11 MRA difference consists of −19.9071 on P1 and −3.4992 on P2. P1 #07 and #10 expire under MRA and contribute −8.6359 and −9.9978. The shared two-seed mean is −12.0017. Switch the baseline to MRA and verify the opposite sign for Greedy.
+4. Save a finding with the selected order. Restart the workbench and reopen it in a fresh browser. Export HTML, CSV and JSON. Check all four actions and selected earnings. Follow a batch link from the HTML table back to the corresponding method, stage and parcel.
+5. Independently group `events.jsonl` by frame and parcel, counting only distinct recorded `decision` actions for the same order. Sum the four utility components of `ledger_delta` by platform and frame. For this sample the total also equals the sum of committed fares less frozen costs, with zero unattributed earnings. Compare unrounded amounts against the exports.
+
+### Query work
+
+Compare `GET /api/runs/{id}/trajectory` with `?scan=true` under identical selection. To measure index construction, use an isolated copy of the workspace with the original blocks and no derived index. Compare the time-aligned cells and divergences. The reference measurement below uses the four seed 11 runs in one process. Times describe one observation per path.
+
+| Path | Replay blocks read | Input bytes | Index bytes written | Query ms |
+| --- | ---: | ---: | ---: | ---: |
+| Build and query | 40 | 1,255,872 | 46,637 | 357.8 |
+| Reuse index | 0 | 46,637 | 0 | 130.6 |
+| Scan replay | 40 | 1,255,872 | 0 | 101.7 |
+
+The three timelines agreed. Building the partitions took 341.5 ms of the first query. The small indexed read consumed fewer bytes and took longer than the sequential scan. These figures measure a short functional case on a local filesystem.
+
+### Other sources and protocols
+
+Use the imported New York trips and network on 2016-01-01 from 08:00 to 08:02 in the registered Asia/Shanghai time zone. Use the same shares and partition seed, seven pickups, one drop-off and two couriers per platform, speed 72 km/h, a 30-second step and 720-second deadline. At seed 11, Greedy with random pooling and MRA first diverge in batch 4 on P2 #03. Greedy releases it and MRA keeps it local. The 28-batch totals are 129.9569 and 135.1771.
+
+For an archived target demo, follow Shanghai P1 #283 from the batch 48 commitment to the batch 54 receipt. Payment is 3.30 and origin earnings are 7.70. Keep the original accounting cutoff. For the bundled workload, use `test_engine_adapter.py` for competing bids, candidate draws and receipt timing. Use `test_algorithms.py` for a plugin and frozen CPU inference.
+
+For local checkpoint coverage, use Synthetic with two platforms, five pickups each, seed 11, a one-minute arrival window, 10-second frames and a 120-second deadline. Register `examples/threshold_policy.py`. Run Greedy, PPO with `ppo-cli` and Fare threshold together. Run a separate mixed lineup with P1 using `mixed-cli` and P2 using MRA. Both episode 2 checkpoints complete 18 batches in this configuration. Verify the recorded actions, absent rule explanations for action-only methods and the agreement of ledger and summary amounts.
+
 ## Archived Haikou sample
 
 1. Open the previously saved 514-order sample. Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
