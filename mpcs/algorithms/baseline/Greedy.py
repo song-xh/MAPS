@@ -37,6 +37,7 @@ class GreedyParcelPolicy:
         "_planned_frame",
         "_planned_proposals",
         "last_candidate_pairs",
+        "max_detour_km",
     )
 
     def __init__(
@@ -47,10 +48,12 @@ class GreedyParcelPolicy:
         greedy_config: GreedyConfig,
         routing_config: RoutingConfig,
         travel_cost_per_km: float,
+        max_detour_km: float = 0,
     ) -> None:
         if not platform_id:
             raise ValueError("platform_id must be non-empty")
         greedy_config.validate()
+        self.max_detour_km = max_detour_km
         routing_config.validate()
         if not isfinite(float(travel_cost_per_km)) or travel_cost_per_km < 0:
             raise ValueError("travel_cost_per_km must be finite and non-negative")
@@ -125,7 +128,8 @@ class GreedyParcelPolicy:
                 "eta_s": float(option.projected_pickup_time_s),
             } for option in options)
             option = min(
-                (item for item in options if item.vehicle_id not in used_vehicle_ids),
+                (item for item in options if item.vehicle_id not in used_vehicle_ids
+                 and (not self.max_detour_km or item.extra_distance_km <= self.max_detour_km)),
                 key=route_option_priority,
                 default=None,
             )

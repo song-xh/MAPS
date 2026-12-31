@@ -80,6 +80,14 @@ class ResearchQuestion(BaseModel):
     controls: str = "Same orders, initial fleet and seed"
 
 
+class Variant(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    name: str = Field(min_length=1)
+    factor: str
+    value: bool | int | float | str
+
+
 class ExperimentSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(default="Platform evaluation", min_length=1)
@@ -90,6 +98,7 @@ class ExperimentSpec(BaseModel):
     seeds: list[Annotated[int, Field(ge=0)]] = Field(default=[11], min_length=1)
     parameters: dict[str, dict] = {}
     models: dict[str, str] = {}
+    variants: list[Variant] = []
 
     @model_validator(mode="after")
     def check_design(self):
@@ -97,6 +106,15 @@ class ExperimentSpec(BaseModel):
         ids = {f"P{i+1}" for i in range(self.scenario.platforms)}
         if len(set(self.algorithms)) != len(self.algorithms) or len(set(self.seeds)) != len(self.seeds):
             raise ValueError("Select distinct methods and seeds")
+        if self.variants:
+            if len(self.algorithms) != 1:
+                raise ValueError("Controlled variants require exactly one baseline method or lineup.")
+            ids_used, names = {"baseline"}, {"baseline"}
+            for variant in self.variants:
+                if variant.id in ids_used or variant.name.casefold() in names:
+                    raise ValueError("Give each variant a distinct ID and name. Baseline is reserved.")
+                ids_used.add(variant.id)
+                names.add(variant.name.casefold())
         if p.mode == TARGET and p.primary_platform not in ids:
             raise ValueError("Target platform is outside the scenario")
         if p.mode == MIXED:
@@ -144,6 +162,13 @@ def resolve(root: Path, spec: ExperimentSpec) -> list[dict]:
     for method in spec.algorithms:
         run = RunConfig(algorithm=method, seed=spec.seeds[0], params=spec.parameters.get(method, {}),
                         model=spec.models.get(method))
-        configured = resolve_algorithm(root, {**settings, **run.model_dump()})
-        resolved.extend({**configured, "seed": seed} for seed in spec.seeds)
+        inputs = {**settings, **run.model_dump()}
+        configured = resolve_algorithm(root, inputs)
+        if spec.variants:
+            from .variants import conditions
+
+            designs = conditions(root, spec, inputs, configured)
+        else:
+            designs = [configured]
+        resolved.extend({**design, "seed": seed} for design in designs for seed in spec.seeds)
     return resolved

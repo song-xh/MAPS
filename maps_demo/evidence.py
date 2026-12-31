@@ -8,9 +8,14 @@ from mpcs.core.Domain import ParcelAction
 def pool_fact(matcher, decision, row, threshold, fare, rank, ramcom):
     action = decision.action
     if isinstance(matcher, GreedyParcelPolicy):
-        count = len(row.get("local_options", ()))
+        options = row.get("local_options", ())
+        count = len(options)
+        limit = matcher.max_detour_km
+        rejected = sum(o["extra_km"] > limit for o in options) if limit else 0
         if action == ParcelAction.LOCAL:
             reason = "Selected an unused courier in descending fare order."
+        elif rejected:
+            reason = "No unused courier met the extra distance limit."
         elif count:
             reason = "All feasible couriers were already used in this batch."
         else:
@@ -20,6 +25,7 @@ def pool_fact(matcher, decision, row, threshold, fare, rank, ramcom):
             "fare": fare,
             "fare_rank": rank,
             "feasible_options": count,
+            **({"max_detour_km": limit, "over_limit": rejected} if limit else {}),
         }
     if ramcom:
         return {

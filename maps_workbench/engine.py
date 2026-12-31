@@ -14,12 +14,13 @@ from mpcs.experiments.Runner import AlgorithmSession, builtin_cross_mechanisms
 
 
 class _GreedySession:
-    def __init__(self, config, prepared, seed, cross_mechanism):
+    def __init__(self, config, prepared, seed, cross_mechanism, max_detour_km):
         self.policies = {
             platform: GreedyParcelPolicy(
                 platform_id=platform, road_network=prepared.road_network,
                 greedy_config=config.greedy, routing_config=config.routing,
                 travel_cost_per_km=config.reward.travel_cost_per_km,
+                max_detour_km=max_detour_km,
             )
             for platform in config.platform_ids
         }
@@ -38,9 +39,9 @@ class _GreedySession:
         return action
 
 
-def greedy_session(config, prepared, seed, cross_mechanism="paper") -> AlgorithmSession:
+def greedy_session(config, prepared, seed, cross_mechanism="paper", max_detour_km=0) -> AlgorithmSession:
     """Use the fare-ordered policy and its exact matcher on every platform."""
-    return _GreedySession(config, prepared, seed, cross_mechanism)
+    return _GreedySession(config, prepared, seed, cross_mechanism, max_detour_km)
 
 
 def prepare_run(settings, progress=None):

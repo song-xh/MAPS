@@ -28,6 +28,8 @@ def _builtins() -> list[dict]:
     return [
         method("greedy", "Greedy", [ALL, TARGET], "paper",
                "Fare-first insertion. One new pickup per courier per batch.", schema={
+                   "max_detour_km": {"title": "Maximum extra distance (km, 0 = unlimited)", "type": "number",
+                                     "minimum": 0, "default": 0, "modes": [ALL]},
                    "cross_mechanism": {"title": "Cooperation mechanism", "type": "string",
                                        "enum": ["paper", "regional-fixed", "pool-random"],
                                        "default": "paper", "modes": [ALL]}}),
@@ -137,6 +139,7 @@ def resolve_algorithm(root: Path, settings: dict) -> dict:
         if needs_model and not matcher["supports_ppo"]:
             raise ValueError("PPO requires a greedy or km local matcher")
         resolved.update(params=configured, algorithm_version="1",
+                        matcher_version=matcher["version"], mechanism_version=mechanism["version"],
                         policy_versions={item["id"]: item["version"] for item in components})
         components.extend((matcher, mechanism))
     else:
@@ -197,7 +200,8 @@ def make_session(settings, config, prepared, seed):
 
     method = settings["algorithm"]
     if method == "greedy":
-        return greedy_session(config, prepared, seed, settings.get("cross_mechanism", "paper"))
+        return greedy_session(config, prepared, seed, settings.get("cross_mechanism", "paper"),
+                              settings["params"].get("max_detour_km", 0))
     if method == "ppo":
         from mpcs.algorithms.PPOTraining import ppo_checkpoint_factory
 
