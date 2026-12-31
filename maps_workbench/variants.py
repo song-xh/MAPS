@@ -3,7 +3,22 @@
 from . import algorithms
 from .spec import ALL, MIXED, TARGET, ScenarioConfig
 
-SCENARIO_FACTORS = {"speed_kmh", "vehicle_capacity", "vehicles_per_platform", "deadline_s", "sharing_rate"}
+SUPPLY_FACTORS = {"speed_kmh", "vehicle_capacity", "vehicles_per_platform"}
+SCENARIO_FACTORS = SUPPLY_FACTORS | {"deadline_s", "sharing_rate"}
+
+
+def same_orders(left, right, deadline_shift=0):
+    """A changed pickup deadline must preserve every other sampled attribute."""
+    if not deadline_shift:
+        return left == right
+    if left.keys() != right.keys():
+        return False
+    for pid, parcel in left.items():
+        if parcel["parcel_type"] == "pickup":
+            parcel = {**parcel, "deadline_s": parcel["deadline_s"] + deadline_shift}
+        if parcel != right[pid]:
+            return False
+    return True
 
 
 def _change(inputs, baseline, variant, spec):

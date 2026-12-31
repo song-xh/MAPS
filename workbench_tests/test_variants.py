@@ -64,7 +64,8 @@ def test_variants_remain_distinct_in_replay_repeat_and_saved_evidence(root):
     assert [m["variant_id"] for m in timeline["methods"]] == ["baseline", "short", "long", "pool"]
     assert timeline["methods"][1]["id"] == key and len(timeline["methods"][1]["history"]) == 2
     assert timeline["first"] is not None
-    assert not any("Conflicting parcel" in t for t in timeline["diagnostics"])
+    assert timeline["diagnostics"] == []
+    assert timeline["methods"][2]["factor"] == "deadline_s"
     saved = client.post("/api/experiments/" + experiment["id"] + "/views",
                         json={"run_id": key, "tab": "contrasts", "title": "One change per run"}).raise_for_status()
     assert len(saved.json()["run_ids"]) == 4

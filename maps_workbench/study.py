@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from . import replay, runs
 from .spec import TARGET, ResearchQuestion
 from .storage import database, home, timestamp
+from .variants import SUPPLY_FACTORS, same_orders
 
 router = APIRouter(prefix="/api")
 
@@ -65,6 +66,7 @@ def input_differences(root, runs, records=None):
     if len(runs) < 2:
         return []
     differences = []
+    settings = [r["settings"] for r in runs]
     for key in (
         "seed",
         "dataset",
@@ -84,21 +86,23 @@ def input_differences(root, runs, records=None):
         "sources",
         "split",
     ):
-        if any(
-            r["settings"].get(key) != runs[0]["settings"].get(key) for r in runs[1:]
-        ):
+        controls = [s.get(key) for s in settings if s.get("factor") != key]
+        if any(value != controls[0] for value in controls[1:]):
             differences.append(f"Different {key.replace('_', ' ')}")
     if records is None:
         from .frame_index import read_run
 
         records = [read_run(root, run, initial_only=True) for run in runs]
+    shifts = [s["after"] - s["before"] if s.get("factor") == "deadline_s" else 0 for s in settings]
     if not all(r.catalog for r in records):
         differences.append("Order catalog unavailable")
-    elif any(r.catalog != records[0].catalog for r in records[1:]):
+    elif any(not same_orders(records[0].catalog, r.catalog, offset - shifts[0])
+             for r, offset in zip(records[1:], shifts[1:])):
         differences.append("Different sampled orders")
+    fleets = [r.initial for r, s in zip(records, settings) if s.get("factor") not in SUPPLY_FACTORS]
     if not all(r.initial for r in records):
         differences.append("Initial fleet unavailable")
-    elif any(r.initial != records[0].initial for r in records[1:]):
+    elif any(fleet != fleets[0] for fleet in fleets[1:]):
         differences.append("Different initial fleets")
     return differences
 

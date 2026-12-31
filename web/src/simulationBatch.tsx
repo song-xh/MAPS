@@ -28,6 +28,8 @@ export type Method = Attempt & {
   algorithm: string
   variant_id?: string | null
   variant_name?: string | null
+  factor?: string
+  after?: string | number | boolean
   mechanism: string
   group: string
   baseline: string
@@ -232,6 +234,7 @@ type MatrixProps = NavigationProps & {
 export function Matrix(props: MatrixProps) {
   const { data, moment, selected, stage, runId, onMap, onPick, baselines, storageKey } = props
   const { methods, provisional } = data
+  const unit = methods.some((m) => m.variant_id) ? 'conditions' : 'methods'
   const batch = useFacts<Batch>(props.url, methods, moment)
   const [saved] = useState(() => JSON.parse(sessionStorage.getItem(storageKey) ?? '{}'))
   const [height, setHeight] = useState<number | undefined>(saved.height)
@@ -329,12 +332,12 @@ export function Matrix(props: MatrixProps) {
           <summary data-warn={provisional || !!unavailable.length || !!warnings.length}>
             {provisional ? 'Provisional · ' : ''}
             {moment ? moment.cells.filter((c) => c.batch != null).length + ' / ' : ''}
-            {methods.length} methods
+            {methods.length} {unit}
             {warnings.length || unavailable.length ? ' · Check coverage' : ''}
           </summary>
           <div>
             <b>
-              All methods published for {complete} / {data.timeline.length} batches
+              All {unit} published for {complete} / {data.timeline.length} batches
             </b>
             <p>Purple ticks mark batches with pool divergences. Amber marks incomplete coverage.</p>
             <strong>Timeline query</strong>
@@ -349,6 +352,9 @@ export function Matrix(props: MatrixProps) {
               <p key={methodKey(m)}>
                 <strong>{methodLabel(m)}</strong> · {m.status} · {m.frames} frames · {m.coverage} coverage
                 · {paymentName(m.mechanism)}
+                {m.factor && m.factor !== 'baseline' && (
+                  <span>{words(m.factor)} → {String(m.after)}</span>
+                )}
                 <br />
                 {m.message}
                 {m.history?.map((h) => (
@@ -408,7 +414,7 @@ export function Matrix(props: MatrixProps) {
                       >
                         <b>{methodLabel(m)}</b>
                         {m.id === runId && <Map />}
-                        {(baselines?.[m.group] ?? m.baseline) === methodKey(m) && <em>Base</em>}
+                        {!m.variant_id && (baselines?.[m.group] ?? m.baseline) === methodKey(m) && <em>Base</em>}
                         <span>
                           {moment?.cells[i]?.batch == null
                             ? status(moment?.cells[i]?.state ?? m.status)

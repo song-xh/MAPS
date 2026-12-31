@@ -49,6 +49,7 @@ def _method(run, record, attempts, baselines):
     return {
         **{k: run[k] for k in ("algorithm", "id", "status", "message", "frames", "progress")},
         "variant_id": condition, "variant_name": run["settings"].get("variant_name"),
+        "factor": run["settings"].get("factor"), "after": run["settings"].get("after"),
         "analysis_end_s": record.meta.get("analysis_end_s"), "coverage": coverage,
         "group": "|".join(k or "" for k in group), "mechanism": group[2],
         "baseline": "baseline" if condition else baselines.setdefault(group, method),
