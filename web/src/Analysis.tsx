@@ -24,6 +24,7 @@ import {
 import { SVGRenderer } from 'echarts/renderers'
 import { api, label, mechanismNames as names, modes, type Dict, type Experiment, type Run } from './api'
 import { platformColor } from './platforms'
+import { openBatch, openProfit, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
 
@@ -53,7 +54,7 @@ const num = (v: number | null, dp = 0) =>
   v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: dp, minimumFractionDigits: dp })
 const pct = (v: number) => num(v * 100, 1) + '%'
 const pad = (v: number) => String(Math.floor(v)).padStart(2, '0')
-const clock = (t: number) => [pad(t / 3600), pad((t / 60) % 60), pad(t % 60)].join(':')
+export const clock = (t: number) => [pad(t / 3600), pad((t / 60) % 60), pad(t % 60)].join(':')
 const decisionTime = (t: number) => (t % 60 ? clock(t) : clock(t).slice(0, 5))
 const shortId = (id: string) => (id.startsWith('preset:') ? id.split(':')[1] + ' preset' : id.slice(0, 8))
 const sourceLabel = ({ run, filters, profile, window: w }: Dict) =>
@@ -146,7 +147,7 @@ function saveChart(chart: ECharts, title: string, source: string, format: string
   img.src = svg
 }
 
-function Chart({
+export function Chart({
   option,
   title,
   source,
@@ -211,7 +212,7 @@ function Chart({
   )
 }
 
-function Panel({
+export function Panel({
   title,
   subtitle,
   tools,
@@ -329,8 +330,7 @@ function Overview({
   function jump(e: Dict) {
     const time = Math.max(w.start_s, points[e.dataIndex].time_s)
     const index = Math.floor((time - w.first_s) / w.step_s)
-    sessionStorage.setItem('replay/' + run.id, JSON.stringify({ position: 5 * index + 4, follow: false }))
-    location.hash = 'runs/' + run.id + '/simulation'
+    openBatch(run.id, index + 1)
   }
   const largest = Math.max(...rows.map((r: Dict) => r.total))
   const bars = {
@@ -345,7 +345,10 @@ function Overview({
       axisLabel: {
         formatter: (id: string, i: number) => '{dot' + i + '|●} ' + id,
         rich: Object.fromEntries(
-          rows.map((r: Dict, i: number) => ['dot' + i, { color: platformColor(r.platform, data.platform_order) }]),
+          rows.map((r: Dict, i: number) => [
+            'dot' + i,
+            { color: platformColor(r.platform, data.platform_order) },
+          ]),
         ),
         color: '#31455f',
         fontWeight: 600,
@@ -506,7 +509,10 @@ function Overview({
               {rows.map((r: Dict) => (
                 <tr key={r.platform}>
                   <td>
-                    <i className="an-dot" style={{ background: platformColor(r.platform, data.platform_order) }} />
+                    <i
+                      className="an-dot"
+                      style={{ background: platformColor(r.platform, data.platform_order) }}
+                    />
                     {data.platform_ids.length > 1 ? (
                       <button onClick={() => filter({ platform: data.filters.platform ? '' : r.platform })}>
                         {r.platform}
@@ -743,23 +749,42 @@ function Delta({ metric, value }: { metric: string; value: number | null }) {
   )
 }
 
+type SetBaseline = (key: string, algorithm: string) => void
+export function Baseline({ group, change }: { group: Dict; change: SetBaseline }) {
+  if (group.methods.length < 2) return null
+  return (
+    <label>
+      Baseline
+      <select value={group.baseline} onChange={(e) => change(group.key, e.target.value)}>
+        {group.methods.map(({ algorithm }: Dict) => (
+          <option key={algorithm} value={algorithm}>
+            {label(algorithm)}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 function ComparisonGroup({
   data,
   group,
   metric,
   onSelect,
+  change,
 }: {
   data: Dict
   group: Dict
   metric: string
   onSelect: Props['onSelect']
+  change: SetBaseline
 }) {
   const { methods, seeds, mechanism, baseline } = group
   const name = names[mechanism] ?? mechanism
   const paired = methods.length > 1
-  const allSeeds = [...new Set<number>(methods.flatMap((m: Dict) => m.samples.map((s: Dict) => s.seed)))].sort(
-    (a, b) => a - b,
-  )
+  const allSeeds = [
+    ...new Set<number>(methods.flatMap((m: Dict) => m.samples.map((s: Dict) => s.seed))),
+  ].sort((a, b) => a - b)
   const showSpread = seeds.length > 1
   const chart = {
     grid: { ...grid, left: 58, right: 16, top: 38 },
@@ -795,9 +820,12 @@ function ComparisonGroup({
       title={name}
       subtitle={modes[group.mode] + (group.owner ? ' · ' + group.owner : '')}
       tools={
-        <b className="an-sample">
-          n = {seeds.length} · {paired ? 'matched' : 'successful'} {seeds.length === 1 ? 'seed' : 'seeds'}
-        </b>
+        <div className="an-row">
+          <Baseline group={group} change={change} />
+          <b className="an-sample">
+            n = {seeds.length} · {paired ? 'matched' : 'successful'} {seeds.length === 1 ? 'seed' : 'seeds'}
+          </b>
+        </div>
       }
     >
       <div className="an-scroll">
@@ -852,6 +880,11 @@ function ComparisonGroup({
             : 'No seed has a successful run for every method in this group.'}
         </p>
       )}
+      {group.excluded.map((row: Dict) => (
+        <p key={row.seed} className="an-explain">
+          Seed {row.seed} excluded · {row.reasons.join(' · ')}
+        </p>
+      ))}
       <h4 className="an-subheading">{metricName} by seed</h4>
       <div className={showSpread ? 'an-breakdown' : ''}>
         {showSpread && (
@@ -898,7 +931,9 @@ function ComparisonGroup({
                           {sample?.status === 'succeeded' ? (
                             <button
                               aria-current={sample.id === data.run.id}
-                              title={'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + sample.id}
+                              title={
+                                'Open ' + label(method.algorithm) + ' · Seed ' + seed + ' · ' + sample.id
+                              }
                               onClick={() => onSelect(sample.id)}
                             >
                               {display(metric, sample[metric])}
@@ -933,6 +968,23 @@ function ComparisonGroup({
                       )
                     })}
                   </tr>
+                  {paired && (
+                    <tr>
+                      <td>Paired Δ · 95% t interval</td>
+                      {methods.map((method: Dict) => {
+                        const stats = method.differences[metric]
+                        return (
+                          <td key={method.algorithm}>
+                            {stats.n > 1
+                              ? display(metric, stats.lower, true) +
+                                ' to ' +
+                                display(metric, stats.upper, true)
+                              : '—'}
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  )}
                 </tfoot>
               )}
             </table>
@@ -950,14 +1002,22 @@ function ComparisonGroup({
   )
 }
 
-function Comparison({ data, onSelect }: { data: Dict; onSelect: Props['onSelect'] }) {
+function Comparison({
+  data,
+  onSelect,
+  change,
+}: {
+  data: Dict
+  onSelect: Props['onSelect']
+  change: SetBaseline
+}) {
   const [metric, setMetric] = useState('profit')
   return (
     <div id="an-comparison" className="an-stack">
       <div className="an-between">
         <div>
           <h2>Experiment comparison</h2>
-          <p>Full evaluation windows · latest successful run per method and seed</p>
+          <p>Full evaluation windows · selected successful runs on matched seeds</p>
           {data.comparison.length > 1 && <p>Each mechanism has its own comparison group.</p>}
         </div>
         <div className="an-switch" aria-label="Metric by seed" role="group">
@@ -969,7 +1029,14 @@ function Comparison({ data, onSelect }: { data: Dict; onSelect: Props['onSelect'
         </div>
       </div>
       {data.comparison.map((group: Dict) => (
-        <ComparisonGroup key={group.mechanism} data={data} group={group} metric={metric} onSelect={onSelect} />
+        <ComparisonGroup
+          key={group.key}
+          data={data}
+          group={group}
+          metric={metric}
+          onSelect={onSelect}
+          change={change}
+        />
       ))}
     </div>
   )
@@ -1001,10 +1068,24 @@ function Definitions({ data }: { data: Dict }) {
 }
 
 export default function Analysis({ experiment, run, onSelect, compare, setCompare }: Props) {
-  const [filters, setFilters] = useState<Filters>({})
+  const storage = 'profit/' + experiment.id
+  const [overview, setOverview] = useState<Record<string, Filters>>(() => stored(storage).overview ?? {})
+  const filters = overview[run.id] ?? {}
+  const setFilters = (value: Filters) => setOverview({ ...overview, [run.id]: value })
+  const [baselines, setBaselines] = useState(() => stored(storage).baselines ?? {})
   const [showExport, setExport] = useState(false)
+  const changeBaseline = (key: string, method: string) => {
+    const next = { ...baselines, [key]: method }
+    setBaselines(next)
+    sessionStorage.setItem(storage, JSON.stringify({ ...stored(storage), baselines: next }))
+  }
   const path = '/api/runs/' + run.id + '/analysis'
-  const params = '?' + new URLSearchParams(filters)
+  const search = viewQuery()
+  search.set('baselines', JSON.stringify(baselines))
+  const params = '?' + new URLSearchParams([...search, ...new URLSearchParams(filters)])
+  useEffect(() => {
+    sessionStorage.setItem(storage, JSON.stringify({ ...stored(storage), overview }))
+  }, [storage, overview])
   const query = useQuery({
     queryKey: ['analysis', run.id, experiment.name, params, experiment.runs.map((r) => [r.id, r.status])],
     queryFn: () => api<Dict>(path + params),
@@ -1028,12 +1109,11 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
     (v, i) => steps <= 500 || v % 60 === 0 || i === 0,
   )
   bounds.push(w.limit_s)
-  const filter = (values: Filters) => setFilters((current) => ({ ...current, ...values }))
-  const exportParams = compare ? '' : params
+  const filter = (values: Filters) => setFilters({ ...filters, ...values })
+  const exportParams = compare ? '?' + search : params
   const partial = w.start_s !== w.first_s || w.end_s !== w.limit_s
   function openSample(id: string) {
     if (id !== run.id) return onSelect(id)
-    setFilters({})
     setCompare(false)
     window.scrollTo(0, 0)
   }
@@ -1047,6 +1127,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
           <button aria-pressed={compare} onClick={() => setCompare(true)}>
             Compare runs <span aria-hidden="true">{experiment.runs.length}</span>
           </button>
+          <button onClick={() => openProfit(run.id)}>Explain OP gap</button>
         </div>
         <div className="an-window">
           {profile.dataset_name && (
@@ -1092,8 +1173,10 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
                 </button>
               </div>
               <p>
-                {!compare && (partial || f.platform || f.region || f.parcel_type) ? 'Filtered run' : 'Full run'} ·{' '}
-                {label(run.algorithm)} · Seed {run.seed}
+                {!compare && (partial || f.platform || f.region || f.parcel_type)
+                  ? 'Filtered run'
+                  : 'Full run'}{' '}
+                · {label(run.algorithm)} · Seed {run.seed}
                 <br />
                 Includes the full comparison.
               </p>
@@ -1156,7 +1239,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
         </details>
       )}
       {compare ? (
-        <Comparison data={data} onSelect={openSample} />
+        <Comparison data={data} onSelect={openSample} change={changeBaseline} />
       ) : (
         <>
           <div className="an-row an-filter">
@@ -1174,7 +1257,11 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
             </select>
             <label>
               From{' '}
-              <select aria-label="From" value={w.start_s} onChange={(e) => filter({ start_s: e.target.value })}>
+              <select
+                aria-label="From"
+                value={w.start_s}
+                onChange={(e) => filter({ start_s: e.target.value })}
+              >
                 {bounds
                   .filter((t) => t < w.end_s)
                   .map((t) => (
@@ -1212,12 +1299,14 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
                 Reset
               </Button>
             )}
-            <span className="an-meta">End excluded · AR uses all sampled pickups for the selected origins.</span>
+            <span className="an-meta">
+              End excluded · AR uses all sampled pickups for the selected origins.
+            </span>
           </div>
           <div className="an-between an-meta">
             <span title={run.id}>
-              {f.platform || modes[meta.mode]} · {names[meta.mechanism] ?? meta.mechanism} · {shortId(run.id)} ·
-              Seed {run.seed}
+              {f.platform || modes[meta.mode]} · {names[meta.mechanism] ?? meta.mechanism} · {shortId(run.id)}{' '}
+              · Seed {run.seed}
             </span>
             {check.status === 'matched' ? (
               <span className="an-ok">
