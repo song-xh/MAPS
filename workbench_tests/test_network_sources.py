@@ -154,9 +154,52 @@ def test_node_and_edge_tables_reuse_excel_and_parquet_readers(client, tmp_path, 
     book.save(paths[0])
     info = inspect(client, *paths)
     assert info["mapping"]["node_id"] == "osmid" and info["mapping"]["target"] == "to"
-    road = preview(client, info, source="Field survey", description="Two junctions")
+    rejected = client.post("/api/imports/networks/preview", json=info["options"])
+    assert rejected.status_code == 422 and "straight-line" in rejected.text
+    road = preview(client, info, source="Field survey", description="Two junctions", allow_straight_line=True)
     assert road["stats"]["generated_lengths"] == 1 and road["arc_count"] == 2
+    assert road["stats"]["straight_line_lengths"] == 1
     assert road["source"] == "Field survey" and road["description"] == "Two junctions"
+
+
+@pytest.mark.parametrize("kind", ["tables", "graphml"])
+def test_wkt_length_precedes_endpoint_estimation_and_rejects_bad_length(client, tmp_path, kind):
+    shape = "LINESTRING (0 0, 0.01 0.01, 0.02 0)"
+
+    def source(attributes):
+        if kind == "tables":
+            import csv
+            nodes, edges = tmp_path / "nodes.csv", tmp_path / "edges.csv"
+            nodes.write_text("id,x,y\na,0,0\nb,0.02,0\n")
+            with edges.open("w", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["u", "v", *attributes])
+                writer.writerow(["a", "b", *attributes.values()])
+            return inspect(client, nodes, edges)
+        import networkx as nx
+        graph = nx.Graph(crs="EPSG:4326")
+        graph.add_node("a", x=0.0, y=0.0)
+        graph.add_node("b", x=0.02, y=0.0)
+        graph.add_edge("a", "b", **attributes)
+        path = tmp_path / "road.graphml"
+        nx.write_graphml(graph, path)
+        return inspect(client, path)
+
+    info = source({"wkt": shape})
+    assert info["mapping"]["geometry"] == "wkt"
+    road = preview(client, info)
+    assert road["stats"]["generated_lengths"] == road["stats"]["geometry_lengths"] == 1
+    with load_road_network_artifact(Path(road["path"]), source_cache_size=1) as network:
+        assert 3140 < network.shortest_distance_m("a", "b") < 3150
+    for attributes, reason in [({"wkt": shape, "length": -1}, "positive"), ({"wkt": "bad"}, "LINESTRING")]:
+        options = source(attributes)["options"]
+        rejected = client.post("/api/imports/networks/preview", json={**options, "allow_straight_line": True})
+        assert rejected.status_code == 422 and reason in rejected.text
+    bare = source({})
+    rejected = client.post("/api/imports/networks/preview", json=bare["options"])
+    assert rejected.status_code == 422 and "straight-line" in rejected.text
+    road = preview(client, bare, allow_straight_line=True)
+    assert road["stats"]["straight_line_lengths"] == 1
 
 
 def test_native_osm_without_extension_and_truncated_xml(client, tmp_path):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from itertools import pairwise
 from math import isfinite
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -25,6 +26,7 @@ EDGE_FIELDS = {
     "source": ("source", "from", "u", "start", "from_node", "start_node", "source_id", "起点"),
     "target": ("target", "to", "v", "end", "to_node", "end_node", "target_id", "终点"),
     "length_m": ("length_m", "length", "distance_m", "distance", "meters", "metres", "length_km", "距离"),
+    "geometry": ("geometry", "geom", "wkt", "geometry_wkt", "shape_wkt"),
     "oneway": ("oneway", "one_way", "directed", "单向"),
 }
 
@@ -64,7 +66,7 @@ def _graphml(path: Path):
     except ET.ParseError as exc:
         raise ValueError(f"{path.name}: invalid GraphML ({exc})") from exc
     mapping = {**_guess(names["node"], NODE_FIELDS), **_guess(names["edge"], EDGE_FIELDS)}
-    mapping = {k: v for k, v in mapping.items() if k in ("x", "y", "length_m")}
+    mapping = {k: v for k, v in mapping.items() if k in ("x", "y", "length_m", "geometry")}
     return dict(node_fields=names["node"], edge_fields=names["edge"], mapping=mapping,
                 directed=directed, crs=crs.strip().upper())
 
@@ -168,14 +170,66 @@ def inspect_network(options: dict) -> dict:
                 "length_unit": "km" if info["mapping"].get("length_m", "").lower().endswith("_km") else "m"}
     if kind == "tables":
         settings.update(node_table=node_index, header=options.get("header"))
+    if kind in ("tables", "graphml"):
+        settings["allow_straight_line"] = False
+        info["requires_straight_line_confirmation"] = not (
+            info["mapping"].get("length_m") or info["mapping"].get("geometry")
+        )
     return {**info, "format": kind, "name": source.stem, "options": settings}
 
 
-def edge_distance(value, options):
-    distance = float(value)
-    if not isfinite(distance) or distance <= 0:
-        raise ValueError("expected a positive edge length")
-    return distance * (1000 if options.get("length_unit") == "km" else 1)
+def _wkt_metres(text, crs, label):
+    from shapely import from_wkt
+
+    geometry = from_wkt(str(text), on_invalid="ignore")
+    if geometry is None or geometry.geom_type != "LineString" or geometry.is_empty:
+        raise ValueError(f"{label}: expected a WKT LINESTRING.")
+    try:
+        points = [GeoPoint(longitude_deg=x, latitude_deg=y)
+                  for x, y in (to_wgs84(p[0], p[1], crs) for p in geometry.coords)]
+    except ValueError as error:
+        raise ValueError(f"{label}: invalid LINESTRING coordinates. {error}") from error
+    return sum(haversine_distance(a, b, 6371008.8) for a, b in pairwise(points))
+
+
+def road_lengths(graph, pairs, label, attributes, options, audit):
+    """Keep a supplied weight, measure the polyline, or use explicitly approved endpoint estimates."""
+    given = "length_m" in attributes
+    if given:
+        try:
+            total = float(attributes["length_m"])
+            if not isfinite(total) or total <= 0:
+                raise ValueError
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"{label}: length must be a positive distance.") from error
+        total *= 1000 if options.get("length_unit") == "km" else 1
+        if len(pairs) == 1:
+            return [total]
+
+    if not given and attributes.get("geometry"):
+        distance = _wkt_metres(attributes["geometry"], options.get("crs") or "EPSG:4326", label)
+        if distance <= 0:
+            raise ValueError(f"{label}: LINESTRING must have positive length.")
+        audit["geometry_lengths"] += 1
+        return [distance]
+
+    geometry = options.get("format") == "geojson"
+    if not geometry and options.get("allow_straight_line") is not True:
+        raise ValueError(f"{label}: map a positive length or a WKT LINESTRING, or explicitly allow "
+                         "straight-line estimates (allow_straight_line=true).")
+
+    def point(node):
+        p = graph.nodes[node]
+        return GeoPoint(longitude_deg=p["x"], latitude_deg=p["y"])
+
+    lengths = [haversine_distance(point(u), point(v), 6371008.8) for u, v in pairs]
+    if any(length <= 0 for length in lengths):
+        raise ValueError(f"{label}: a zero-length segment needs a positive length.")
+    if given:
+        measured = sum(lengths)
+        return [v / measured * total for v in lengths]
+    audit["geometry_lengths" if geometry else "straight_line_lengths"] += len(pairs)
+    return lengths
 
 
 def _table_records(table, mapping, required, optional=()):
@@ -204,7 +258,7 @@ def _table_lines(graph, paths, options):
         except ValueError as exc:
             raise ValueError(f"{label}: {exc}") from exc
         graph.add_node(key, x=x, y=y)
-    for label, row in _table_records(edges, mapping, ("source", "target"), ("length_m", "oneway")):
+    for label, row in _table_records(edges, mapping, ("source", "target"), ("length_m", "geometry", "oneway")):
         for key in (row["source"], row["target"]):
             if key not in graph:
                 raise ValueError(f"{label}: unknown road node {key}.")
@@ -246,11 +300,7 @@ def line_graph(paths, options):
     graph = nx.MultiDiGraph() if directed else nx.MultiGraph()
     records = (_geojson_lines(graph, paths[0], options) if options["format"] == "geojson"
                else _table_lines(graph, paths, options))
-    generated = 0
-
-    def point(node):
-        p = graph.nodes[node]
-        return GeoPoint(longitude_deg=p["x"], latitude_deg=p["y"])
+    audit = {"geometry_lengths": 0, "straight_line_lengths": 0}
 
     for label, pairs, attributes in records:
         direction = str(attributes.get("oneway", directed) or "").lower()
@@ -258,21 +308,9 @@ def line_graph(paths, options):
             pairs = [(v, u) for u, v in pairs]
         elif direction not in ("", "no", "0", "false", "yes", "1", "true"):
             raise ValueError(f"{label}: unsupported one-way value {direction}.")
-        lengths = [haversine_distance(point(u), point(v), 6371008.8) for u, v in pairs]
-        given = attributes.get("length_m")
-        if given not in (None, ""):
-            try:
-                total = edge_distance(given, options)
-            except (TypeError, ValueError) as exc:
-                raise ValueError(f"{label}: expected a positive edge length.") from exc
-            measured = sum(lengths)
-            lengths = [total] if len(pairs) == 1 else [v / measured * total for v in lengths]
-        else:
-            generated += len(pairs)
+        lengths = road_lengths(graph, pairs, label, attributes, options, audit)
         for (u, v), distance in zip(pairs, lengths):
-            if distance <= 0:
-                raise ValueError(f"{label}: a zero-length segment needs a positive length.")
             graph.add_edge(u, v, length_m=distance)
             if directed and direction in ("", "no", "0", "false"):
                 graph.add_edge(v, u, length_m=distance)
-    return graph, generated
+    return graph, audit

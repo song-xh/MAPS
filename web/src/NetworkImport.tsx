@@ -120,9 +120,10 @@ export function NetworkImport({ close, done, report }: Props) {
           value={mapping[key] ?? ''}
           onChange={(e) => {
             const next = { ...mapping }
-            if (e.target.value) next[key] = e.target.value
+            if (e.target.value || (info?.format === 'graphml' && ['geometry', 'length_m'].includes(key)))
+              next[key] = e.target.value
             else delete next[key]
-            patch({ mapping: next })
+            patch({ mapping: next, allow_straight_line: false })
           }}
         >
           <option value="">{optional || 'Select field'}</option>
@@ -147,6 +148,8 @@ export function NetworkImport({ close, done, report }: Props) {
   const xml = info?.format === 'graphml'
   const lines = tables || info?.format === 'geojson'
   const styleNative = options.format === 'osm-shanghai-v1'
+  const measureEdges = !styleNative && (tables || xml) && !mapping.length_m
+  const needsConsent = measureEdges && !mapping.geometry && !options.allow_straight_line
 
   return (
     <div className="scrim network-scrim">
@@ -202,7 +205,7 @@ export function NetworkImport({ close, done, report }: Props) {
             }}
             onSubmit={(e) => {
               e.preventDefault()
-              if (info && !reading) preview.mutate()
+              if (info && !reading && !needsConsent) preview.mutate()
             }}
           >
             <div className="import-source">
@@ -340,7 +343,8 @@ export function NetworkImport({ close, done, report }: Props) {
                           {edgeSelect('target', 'To node')}
                         </>
                       )}
-                      {edgeSelect('length_m', 'Length', lines ? 'Measure from coordinates' : '')}
+                      {edgeSelect('length_m', 'Length', 'Measure from geometry')}
+                      {measureEdges && edgeSelect('geometry', 'WKT LINESTRING', 'No line geometry')}
                       {mapping.length_m && (
                         <label>
                           Length units
@@ -367,11 +371,28 @@ export function NetworkImport({ close, done, report }: Props) {
                         </label>
                       )}
                     </div>
+                    {measureEdges && (
+                      <div className="network-estimate">
+                        {mapping.geometry && <p>Measure distance along each WKT LINESTRING in metres.</p>}
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={!!options.allow_straight_line}
+                            onChange={(e) => patch({ allow_straight_line: e.target.checked })}
+                          />
+                          Allow straight-line estimates for edges without geometry
+                        </label>
+                        <p>
+                          Endpoint distances can underestimate road travel. Map lengths or geometry, or
+                          explicitly allow these estimates before continuing.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="network-notes">
-                  {lines && !mapping.length_m && (
-                    <p>Lengths will be calculated in metres from the coordinates.</p>
+                  {info.format === 'geojson' && !mapping.length_m && (
+                    <p>Lengths will be measured along the GeoJSON lines in metres.</p>
                   )}
                   {lines && mapping.oneway && (
                     <p>Use 1 or yes for forward, −1 for reverse, and 0 or no for both ways.</p>
@@ -420,7 +441,11 @@ export function NetworkImport({ close, done, report }: Props) {
                 {preview.data.registered ? 'Use existing network' : 'Confirm import'}
               </Button>
             ) : (
-              <Button form="network-import" type="submit" disabled={pending || reading || !info}>
+              <Button
+                form="network-import"
+                type="submit"
+                disabled={pending || reading || !info || needsConsent}
+              >
                 <FileCheck2 />
                 {preview.isPending ? 'Compiling road network…' : 'Validate & preview'}
               </Button>

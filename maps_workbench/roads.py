@@ -24,7 +24,7 @@ from mpcs.core.RoadArtifact import (
 from mpcs.core.RoadNetwork import RoadNetwork
 from mpcs.utils.Economics import haversine_distance
 from .coordinates import to_wgs84
-from .road_sources import edge_distance, inspect_network, line_graph, road_paths
+from .road_sources import EDGE_FIELDS, inspect_network, line_graph, road_lengths, road_paths
 
 
 def bounds(points: np.ndarray) -> list[float]:
@@ -143,18 +143,21 @@ def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifac
             attrs.update(x=lon, y=lat)
         except (KeyError, ValueError, TypeError) as error:
             raise ValueError(f"Node {node}: invalid longitude/latitude in {x}, {y}") from error
+    audit = {"geometry_lengths": 0, "straight_line_lengths": 0}
     for start, end, attrs in graph.edges(data=True):
-        field = mapping.get("length_m", "length_m" if "length_m" in attrs else "length")
-        try:
-            attrs["length_m"] = edge_distance(attrs[field], options)
-        except (KeyError, ValueError, TypeError) as error:
-            raise ValueError(f"Edge {start} to {end}: {field} must be a positive distance in metres") from error
-    return _routing_graph(source, graph, "graphml-distance-v1")
+        fields = {}
+        for key in ("length_m", "geometry"):
+            name = mapping[key] if key in mapping else next((k for k in EDGE_FIELDS[key] if k in attrs), None)
+            if name:
+                fields[key] = attrs.get(name)
+        attrs["length_m"], = road_lengths(graph, [(start, end)], f"Edge {start} to {end}", fields, options, audit)
+    return _routing_graph(source, graph, "graphml-distance-v1", **audit)
 
 
 def _routing_graph(source, graph, parser, **audit):
     road = RoadNetwork(graph, source_cache_size=1)
     stat = source.stat()
+    audit["generated_lengths"] = audit["geometry_lengths"] + audit["straight_line_lengths"]
     manifest = RoadArtifactManifest(
         fingerprint=road_artifact_fingerprint(source, parser),
         source_path=str(source),
@@ -186,8 +189,8 @@ def import_network(options: dict, directory: Path) -> dict:
     if kind == "graphml":
         road, manifest = _read_graphml(source, options)
     elif kind in ("tables", "geojson"):
-        graph, generated = line_graph(paths, options)
-        road, manifest = _routing_graph(source, graph, f"{kind}-distance-v1", generated_lengths=generated)
+        graph, audit = line_graph(paths, options)
+        road, manifest = _routing_graph(source, graph, f"{kind}-distance-v1", **audit)
     elif kind == "compiled":
         manifest = _read_manifest(source)
         road = load_road_network_artifact(source, source_cache_size=1)
@@ -195,8 +198,11 @@ def import_network(options: dict, directory: Path) -> dict:
         raise ValueError("Choose GraphML, OSM, GeoJSON, node and edge tables or an MPCS directory.")
     report = _store_network(road, manifest, directory.resolve() / "network", kind)
     report.update(source_crs=options.get("crs") or "EPSG:4326", mapping=options.get("mapping", {}))
-    if report["stats"].get("generated_lengths"):
-        report["warnings"].append(f"Calculated {report['stats']['generated_lengths']} segment lengths from coordinates.")
+    if report["stats"].get("geometry_lengths"):
+        report["warnings"].append(f"Measured {report['stats']['geometry_lengths']} lengths along road geometry.")
+    if report["stats"].get("straight_line_lengths"):
+        report["warnings"].append(f"Estimated {report['stats']['straight_line_lengths']} straight-line lengths "
+                                  "between endpoints. These estimates may understate travel distance.")
     return report
 
 
