@@ -756,6 +756,7 @@ class _ReplayObserver:
             for platform, bidder in kwargs["cross_bidders"].items()
         }
         kwargs["auctioneer"] = _RecordingAuctioneer(kwargs["auctioneer"], self.trace)
+        self.services = kwargs
         return kwargs
 
     def on_reset(self, environment):
@@ -763,6 +764,11 @@ class _ReplayObserver:
         self.initial = environment.last_events
         if self.on_start is not None:
             self.on_start(self.meta, self.catalog, self.geography)
+
+    @property
+    def batch_parcels(self):
+        return [pid for pid, state in self.before["parcels"].items()
+                if state["status"] in {"waiting", "cross_pool", "public_this_step"}]
 
     def _local_evidence(self):
         thresholds = {}
@@ -843,8 +849,7 @@ class _ReplayObserver:
         frame = {
             "batch": batch, "decision_time_s": decision_time, "time_s": current["time_s"],
             "before": self.before, "after": after,
-            "batch_parcels": [pid for pid, state in self.before["parcels"].items()
-                              if state["status"] in {"waiting", "cross_pool", "public_this_step"}],
+            "batch_parcels": self.batch_parcels,
             "thresholds": thresholds, "details": details,
             "decisions": {decision.parcel_id: decision.action.name for platform in self.platforms
                           for decision in actions[platform].decisions},
@@ -900,8 +905,9 @@ def _initial_record(record, before):
     }
 
 
-def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_sink, progress):
-    """Record the same physical frame loop as CLI evaluation and training."""
+def replay_components(settings, config, prepared, *, factory, batch_sink,
+                      geography=None, on_start=None, progress=None):
+    """Bind the session and its evidence collector to the same replay trace."""
     seed = int(settings["seed"])
     policy = settings["algorithm"]
     target = factory is None
@@ -927,7 +933,7 @@ def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_
         "settings": settings, "source": "computed", "evidence_version": 1,
     }
     catalog = _catalog(prepared, primary)
-    observer = _ReplayObserver(config, prepared, primary, meta, catalog, prepared_geography(prepared),
+    observer = _ReplayObserver(config, prepared, primary, meta, catalog, geography,
                                on_start, batch_sink, progress)
 
     def create(current, isolated, run_seed):
@@ -938,7 +944,17 @@ def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_
         observer.session = session
         return session
 
-    run_episode(config, prepared, create, seed=seed, method=policy, observer=observer)
+    return create, observer
+
+
+def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_sink, progress):
+    """Record the same physical frame loop as CLI evaluation and training."""
+    create, observer = replay_components(
+        settings, config, prepared, factory=factory, batch_sink=batch_sink,
+        geography=prepared_geography(prepared), on_start=on_start, progress=progress,
+    )
+    run_episode(config, prepared, create, seed=observer.meta["seed"],
+                method=settings["algorithm"], observer=observer)
     if progress:
         progress(98, "Preparing replay")
     return observer.replay()

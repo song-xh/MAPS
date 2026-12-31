@@ -43,6 +43,17 @@ def greedy_session(config, prepared, seed, cross_mechanism="paper") -> Algorithm
     return _GreedySession(config, prepared, seed, cross_mechanism)
 
 
+def prepare_run(settings, progress=None):
+    """Build a fresh scenario using the resolved inputs of one workbench run."""
+    if settings.get("dataset_path"):
+        from .imports import prepare_external
+
+        if progress:
+            progress(0, "Preparing external scenario")
+        return prepare_external(settings)
+    return prepare_demo(settings, progress)
+
+
 def simulate(settings: dict, on_start, on_frame, progress) -> dict:
     """Stream actual MPCS frames, then return the metrics for this execution scope."""
     def report(percent, message):
@@ -51,13 +62,7 @@ def simulate(settings: dict, on_start, on_frame, progress) -> dict:
     mode = settings["mode"]
     if mode not in {"target_platform_demo", "all_platform_evaluation", "custom_mixed_policy"}:
         raise ValueError(f"Unknown evaluation mode: {mode}")
-    if settings.get("dataset_path"):
-        from .imports import prepare_external
-
-        report(0, "Preparing external scenario")
-        scenario = prepare_external(settings)
-    else:
-        scenario = prepare_demo(settings, report)
+    scenario = prepare_run(settings, report)
     config, prepared = scenario
     try:
         if mode == "target_platform_demo":

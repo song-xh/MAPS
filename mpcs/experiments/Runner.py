@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 import csv
 import json
@@ -318,7 +318,9 @@ def builtin_algorithms() -> AlgorithmRegistry:
     return registry
 
 
-def builtin_cross_mechanisms() -> dict[str, CrossMechanismFactory]:
+def builtin_cross_mechanisms(
+    *, release_sanitizers: Mapping[str, object] | None = None,
+) -> dict[str, CrossMechanismFactory]:
     """Return factories for complete global cross-platform mechanisms."""
 
     def components(
@@ -328,7 +330,7 @@ def builtin_cross_mechanisms() -> dict[str, CrossMechanismFactory]:
         seed: int,
     ) -> dict[str, object]:
         kwargs = build_baseline_components(
-            method, config, prepared, random_seed=seed
+            method, config, prepared, random_seed=seed, release_sanitizers=release_sanitizers
         ).environment_kwargs()
         kwargs.pop("local_matchers")
         return kwargs
@@ -400,19 +402,86 @@ def _baseline_future_parcels(
     }
 
 
-def run_episode(
+@dataclass
+class Episode:
+    """An isolated MPCS run paused at a physical decision boundary."""
+
+    config: ExperimentConfig
+    prepared: PreparedEnvironment
+    environment: Environment
+    session: AlgorithmSession
+    frame_session: FrameAwareSession | None
+    observer: EpisodeObserver | None
+    started: float
+
+    def decide(self) -> dict[str, PlatformActionBatch]:
+        observations = self.environment.current_observations
+        if self.frame_session is not None:
+            self.frame_session.begin_frame(observations)
+        return {
+            platform_id: self.session.decide(
+                platform_id, observations[platform_id], self.config
+            )
+            for platform_id in self.config.platform_ids
+        }
+
+    def step(
+        self,
+        actions: Mapping[str, PlatformActionBatch] | None = None,
+        *,
+        on_batch: Callable[[Mapping[str, int | float]], None] | None = None,
+    ) -> None:
+        """Commit one batch, optionally with actions edited after decide()."""
+        environment = self.environment
+        observations = environment.current_observations
+        if actions is None:
+            actions = self.decide()
+        result = environment.step(actions)
+        if self.frame_session is not None:
+            self.frame_session.end_frame(observations, actions, result)
+        progress = environment.pickup_progress_snapshot
+        metrics = environment.metrics
+        bpt = self.session.batch_processing_time_s_by_platform
+        active_bpt = [
+            bpt[platform_id]
+            for platform_id in self.config.platform_ids
+            if observations[platform_id].waiting_pickups
+        ]
+        record = {
+            "batch": environment.clock_advance_count,
+            "simulated_time_s": environment.current_time_s,
+            "assigned": progress.assigned,
+            "expired": progress.expired,
+            "waiting": progress.waiting,
+            "cross_pool": progress.cross_pool,
+            "total": progress.total,
+            "local_assignments": metrics.local_assignment_count,
+            "cross_assignments": metrics.cross_assignment_count,
+            "assignment_rate": progress.assigned / progress.total
+            if progress.total else 0.0,
+            "profit": fsum(metrics.ledger_totals_by_platform.values()),
+            "mean_bpt_s": fsum(active_bpt) / len(active_bpt)
+            if active_bpt else 0.0,
+            "wall_runtime_s": monotonic() - self.started,
+        }
+        if on_batch is not None:
+            on_batch(record)
+        if self.observer is not None:
+            self.observer.on_frame(environment, actions, result, record)
+
+
+@contextmanager
+def open_episode(
     config: ExperimentConfig,
     prepared: PreparedEnvironment,
     factory: AlgorithmFactory,
     *,
     seed: int,
-    method: str,
-    on_batch: Callable[[Mapping[str, int | float]], None] | None = None,
     manage_session: bool = True,
     stage_reporter: StageReporter | None = None,
     observer: EpisodeObserver | None = None,
-) -> tuple[dict[str, object], AlgorithmSession]:
-    """Drive one isolated scenario through the shared physical-frame loop."""
+) -> Iterator[Episode]:
+    """Own the runtime network, environment and policy for one episode."""
     runtime_network = prepared.road_network.fork_runtime()
     isolated = replace(
         prepared,
@@ -434,91 +503,67 @@ def run_episode(
             )
             stage_result.update(prepared_stage_details(isolated))
         try:
-            observations = environment.reset(seed)
+            environment.reset(seed)
             if observer is not None:
                 observer.on_reset(environment)
             frame_session = session if isinstance(session, FrameAwareSession) else None
             if frame_session is not None and manage_session:
                 frame_session.start_episode()
-            started = monotonic()
-            max_batches = ceil(
-                (config.simulation.end_time_s - config.simulation.start_time_s)
-                / config.simulation.step_size_s
+            yield Episode(
+                config, isolated, environment, session, frame_session, observer, monotonic()
             )
-            batch = 0
-            while not environment.done:
-                if frame_session is not None:
-                    frame_session.begin_frame(observations)
-                nonempty = {
-                    platform_id: bool(observations[platform_id].waiting_pickups)
-                    for platform_id in config.platform_ids
-                }
-                actions = {
-                    platform_id: session.decide(
-                        platform_id, observations[platform_id], config
-                    )
-                    for platform_id in config.platform_ids
-                }
-                result = environment.step(actions)
-                if frame_session is not None:
-                    frame_session.end_frame(observations, actions, result)
-                observations = result.next_platform_observations
-                batch += 1
-                progress = environment.pickup_progress_snapshot
-                metrics = environment.metrics
-                bpt = session.batch_processing_time_s_by_platform
-                active_bpt = [
-                    bpt[platform_id]
-                    for platform_id in config.platform_ids
-                    if nonempty[platform_id]
-                ]
-                record = {
-                    "batch": batch,
-                    "simulated_time_s": environment.current_time_s,
-                    "assigned": progress.assigned,
-                    "expired": progress.expired,
-                    "waiting": progress.waiting,
-                    "cross_pool": progress.cross_pool,
-                    "total": progress.total,
-                    "local_assignments": metrics.local_assignment_count,
-                    "cross_assignments": metrics.cross_assignment_count,
-                    "assignment_rate": progress.assigned / progress.total
-                    if progress.total else 0.0,
-                    "profit": fsum(metrics.ledger_totals_by_platform.values()),
-                    "mean_bpt_s": fsum(active_bpt) / len(active_bpt)
-                    if active_bpt else 0.0,
-                    "wall_runtime_s": monotonic() - started,
-                }
-                if on_batch is not None:
-                    on_batch(record)
-                if observer is not None:
-                    observer.on_frame(environment, actions, result, record)
-                if batch > max_batches:
-                    raise RuntimeError("simulation exceeded configured horizon")
-            if frame_session is not None and manage_session:
+            if frame_session is not None and manage_session and environment.done:
                 frame_session.finish_episode()
-            metrics = environment.metrics
-            progress = environment.pickup_progress_snapshot
-            return ({
-                "method": method,
-                "split": prepared.dataset_split.value,
-                "seed": seed,
-                "batches": batch,
-                "total_pickups": progress.total,
-                "assigned_pickups": progress.assigned,
-                "expired_pickups": progress.expired,
-                "assignment_rate": progress.assigned / progress.total
-                if progress.total else 0.0,
-                "local_assignments": metrics.local_assignment_count,
-                "cross_assignments": metrics.cross_assignment_count,
-                "profit_by_platform": dict(metrics.ledger_totals_by_platform),
-                "operating_profit": fsum(metrics.ledger_totals_by_platform.values()),
-                "wall_runtime_s": monotonic() - started,
-            }, session)
         finally:
             environment.close()
     finally:
         runtime_network.close()
+
+
+def run_episode(
+    config: ExperimentConfig,
+    prepared: PreparedEnvironment,
+    factory: AlgorithmFactory,
+    *,
+    seed: int,
+    method: str,
+    on_batch: Callable[[Mapping[str, int | float]], None] | None = None,
+    manage_session: bool = True,
+    stage_reporter: StageReporter | None = None,
+    observer: EpisodeObserver | None = None,
+) -> tuple[dict[str, object], AlgorithmSession]:
+    """Drive one isolated scenario through the shared physical-frame loop."""
+    with open_episode(
+        config, prepared, factory, seed=seed, manage_session=manage_session,
+        stage_reporter=stage_reporter, observer=observer,
+    ) as episode:
+        environment = episode.environment
+        max_batches = ceil(
+            (config.simulation.end_time_s - config.simulation.start_time_s)
+            / config.simulation.step_size_s
+        )
+        while not environment.done:
+            episode.step(on_batch=on_batch)
+            if environment.clock_advance_count > max_batches:
+                raise RuntimeError("simulation exceeded configured horizon")
+        metrics = environment.metrics
+        progress = environment.pickup_progress_snapshot
+        return ({
+            "method": method,
+            "split": prepared.dataset_split.value,
+            "seed": seed,
+            "batches": environment.clock_advance_count,
+            "total_pickups": progress.total,
+            "assigned_pickups": progress.assigned,
+            "expired_pickups": progress.expired,
+            "assignment_rate": progress.assigned / progress.total
+            if progress.total else 0.0,
+            "local_assignments": metrics.local_assignment_count,
+            "cross_assignments": metrics.cross_assignment_count,
+            "profit_by_platform": dict(metrics.ledger_totals_by_platform),
+            "operating_profit": fsum(metrics.ledger_totals_by_platform.values()),
+            "wall_runtime_s": monotonic() - episode.started,
+        }, episode.session)
 
 
 class ExperimentRunner:
