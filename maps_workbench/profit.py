@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from . import analysis, study, trajectory
+from . import analysis, decision_finder, study, trajectory
 from .profit_facts import ledger, scope
 from .storage import home
 
@@ -149,6 +149,8 @@ def profit(request: Request, key: str, format: Literal["csv", "html", "json", "v
            filters: str = "{}", focus: str = "{}", selection: str = "[]"):
     data = profit_data(home(), key, view, json.loads(pins), json.loads(baselines),
                        json.loads(filters), json.loads(focus), json.loads(selection))
+    if format in ("json", "view"):
+        data["patterns"] = decision_finder.patterns(data)
     if format == "view":
         return data
     from .profit_report import export_csv, export_html
@@ -159,3 +161,12 @@ def profit(request: Request, key: str, format: Literal["csv", "html", "json", "v
     }[format]
     name = f"maps-profit-{key.replace(':', '-')}.{format}"
     return Response(content(data), media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/runs/{key}/verified-agreements")
+def verified_agreements(key: str, view: str | None = None, pins: str = "{}"):
+    root = home()
+    experiment = study.experiment_for(root, key, view)
+    current = next(r for r in experiment["runs"] if r["id"] == key)
+    _, selected = analysis.run_samples(experiment, current, json.loads(pins))
+    return decision_finder.agreements(root, experiment, [r for r in selected if r["seed"] == current["seed"]])

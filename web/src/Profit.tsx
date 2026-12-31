@@ -1,7 +1,7 @@
 import { t } from './i18n'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronDown, Download, Link2, ListFilter } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Download, ListFilter } from 'lucide-react'
 import {
   api,
   label,
@@ -15,6 +15,8 @@ import {
 import { Baseline, Chart, clock, Panel, type Translate } from './Analysis'
 import { locationParams, pinRuns, runLink, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
+import { CopyLink } from './Research'
+import { DecisionFinder } from './DecisionFinder'
 import { OrderTrace } from './OrderTrace'
 import './analysis.css'
 
@@ -785,9 +787,7 @@ function Orders({ data, group, state, update }: Section) {
   )
 }
 
-function ViewLink({ data, focus }: { data: Dict; focus: Dict }) {
-  const [copied, setCopied] = useState('')
-  const [manual, setManual] = useState('')
+function ViewLink({ data, focus, find }: { data: Dict; focus: Dict; find?: string }) {
   const params = pinRuns(data)
   params.set(
     'restore',
@@ -795,44 +795,18 @@ function ViewLink({ data, focus }: { data: Dict; focus: Dict }) {
       filters: data.filters,
       baselines: Object.fromEntries(data.groups.map((g: Dict) => [g.key, g.baseline])),
       focus,
+      find,
       ...(data.view ? {} : { selection: data.sources.map((s: Dict) => s.id) }),
     }),
   )
-  const href = location.href.split('#')[0] + '#' + runLink(data.run_id, 'profit', params)
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(''), 2000)
-    return () => window.clearTimeout(timer)
-  }, [copied])
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(href)
-      setCopied(href)
-    } catch {
-      setManual(href)
-    }
-  }
-  return manual === href ? (
-    <input
-      aria-label={t('Select and copy the view link')}
-      value={href}
-      readOnly
-      autoFocus
-      onFocus={(e) => e.target.select()}
-      onBlur={() => setManual('')}
-    />
-  ) : (
-    <Button variant="outline" size="sm" onClick={copy}>
-      <Link2 />
-      {copied === href ? t('Link copied') : t('Copy view link')}
-    </Button>
-  )
+  return <CopyLink route={runLink(data.run_id, 'profit', params)} />
 }
 
 function initialView(storage: string, run: Run) {
   const params = locationParams()
   const restore = params.get('restore')
   const state = restore ? JSON.parse(restore) : stored(storage)
+  if (params.has('find') && !restore) return { find: params.get('find'), top: 0 }
   if (state.selection && !state.selection.includes(run.id)) delete state.selection
   if (params.has('batch') || params.has('parcel'))
     return {
@@ -861,6 +835,7 @@ export default function Profit({ experiment, run }: Props) {
     if (restore || next.focus) {
       if (restore) params.set('restore', JSON.stringify({ ...JSON.parse(restore), ...next }))
       if (next.focus) {
+        params.delete('find')
         for (const key of ['batch', 'parcel']) {
           if (!restore && next.focus[key]) params.set(key, String(next.focus[key]))
           else params.delete(key)
@@ -970,7 +945,7 @@ export default function Profit({ experiment, run }: Props) {
               ))}
             </select>
           </label>
-          {!query.isPlaceholderData && <ViewLink data={data} focus={state.focus} />}
+          {!query.isPlaceholderData && <ViewLink data={data} focus={state.focus} find={state.find} />}
           {!query.isPlaceholderData &&
             ['html', 'csv', 'json'].map((ext) => (
               <Button asChild variant={ext === 'html' ? 'default' : 'outline'} size="sm" key={ext}>
@@ -1008,6 +983,10 @@ export default function Profit({ experiment, run }: Props) {
           )}
         </p>
       </div>
+      {!query.isPlaceholderData &&
+        data.groups.flatMap((g: Dict) => dataRows(g)).filter((m: Dict) => !m.scope.legacy).length > 1 && (
+          <DecisionFinder data={data} state={state} update={update} />
+        )}
       {state.focus?.parcel && !query.isPlaceholderData && (
         <OrderTrace
           data={data}

@@ -44,7 +44,8 @@ import { Button, Loading, Status, ErrorNotice } from './ui'
 import { HistoryDialog, type Change } from './History'
 import { ResearchBar } from './Research'
 import { openProbe, runLink, stored, viewQuery, type ProbePosition } from './study'
-import { clearDraft, useAssets } from './Builder'
+import { ResearchStart } from './ResearchStart'
+import { useAssets } from './Builder'
 import { decisionLabels, familyLabel } from './capabilities'
 import { MIXED, paymentName } from './api'
 const Profit = lazy(() => import('./Profit'))
@@ -467,15 +468,7 @@ export function Experiments({
               <FileUp />
               {t('Import spec')}{' '}
             </Button>
-            <Button
-              onClick={() => {
-                clearDraft()
-                location.hash = 'new/question'
-              }}
-            >
-              <NotebookTabs />
-              {t('Investigate a question')}{' '}
-            </Button>
+            <ResearchStart history={history} create={create} />
           </div>
         )}
       </div>
@@ -995,7 +988,7 @@ export function RunPage({
           </Button>
         </div>
       </div>
-      <ResearchBar exp={exp} view={view} run={run} tab={tab} />
+      <ResearchBar exp={exp} view={view} run={run} tab={tab} probePosition={probePosition} />
       <ErrorNotice error={act.error || run.error?.split('\n').filter(Boolean).at(-1)} />
       {details && (
         <div className="panel run-info">

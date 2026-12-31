@@ -125,8 +125,11 @@ def comparison(experiment, root=None, baselines=None, selected=None):
                     excluded.append({"seed": seed, "reasons": reasons})
         key = f"{mode}|{owner or ''}|{mechanism}"
         choice = (baselines or {}).get(key)
-        baseline = choice if choice in methods else next(iter(methods))
-        reference = methods[baseline]["samples"]
+        pinned = experiment.get("view", {}).get("profit", {}).get("baselines", {}).get(key)
+        baseline = choice if choice in methods or (pinned and pinned == choice) else next(iter(methods))
+        reference = methods.get(baseline, {}).get("samples")
+        if reference is None:
+            common.clear()
         for method in methods.values():
             samples = method["samples"]
             paired = common if method["algorithm"] != baseline else set()

@@ -815,11 +815,13 @@ function Delta({ metric, value }: { metric: string; value: number | null }) {
 
 type SetBaseline = (key: string, algorithm: string) => void
 export function Baseline({ group, change }: { group: Dict; change: SetBaseline }) {
-  if (group.methods.length < 2) return null
+  const missing = !group.methods.some((m: Dict) => m.algorithm === group.baseline)
+  if (group.methods.length < 2 && !missing) return null
   return (
     <label>
       {t('Baseline')}
       <select value={group.baseline} onChange={(e) => change(group.key, e.target.value)}>
+        {missing && <option value={group.baseline} disabled>{label(group.baseline)} · {t('Unavailable')}</option>}
         {group.methods.map(({ algorithm }: Dict) => (
           <option key={algorithm} value={algorithm}>
             {label(algorithm)}

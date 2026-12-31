@@ -7,6 +7,7 @@
     "pickups_per_platform": 10,
     "dropoffs_per_platform": 0,
     "vehicles_per_platform": 2,
+    "speed_kmh": 72,
     "window_start": "00:00",
     "window_end": "00:01",
     "step_size_s": 30,
@@ -14,5 +15,7 @@
   },
   "profile": {"mode": "all_platform_evaluation"},
   "algorithms": ["greedy", "mra"],
+  "question": {"text": "Do the methods still disagree on the same batch history?"},
+  "parameters": {"greedy": {"cross_mechanism": "pool-random"}},
   "seeds": [11, 17]
 }
