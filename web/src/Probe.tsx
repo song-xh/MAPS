@@ -17,6 +17,7 @@ import {
 import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { PolicyHistory, ProbeReport, type Policy, type ProbeResult, type Summary } from './probeReport'
+import { probeQuery } from './ProbeHistory'
 import './probe.css'
 
 type Options = {
@@ -35,10 +36,10 @@ const modes = {
   mechanism: 'One batch · global mechanism',
 }
 
-function openRecord(saved: Summary, query: URLSearchParams, draft = false) {
+function openRecord(saved: Summary, query: URLSearchParams, draft = false, parcel = saved.parcel_id) {
   query.set('batch', String(saved.batch))
   query.set('platform', saved.platform)
-  if (saved.parcel_id) query.set('parcel', saved.parcel_id)
+  if (parcel) query.set('parcel', parcel)
   if (!draft) query.set('probe', saved.id)
   location.hash = runLink(saved.run_id, 'probe', query)
 }
@@ -59,10 +60,8 @@ export default function Probe({
     staleTime: 0,
   })
   const saved = useQuery({
-    queryKey: ['probe', run.id, id],
-    queryFn: () => api<ProbeResult>(path + '/' + id),
+    ...probeQuery(run.id, id),
     enabled: !!id,
-    staleTime: Infinity,
   })
   const shared = useQuery({
     queryKey: ['shared', run.id],
@@ -72,12 +71,12 @@ export default function Probe({
     structuralSharing: false,
   })
   const records = options.data?.saved ?? []
-  function reopen(key: string) {
+  function reopen(key: string, parcel?: string) {
     const record = records.find((r) => r.id === key)
     if (!record) return
     const query = viewQuery()
     if (record.seed !== run.seed) query.delete('pins')
-    openRecord(record, query)
+    openRecord(record, query, false, parcel)
   }
   return (
     <div className="probe">
@@ -126,6 +125,8 @@ export default function Probe({
       {id && saved.data && (
         <ProbeReport
           data={saved.data}
+          records={records}
+          reopen={reopen}
           path={path + '/' + id}
           catalog={shared.data?.catalog}
           experiment={experiment}

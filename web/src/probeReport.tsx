@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Download } from 'lucide-react'
 import { label, methodKey, methodLabel, paymentName, shortDate, type Dict, type Experiment } from './api'
 import { clock, PoolAction, status, words } from './simulationBatch'
-import { runLink, viewQuery, type ProbePosition } from './study'
+import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
+import { ProbeHistory } from './ProbeHistory'
 import { Button } from './ui'
 
 export type Policy = {
@@ -21,6 +22,7 @@ export type Policy = {
 }
 export type Summary = {
   id: string
+  experiment_id: string
   run_id: string
   algorithm: string
   variant_id?: string | null
@@ -49,7 +51,7 @@ type Observation = {
     remaining: number
     route: string[]
     node: string
-    leg_remaining_km: number
+    leg_remaining_km?: number | null
     onboard: string[]
   }[]
   queues: Record<string, number>
@@ -87,6 +89,8 @@ type Result = Policy & {
   outcome: Outcome | null
 }
 export type ProbeResult = Summary & {
+  profile: string
+  source: Dict
   decision_time_s: number
   mechanism: string
   platform_policies: Record<string, string>
@@ -118,12 +122,16 @@ export function PolicyHistory({ method }: { method: Policy }) {
 
 export function ProbeReport({
   data,
+  records,
+  reopen,
   path,
   catalog,
   experiment,
   onPosition,
 }: {
   data: ProbeResult
+  records: Summary[]
+  reopen: (id: string, parcel: string) => void
   path: string
   catalog?: Dict
   experiment: Experiment
@@ -132,7 +140,10 @@ export function ProbeReport({
   const { observation, results, verification, platform, batch, mode, parcel_id, decision_time_s } = data
   const { waiting } = observation
   const reference = results[0]
-  const [parcel, setParcel] = useState(parcel_id ?? waiting[0]?.parcel_id)
+  const [parcel, setParcel] = useState(() => {
+    const focus = locationParams().get('parcel')
+    return waiting.find((p) => p.parcel_id === focus)?.parcel_id ?? parcel_id ?? waiting[0]?.parcel_id
+  })
   useEffect(
     () => onPosition({ batch: String(batch), platform, parcel }),
     [batch, platform, parcel, onPosition],
@@ -201,7 +212,7 @@ export function ProbeReport({
           </div>
           <div className="row wrap">
             <Button asChild variant="outline" size="sm">
-              <a href={replay(parcel_id ?? parcel)}>
+              <a href={replay(parcel)}>
                 <ArrowLeft /> {t('Recorded batch')}
               </a>
             </Button>
@@ -229,6 +240,17 @@ export function ProbeReport({
         </details>
         <Inputs observation={observation} parcelLink={parcelLink} platform={platform} />
       </section>
+      {mode === 'batch' && parcel && parcel !== outside && (
+        <ProbeHistory
+          data={data}
+          records={records}
+          experiment={experiment}
+          parcel={parcel}
+          select={setParcel}
+          reopen={reopen}
+          amount={amount}
+        />
+      )}
       <section className="panel">
         <div className="between probe-pad">
           <div>
@@ -496,7 +518,7 @@ function Inputs({
                   <td>
                     {v.remaining} / {v.capacity}
                   </td>
-                  <td>{v.leg_remaining_km.toFixed(3)} km</td>
+                  <td>{v.leg_remaining_km == null ? '—' : v.leg_remaining_km.toFixed(3) + ' km'}</td>
                   <td>
                     {v.route.join(' → ') || t('Empty')}
                     <small>
