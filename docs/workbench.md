@@ -71,6 +71,40 @@ In **Simulation**, select a parcel at a decision batch. Open **Probe** and check
 
 See [the Haikou example](../workflows/stage-acceptance.md#probe-one-haikou-batch) for a disagreement that disappears under either reference history.
 
+### Compare controlled variants
+
+Use **New experiment** to ask how changing one setting affects a full trajectory. Choose the workload and seeds, then select one algorithm or one mixed lineup. Under **Controlled variants**, choose **Add variant** for each change. Give the condition a name, select a factor and enter its new value. Each row starts from the same baseline. Review the resolved values and run count before submitting. Four changes and two seeds produce ten runs.
+
+The CLI accepts the same fields in an experiment spec. This example runs Greedy with unlimited detours and a second condition with a 1.5 km limit on the additional route distance.
+
+```json
+{
+  "algorithms": ["greedy"],
+  "seeds": [11, 42],
+  "variants": [
+    {"id": "limited", "name": "Short detours", "factor": "params.max_detour_km", "value": 1.5}
+  ]
+}
+```
+
+| Question | Factor | Scope |
+| --- | --- | --- |
+| Does a policy parameter matter? | `params.<key>` or `params.<method>.<key>` in a lineup | Scalar settings declared by the policy, including plugins. Greedy uses zero for unlimited detours. |
+| Does another checkpoint change decisions? | `model` | Register a compatible frozen PPO checkpoint in Algorithm Hub. Keep the learner and the lineup fixed. |
+| What changes if one platform switches policy? | `platform_policies.P2` for P2 | One non-learner in a mixed lineup. The shared matcher and cooperation mechanism stay fixed. |
+| Does additional supply help? | `vehicles_per_platform`, `speed_kmh`, `vehicle_capacity` | The sampled orders stay fixed. Inspect the recorded fleet change. |
+| What changes when deadlines move? | `deadline_s` | Pickup deadlines shift together. Check the evaluation cutoffs before interpreting totals. |
+| How do cooperation and matching affect earnings? | `sharing_rate`, `cross_mechanism`, `local_matcher` | Mixed lineups expose both components. Joint Greedy exposes the mechanism and joint PPO exposes the matcher. |
+| Does moving idle couriers pay for itself? | `reposition` set to `true` | Joint or mixed evaluation. Inspect guided kilometres, cost, and OP after that cost. |
+
+Open **Variants**. Each difference is the variant minus the baseline at the same seed. Select a row and seed to see platform earnings, effective settings and links to the first change in pool action, match or payment. The map shows the selected run. All conditions appear in the batch matrix. **Ledger** follows the displayed condition. Use **Reproduce** to rerun that condition and **Question & findings** to retain the exact attempts used in a comparison.
+
+Each condition reports its own eligible pairs, sign changes and mean difference. The 95% Student t interval requires at least two pairs. A numeric slope divides the OP change by the factor change. Categorical values and an unlimited detour endpoint have no slope. An incomplete pair shows its exclusion reason. **HTML report**, **CSV** and **JSON** retain the source run IDs.
+
+With **Recent demand**, each platform uses distinct pickups observed over the last ten minutes. Every 200 seconds it ranks regions by pickup count divided by one plus idle supply. After assignments, eligible couriers head toward reachable pickup nodes. In **Simulation**, select a repositioning event at **Settlement** and enable **Pickup heatmap · 10 min** under **Layers**. The ledger retains the original OP definition. The adjusted result subtracts actual guided distance cost once.
+
+See [the Haikou comparison](../workflows/stage-acceptance.md#compare-controlled-haikou-variants) for a case where the adjusted mean changes sign.
+
 ### Choose a city preset
 
 Open **City presets** in **Data & network** or **Scenario**. Chengdu covers 08:00–09:00 with 300 couriers per platform. Shanghai covers 09:00–10:00 with 100. Each design uses four platforms with P1 as the target. Check the platform files and order counts before choosing an action.

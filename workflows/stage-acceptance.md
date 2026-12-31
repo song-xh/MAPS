@@ -102,6 +102,25 @@ Create a fresh experiment with the [Haikou configuration above](#compare-pool-de
 5. Export the four probes as HTML, CSV and JSON. Independently read `events.jsonl` for each reference. Match the selected platform's decisions to its control actions. For complete steps compare all control events except `batch_timing`. Sum the `ledger_delta` entries per branch and compare them with immediate OP. Confirm the four original runs and the OP gap response are unchanged.
 6. Restart the server. Open a saved HTML file offline, inspect the payments and use **Reopen this probe** with the server running. The four saved records should still agree with their JSON exports. In this short experiment, all 68 original run files remained byte-identical. The four whole-run ledger totals in method order were 209.391850, 185.985592, 209.391850 and 209.391850.
 
+## Compare controlled Haikou variants
+
+Copy the [Haikou experiment](#compare-pool-decisions-and-profit) with the full dataset, 09:00–09:20 arrivals, two platforms and seeds 11 and 42. Confirm 24 of 1,034 available orders per run. Select only Greedy with random pooling and unlimited detours. Use [Add variant](../docs/workbench.md#compare-controlled-variants) four times. Review five conditions × two seeds. Each run has 96 frames through 09:32.
+
+| Change from baseline | Δ OP at 11 | Δ OP at 42 | First changed match at 11 / 42 |
+| --- | ---: | ---: | --- |
+| Maximum detour to 1.5 km | −110.4077 | −59.5027 | 5 / 3 |
+| Couriers per platform from five to six | +0.6794 | +37.0619 | 48 / 12 |
+| Random pool to paper auction | 0.0000 | 0.0000 | Neither |
+| Idle courier repositioning to recent demand | −18.1068 | +32.3161 | 29 / 21 |
+
+1. In **Variants**, check baseline OP of 209.3918 and 124.9520. Both seeds should contribute once to each comparison. Compare the catalogs in `shared.json.gz` and the opening vehicles in the first replay chunk. Only the supply intervention changes the initial fleet. Sum the `ledger_delta` profit by platform and compare with each run summary.
+2. Select the paper auction at seed 11. Follow the changed payment in batch 9 for P2 #03. The transfer to P1 falls from 3.234 to 3.232383. Across the full run P1 earns 0.0033435 less and P2 earns the same amount more.
+3. Select repositioning at seed 11. Open the first movement at batch 11. Four P2 couriers head to R43 and R33. Inspect a courier and enable the ten-minute pickup heatmap. Switch to seed 42, reopen the first match change in batch 21 and switch the map to Baseline. The matrix retains five conditions.
+4. Sum `reposition` distances and costs by run. The two seeds travel 32.0720 and 59.8590 km under guidance. Expirations change from 2 to 3 and from 10 to 7. Δ OP after guided cost is −34.1428 and +2.3866. Its mean is −15.8781 with a 95% t interval of [−247.9532, 216.1970]. Use this two-seed case to test the sign reversal and the cost calculation.
+5. Save the finding, reproduce the guided condition at seed 11 and reopen the finding. Compare actions, assignments and OP against the original run. Check ten pinned source IDs in JSON, eight pairs in CSV and the batch 11 link in the offline HTML report.
+
+For a separate lineup test, keep P1 on MRA and switch P2 from RL-CAPA to LocalSum. At seed 11 the first different pool action is P2 #03 in batch 14. For frozen inference, pair the episode 2 PPO checkpoint with a compatible release-biased test checkpoint. Check P2 #01 in batch 5 for LOCAL and RELEASE. This fixture exercises model selection and provides no estimate of model quality.
+
 ## Archived Haikou sample
 
 1. Open the previously saved 514-order sample. Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
