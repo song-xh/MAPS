@@ -50,7 +50,7 @@ Open **City presets** in **Data & network** or **Scenario**. Chengdu covers 08:0
 - **Scenario only** copies the city, sources, arrival window, order counts, fleet and service rules, keeping your evaluation choices and seeds.
 - **Use full preset** also loads the original target, five methods and seed. Review the settings and reduce the window or counts for a short experiment. A new run uses the installed simulator.
 
-The eligible counts describe the archived sources and time window. Changing either removes those counts from the preview.
+Archived counts describe the saved replay. The builder recalculates eligible counts for the selected sources and arrival window.
 
 ### Read the map
 
@@ -60,7 +60,9 @@ Use **Fit order locations** for the sampled demand or **Fit network** to restore
 
 ### Check the workload before submitting
 
-For imported datasets the preview shows selected and available pickup and drop-off counts per platform. Changing the window refreshes the counts. Each numeric limit samples up to that number without replacement. Toggle **All** to use the available supply of that type, then toggle again to restore the limit. If a platform would receive no tasks, widen the time window or adjust the limits.
+In **Platform allocation**, choose 2–16 platforms and one source day per platform. **Source platforms** preserves mapped owners. **Split by day** pools the chosen day's records and assigns each order once. Platforms on different days use independent pools. For a shared day, leave all shares blank for equal allocation or enter percentages totaling 100 for that day. The partition seed defaults to 42. Largest remainders distribute whole orders separately for pickups and dropoffs, with platform number breaking ties.
+
+**Assigned / day** reports each platform's share before restricting time. The arrival interval includes the start and excludes the end. A 60/40 day split can give a different ratio in a short interval. Changing the window or run seed leaves ownership unchanged. The run seed controls sampling and fleet generation. The preview shows selected and available pickup and drop-off counts per platform. Changing the window refreshes the counts. Each numeric limit samples up to that number without replacement. Toggle **All** to use the available supply of that type, then toggle again to restore the limit. If a platform would receive no tasks, widen the time window or adjust the limits.
 
 Capacity is measured in the same units as each parcel's `capacity_units`. The default per courier is 3 for Synthetic and 30 for geographic data. Travel speed defaults to 72 km/h. The engine converts km/h to km/s. The pickup deadline applies from each arrival. The preview separates the arrival window, the end of physical simulation and the evaluation cutoff.
 
@@ -88,28 +90,21 @@ Greedy is the full fare-ordered dispatch method. The `greedy` local matcher in a
 
 In **Data Center**, choose **Road networks → Import network**. Select a GraphML file or supply the path of an MPCS compiled directory. GraphML needs longitude and latitude in EPSG:4326 and positive edge lengths in metres. The default attributes are `x`, `y` and `length_m` or `length`. Use **Field mapping** for different names. The importer keeps directed arcs, resolves parallel edges and retains the largest mutually reachable component. Review input and retained counts before confirming.
 
-Choose **Import orders** for that network. The network is fixed for the dataset version because each order stores its matched node. Import the orders against another network to test another mapping. Choose source files or enter local paths, one per line. Select a window, time zone, source coordinates and distance threshold. Review warnings, rejected rows, mapped samples and coverage. Confirm the version and choose **Use dataset**. Download the **Quality report** for either asset.
+The network picker includes built-in and user-imported networks. Select a built-in network to prepare its local routing files and quality report. Shanghai and Shanghai 16 share a network. New York supplies a road network for external orders. Chengdu supports train, validation and test. Shanghai supports test. Missing local files are marked **Missing**. Existing archives remain in **Replay Library**.
 
-CSV with a header and Parquet use these fields. See the [example rows](../maps_workbench/sample/orders.csv) and [example graph](../maps_workbench/sample/network.graphml).
+1. Choose **Import orders** from a network or **Import dataset** from Datasets. Select CSV, compressed CSV, Parquet or the seven-column Haikou layout. Choose multiple files, paste one path per line or enter a local folder. Set the road network, time zone and coordinate system. Add an optional source, URL and description.
+2. In **Data inspection**, check the header setting and select the arrival column if it was not recognized. The daily counts include all rows with a usable arrival. Unix seconds and ISO datetimes use the selected local time zone. Clock-only records form one undated pool.
+3. In **Field mapping**, choose header names or one-based column numbers. Each option includes an example. The required fields are arrival time, longitude and latitude. For two endpoints, pickups use the origin and dropoffs use the destination. See the [example rows](../maps_workbench/sample/orders.csv).
+4. For type, fare and demand choose **Source only**, **Fill missing values** or **Generate all** independently. Specify the codes for pickup and dropoff. Fill preserves populated values and reports invalid ones. Generation defaults to a 70% pickup probability, pickup fares from 10 to 15 in cents of precision, zero dropoff fare and 2–10 capacity units. The import seed fixes generated attributes for all subsequent experiments.
+5. Check validation and distance settings. Review the observed type mix, counts by date, generated fields, source rows, duplicate and distance diagnostics. **Confirm import** saves the version and **Use dataset** opens a draft. Orders refer to nodes on the chosen road network. Import a new version to use a different graph.
 
-| Field | Accepted value |
-| --- | --- |
-| `order_id`, `platform_id` | Source order and owner identifiers |
-| `parcel_type` | `pickup` or `dropoff` |
-| `arrival_time` | Local clock time, ISO datetime or Unix seconds |
-| `longitude`, `latitude` | Coordinates in the selected CRS |
-| `fare_amount` | Nonnegative amount |
-| `capacity_units` | Positive integer, defaults to one if the column is absent |
+### Haikou full dataset
 
-The built-in city entries read existing MPCS source directories. Chengdu supports train, validation and test. Shanghai and Shanghai 16 use test data. Missing city files appear as unavailable. Saved city replays are independently accessible in **Replay Library**.
+Select the directed Haikou network and **Haikou · 7 columns**. Choose the directory containing the 31 original files. Use Asia/Shanghai, import seed 42, a 1,000 m threshold and filtering. GCJ-02 is inferred from matching distances. The source files have no CRS declaration.
 
-### Haikou sample
+Column two supplies the arrival timestamp. Column three is retained for audit, including reversed times. Blank identifiers receive file and row identities. Deduplication keeps the earliest arrival per source day, owner and nonempty ID. The 31 files span 186 local dates from May 1 through November 2, 2017. Of 3,526,555 raw records, 40,053 were duplicates and 12,797 exceeded the distance threshold. The 186 local Parquet partitions contain 3,473,705 orders.
 
-Import `haikou.graphml` as EPSG:4326. Select **Haikou · 7 columns, no header** for orders. Choose `order_20170508` first and `order_20170509` second. Use Asia/Shanghai, 09:00–09:05, import seed 42, GCJ-02, a 1,000 m threshold and filtering. P1 and P2 represent the two source days aligned to the same local clock.
-
-Column two determines arrival. The importer reports reversed end times in column three, keeps anonymous rows with generated IDs and resolves duplicates. GCJ-02 is an inferred source CRS and can be changed before confirmation. The parcel type, fare and capacity are synthetic attributes derived from the import seed. The preview records their rules.
-
-The two files contain 519 rows in this window. Removing five duplicates leaves 514 orders. The directed network retains 10,321 of 10,397 nodes and 23,186 arcs. For a short run select ten pickups, two drop-offs and five couriers per platform, 20-second frames, a 720-second deadline, 4 km radius and 0.3 share. Run seeds 11 and 42 resample orders and fleets independently of the import seed.
+For a short experiment, choose two platforms, Greedy, run seed 11, partition seed 42, 20 pickups, five dropoffs and five couriers per platform. For a shared day, set both platforms to May 8, shares to 60 and 40, and arrivals to 09:00–10:00. For separate days, choose May 8 and May 9 with arrivals from 16:00–17:00. The windows contain 3,075 and 7,274 eligible orders respectively. Each run samples 50 orders. The earlier 514-order sample retains its original 09:00–09:05 window.
 
 ## Add a method or model
 

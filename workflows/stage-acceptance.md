@@ -29,13 +29,19 @@ Report the revision, scope, outcome and evidence path. Flag unavailable local sa
 
 ## City presets and map interaction
 
-Open **City presets** in a draft with custom seeds. Choose **Scenario only** and verify that the seeds survive. **Use full preset** for Shanghai should show 100 couriers per platform, P1, five methods, seed 11 and 216 frames. The original archive contains 7,125 eligible orders. Change the arrival window and confirm the saved counts disappear. Open the saved replay, check P1 #283 as above, then resume the draft.
+Open **City presets** in a draft with custom seeds. Choose **Scenario only** and verify that the seeds survive. **Use full preset** for Shanghai should show 100 couriers per platform, P1, five methods, seed 11 and 216 frames. The original archive contains 7,125 eligible orders. Change the arrival window and confirm the eligible counts update for the new interval. Open the saved replay, check P1 #283 as above, then resume the draft.
 
 For dense frames, open a numbered group, select a courier and inspect its platform and route. Toggle the courier layer from the legend and the platform from the selector. Repeat on the Canvas renderer with WebGL disabled. In **Focus view**, Escape should dismiss the layer picker before leaving the expanded view.
 
-## Haikou researcher workflow
+## Daily data, allocation and history
 
-1. Use the [two-day import settings](../docs/workbench.md#haikou-sample). Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
+Run the HTTP checks in `test_catalog.py`, `test_daily_imports.py`, `test_allocation.py` and `test_history.py`. In two browser tabs, import a disposable dataset, check its source-day totals and delete it. Both lists should update. A referenced dataset stays protected while its experiment is in the recycle bin. On a disposable two-seed experiment, remove one run and inspect the remaining observation in Analysis. Restore it after restarting the workbench.
+
+Follow the [full Haikou procedure](../docs/workbench.md#haikou-full-dataset). May 8 has 55,274 accepted orders. With partition seed 42 and a 60/40 split, the 09:00–10:00 window yields 1,276 pickups and 553 dropoffs for P1, 863 and 383 for P2. For separate dates from 16:00–17:00, expect 2,417 and 1,009 for P1 and 2,670 and 1,178 for P2. Check the 50 sampled orders in each replay and reconcile the run ledger.
+
+## Archived Haikou sample
+
+1. Open the previously saved 514-order sample. Review the directed graph and source-to-platform mapping. Expect 186 pickups and 78 drop-offs for P1, 181 pickups and 69 drop-offs for P2.
 2. In the builder, narrow arrivals to 09:00–09:01 and request 1,000 pickups per platform. The preview caps the counts at 44 and 43. Restore the full window and set ten pickups, two drop-offs and five couriers per platform. Use 18 capacity units, 36 km/h, 4 km, 720 seconds, 0.3 revenue share and 20-second frames. The joint preview should show 24 orders and 51 frames ending at 09:17.
 3. Enter seeds 11 and 42. Add MRA to Greedy, align their payment rules and save the spec. Run the four combinations. Compare the catalog and first-frame vehicles within each seed.
 4. In **Compare runs**, inspect both seeds. Per-seed differences should use Greedy as the baseline. Open a run, select a parcel and switch methods at the same seed. Check that the frame and parcel stay selected. Follow the auction and settlement events.
