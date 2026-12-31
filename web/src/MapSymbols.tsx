@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Entity } from './simulationMap'
@@ -146,15 +147,18 @@ export function MapSymbols({
     select({ id, kind })
   }
   return (
-    <div className="map-symbols" role="group" aria-label="Visible map entities">
+    <div className="map-symbols" role="group" aria-label={t('Visible map entities')}>
       {groups.map(({ x, y, dx, dy, members }) => {
         const first = members[0]
         const { kind, id, label, selected } = first
         const colors = [...new Set(members.map((m) => m.color))].slice(0, 4)
         const multiple = members.length > 1
         const text = multiple
-          ? members.length + ' nearby ' + roles[kind].toLowerCase() + 's'
-          : roles[kind] + ' · ' + label
+          ? t('{{count}} nearby {{entities}}', {
+              count: members.length,
+              entities: t(roles[kind] + 's').toLowerCase(),
+            })
+          : t(roles[kind]) + ' · ' + label
         return (
           <button
             key={kind + id}
@@ -197,7 +201,7 @@ export function MapSymbols({
         <div
           className="map-cluster"
           role="dialog"
-          aria-label="Choose a map entity"
+          aria-label={t('Choose a map entity')}
           ref={popup}
           style={{
             left: Math.max(
@@ -208,8 +212,8 @@ export function MapSymbols({
           }}
         >
           <header>
-            {current.members.length} {roles[current.members[0].kind].toLowerCase()}s
-            <button aria-label="Close list" onClick={() => setExpanded('')}>
+            {current.members.length} {t(roles[current.members[0].kind] + 's').toLowerCase()}
+            <button aria-label={t('Close list')} onClick={() => setExpanded('')}>
               <X />
             </button>
           </header>

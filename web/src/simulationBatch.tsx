@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -89,16 +90,23 @@ export function useFacts<T>(url: string, methods: Method[], moment?: Moment) {
 export function ReadStats({ stats }: { stats: Dict }) {
   return (
     <p>
-      {stats.source} · {stats.blocks_read} replay blocks · {stats.bytes_read.toLocaleString('en-US')} B read
+      {t(stats.source)} · {stats.blocks_read} {t('replay blocks ·')}{' '}
+      {stats.bytes_read.toLocaleString(locale())} {t('B read')}
       {' · '}
-      {stats.index_read_bytes.toLocaleString('en-US')} B of index data read · {stats.query_ms.toFixed(1)} ms
+      {stats.index_read_bytes.toLocaleString(locale())} {t('B of index data read ·')}{' '}
+      {stats.query_ms.toFixed(1)} ms
       {stats.built_blocks > 0 && (
         <>
           {' '}
-          · Built {stats.built_blocks} blocks in {stats.build_ms.toFixed(1)} ms
+          {t('· Built')} {stats.built_blocks} {t('blocks in')} {stats.build_ms.toFixed(1)} ms
         </>
       )}
-      {stats.tail_frames > 0 && <> · {stats.tail_frames} unsealed frames</>}
+      {stats.tail_frames > 0 && (
+        <>
+          {' '}
+          · {stats.tail_frames} {t('unsealed frames')}
+        </>
+      )}
     </p>
   )
 }
@@ -117,14 +125,14 @@ const descriptions: Record<string, string> = {
   queued: 'Queued',
   failed: 'Failed',
 }
-export const status = (key?: string) => (key ? (descriptions[key] ?? words(key)) : 'No record')
+export const status = (key?: string) => t(key ? (descriptions[key] ?? words(key)) : 'No record')
 
 export function PoolAction({ action }: { action: string }) {
   const Icon = action === 'LOCAL' ? House : action === 'RELEASE' ? ArrowUpRight : Pause
   return (
     <strong className="pool-action" data-action={action}>
       <Icon />
-      {action}
+      {t(action)}
     </strong>
   )
 }
@@ -133,17 +141,21 @@ function Entry({ cell, stage, parcel }: { cell: Cell; stage: number; parcel: Dic
   const closing = stage === 4 ? cell.after?.status : undefined
   const opening = cell.before?.status ?? cell.state
   if (stage === 4 && cell.events.some((e) => e === 'origin_receipt' || e === 'serving_receipt'))
-    return <span className="pool-received">Pickup receipt · {status(closing)}</span>
+    return (
+      <span className="pool-received">
+        {t('Pickup receipt ·')} {status(closing)}
+      </span>
+    )
   if (opening === 'future' && cell.after?.status !== 'future' && parcel?.arrival_s != null)
     return (
       <span className="pool-state">
-        Arrives {clock(parcel.arrival_s)}
+        {t('Arrives')} {clock(parcel.arrival_s)}
         {closing && ' → ' + status(closing)}
       </span>
     )
   return (
     <span className="pool-state" data-state={opening}>
-      {opening === 'waiting' && stage > 0 ? 'No action recorded' : status(opening)}
+      {opening === 'waiting' && stage > 0 ? t('No action recorded') : status(opening)}
       {closing && closing !== opening && <> → {status(closing)}</>}
     </span>
   )
@@ -175,28 +187,32 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
   if (!first)
     return (
       <span className="pool-reason" role="status">
-        {reason || 'No pool divergence in the published frames.'}
+        {t(reason || 'No pool divergence in the published frames.')}
       </span>
     )
   const earlier = initial != null && first.decision_time_s < initial
   return (
     <div className="pool-jumps">
-      {earlier && <span role="status">First divergence moved to {clock(first.decision_time_s)}</span>}
+      {earlier && (
+        <span role="status">
+          {t('First divergence moved to')} {clock(first.decision_time_s)}
+        </span>
+      )}
       <Button size="sm" onClick={() => go(first.decision_time_s, 1, first.parcel_id)}>
         <GitFork />
-        First pool divergence
+        {t('First pool divergence')}
       </Button>
       <button
-        aria-label="Previous pool divergence"
-        title="Previous batch with a pool divergence"
+        aria-label={t('Previous pool divergence')}
+        title={t('Previous batch with a pool divergence')}
         disabled={!previous}
         onClick={() => jump(previous)}
       >
         <ChevronLeft />
       </button>
       <button
-        aria-label="Next pool divergence"
-        title="Next batch with a pool divergence"
+        aria-label={t('Next pool divergence')}
+        title={t('Next batch with a pool divergence')}
         disabled={!next}
         onClick={() => jump(next)}
       >
@@ -204,12 +220,12 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
       </button>
       {differences.length > 1 && (
         <select
-          aria-label="Pool divergence in this batch"
+          aria-label={t('Pool divergence in this batch')}
           value={selected && differences.includes(selected) ? selected : ''}
           onChange={(e) => go(moment!.decision_time_s, 1, e.target.value)}
         >
           <option value="" disabled>
-            Pick parcel
+            {t('Pick parcel')}
           </option>
           {differences.map((id, i) => (
             <option key={id} value={id}>
@@ -234,7 +250,7 @@ type MatrixProps = NavigationProps & {
 export function Matrix(props: MatrixProps) {
   const { data, moment, selected, stage, runId, onMap, onPick, baselines, storageKey } = props
   const { methods, provisional } = data
-  const unit = methods.some((m) => m.variant_id) ? 'conditions' : 'methods'
+  const unit = t(methods.some((m) => m.variant_id) ? 'conditions' : 'methods')
   const batch = useFacts<Batch>(props.url, methods, moment)
   const [saved] = useState(() => JSON.parse(sessionStorage.getItem(storageKey) ?? '{}'))
   const [height, setHeight] = useState<number | undefined>(saved.height)
@@ -287,11 +303,11 @@ export function Matrix(props: MatrixProps) {
   const complete = data.timeline.filter((point) => point.complete).length
   const warnings = [...new Set([...data.diagnostics, ...(batch.data?.diagnostics ?? [])])]
   return (
-    <section className="pool-matrix" aria-label="Pool action matrix">
+    <section className="pool-matrix" aria-label={t('Pool action matrix')}>
       <div
         className="pool-resize"
         role="separator"
-        aria-label="Resize pool action matrix"
+        aria-label={t('Resize pool action matrix')}
         aria-orientation="horizontal"
         tabIndex={0}
         aria-valuenow={height ?? (table.current?.offsetHeight ?? 184) + 48}
@@ -315,51 +331,56 @@ export function Matrix(props: MatrixProps) {
       </div>
       <div className="pool-toolbar">
         <button
-          aria-label={collapsed ? 'Expand pool actions' : 'Collapse pool actions'}
+          aria-label={collapsed ? t('Expand pool actions') : t('Collapse pool actions')}
           aria-expanded={!collapsed}
           onClick={() => setCollapsed(!collapsed)}
         >
           {collapsed ? <ChevronsUp /> : <ChevronsDown />}
         </button>
-        <strong>Pool actions</strong>
+        <strong>{t('Pool actions')}</strong>
         {moment && (
           <span className="pool-summary">
-            <b>{moment.divergences.length} divergent</b> · {moment.actions} with actions · {moment.pending}{' '}
-            pending
+            <b>
+              {moment.divergences.length} {t('divergent')}
+            </b>{' '}
+            · {moment.actions} {t('with actions ·')} {moment.pending} {t('pending')}
           </span>
         )}
         <details className="pool-coverage">
           <summary data-warn={provisional || !!unavailable.length || !!warnings.length}>
-            {provisional ? 'Provisional · ' : ''}
+            {provisional ? t('Provisional · ') : ''}
             {moment ? moment.cells.filter((c) => c.batch != null).length + ' / ' : ''}
             {methods.length} {unit}
-            {warnings.length || unavailable.length ? ' · Check coverage' : ''}
+            {warnings.length || unavailable.length ? t(' · Check coverage') : ''}
           </summary>
           <div>
             <b>
-              All {unit} published for {complete} / {data.timeline.length} batches
+              {t('All')} {unit} {t('published for')} {complete} / {data.timeline.length} {t('batches')}
             </b>
-            <p>Purple ticks mark batches with pool divergences. Amber marks incomplete coverage.</p>
-            <strong>Timeline query</strong>
+            <p>{t('Purple ticks mark batches with pool divergences. Amber marks incomplete coverage.')}</p>
+            <strong>{t('Timeline query')}</strong>
             <ReadStats stats={data.stats} />
             {batch.data && (
               <>
-                <strong>Batch query</strong>
+                <strong>{t('Batch query')}</strong>
                 <ReadStats stats={batch.data.stats} />
               </>
             )}
             {methods.map((m) => (
               <p key={methodKey(m)}>
-                <strong>{methodLabel(m)}</strong> · {m.status} · {m.frames} frames · {m.coverage} coverage
-                · {paymentName(m.mechanism)}
+                <strong>{methodLabel(m)}</strong> · {t(m.status)} · {m.frames} {t('frames ·')} {t(m.coverage)}{' '}
+                {t('coverage ·')} {paymentName(m.mechanism)}
                 {m.factor && m.factor !== 'baseline' && (
-                  <span>{words(m.factor)} → {String(m.after)}</span>
+                  <span>
+                    {t(words(m.factor))} → {String(m.after)}
+                  </span>
                 )}
                 <br />
                 {m.message}
                 {m.history?.map((h) => (
                   <span key={h.id}>
-                    {h.id.slice(0, 8)} · {h.status} · {h.frames} frames{m.id === h.id ? ' · selected' : ''}
+                    {h.id.slice(0, 8)} · {t(h.status)} · {h.frames} {t('frames')}
+                    {m.id === h.id ? t(' · selected') : ''}
                   </span>
                 ))}
               </p>
@@ -382,7 +403,7 @@ export function Matrix(props: MatrixProps) {
             </div>
           )}
           <div className="pool-grid" ref={table} style={{ height: height ? height - 48 : undefined }}>
-            <table aria-label="Pool decisions by parcel and method" onKeyDown={keyboard}>
+            <table aria-label={t('Pool decisions by parcel and method')} onKeyDown={keyboard}>
               <thead>
                 <tr>
                   <th scope="col">
@@ -390,17 +411,21 @@ export function Matrix(props: MatrixProps) {
                       <Search />
                       <input
                         type="search"
-                        aria-label="Filter batch parcels"
-                        placeholder="Parcel"
+                        aria-label={t('Filter batch parcels')}
+                        placeholder={t('Parcel')}
                         value={filter}
                         onChange={(e) => setFilter(e.target.value)}
                       />
                     </label>
-                    <select aria-label="Batch rows" value={scope} onChange={(e) => setScope(e.target.value)}>
-                      <option value="all">All</option>
-                      <option value="different">Divergent</option>
-                      <option value="action">Actions</option>
-                      <option value="pending">Pending</option>
+                    <select
+                      aria-label={t('Batch rows')}
+                      value={scope}
+                      onChange={(e) => setScope(e.target.value)}
+                    >
+                      <option value="all">{t('All')}</option>
+                      <option value="different">{t('Divergent')}</option>
+                      <option value="action">{t('Actions')}</option>
+                      <option value="pending">{t('Pending')}</option>
                     </select>
                   </th>
                   {methods.map((m, i) => (
@@ -408,18 +433,20 @@ export function Matrix(props: MatrixProps) {
                       <button
                         disabled={!m.id}
                         aria-pressed={m.id === runId}
-                        aria-label={'Map ' + methodLabel(m)}
+                        aria-label={t('Map ') + methodLabel(m)}
                         onClick={() => onMap(m.id)}
                         title={m.group + ' · ' + m.message}
                       >
                         <b>{methodLabel(m)}</b>
                         {m.id === runId && <Map />}
-                        {!m.variant_id && (baselines?.[m.group] ?? m.baseline) === methodKey(m) && <em>Base</em>}
+                        {!m.variant_id && (baselines?.[m.group] ?? m.baseline) === methodKey(m) && (
+                          <em>{t('Base')}</em>
+                        )}
                         <span>
                           {moment?.cells[i]?.batch == null
                             ? status(moment?.cells[i]?.state ?? m.status)
                             : 'B' + moment.cells[i].batch}
-                          {m.status === 'running' && ' / ' + m.frames + ' live'}
+                          {m.status === 'running' && ' / ' + m.frames + t(' live')}
                           {m.mechanism && ' · ' + paymentName(m.mechanism)}
                         </span>
                       </button>
@@ -436,10 +463,10 @@ export function Matrix(props: MatrixProps) {
                   >
                     <th scope="row">
                       <button title={row.parcel_id} onClick={() => onPick(row.parcel_id)}>
-                        {row.divergent && <GitFork aria-label="Pool divergence" />}
+                        {row.divergent && <GitFork aria-label={t('Pool divergence')} />}
                         {row.parcel?.label ?? row.parcel_id}
                         {row.state_diff && (
-                          <small title="Different opening parcel states">State differs</small>
+                          <small title={t('Different opening parcel states')}>{t('State differs')}</small>
                         )}
                       </button>
                     </th>
@@ -455,17 +482,17 @@ export function Matrix(props: MatrixProps) {
               </tbody>
             </table>
             {props.url && batch.isPending ? (
-              <Loading text="Reading batch…" />
+              <Loading text={t('Reading batch…')} />
             ) : batch.error ? (
               <ErrorNotice error={batch.error} />
             ) : (
               !rows.length && (
                 <p className="pool-empty">
                   {!moment
-                    ? 'Waiting for published frames.'
+                    ? t('Waiting for published frames.')
                     : batch.data?.rows.length
-                      ? 'No rows match these filters.'
-                      : 'No pending parcels or parcel events at this time.'}
+                      ? t('No rows match these filters.')
+                      : t('No pending parcels or parcel events at this time.')}
                 </p>
               )
             )}

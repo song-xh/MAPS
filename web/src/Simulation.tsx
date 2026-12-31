@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import { useCallback, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -43,9 +44,9 @@ import ParcelEvidence from './simulationEvidence'
 import { openProfit, stored, viewQuery } from './study'
 
 const chunkSize = 10
-const number = (n: number) => n?.toLocaleString('en-US', { maximumFractionDigits: 3 }) ?? '—'
+const number = (n: number) => n?.toLocaleString(locale(), { maximumFractionDigits: 3 }) ?? '—'
 const money = (n: number, precision = 2) =>
-  n?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: precision }) ?? '—'
+  n?.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: precision }) ?? '—'
 type Props = { experiment: Experiment; run: Run; onSelect: (id: string) => void }
 type ProfitPoint = { batch: number; decision_time_s: number; time_s: number; profit: number }
 export default function Simulation({ experiment, run, onSelect }: Props) {
@@ -236,50 +237,50 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   return (
     <div className={'sim-view' + (comparison ? ' sim-compare' : '')}>
       {compare && trajectory.error && <ErrorNotice error={trajectory.error} />}
-      {archive && compare && trajectory.isPending && <Loading text="Reading archived decisions…" />}
+      {archive && compare && trajectory.isPending && <Loading text={t('Reading archived decisions…')} />}
       <div className="sim-body">
         <div className="sim-field">
           <div className="sim-method">
             <label>
               <Map />
-              Map method
-              <select aria-label="Map method" value={run.id} onChange={(e) => onMap(e.target.value)}>
+              {t('Map method')}
+              <select aria-label={t('Map method')} value={run.id} onChange={(e) => onMap(e.target.value)}>
                 {(comparison?.methods ?? experiment.runs.filter((r) => r.seed === run.seed)).map((m) => (
                   <option key={m.id || methodKey(m)} value={m.id ?? ''} disabled={!m.id}>
                     {methodLabel(m)}
-                    {m.status === 'succeeded' ? '' : ' · ' + m.status}
+                    {m.status === 'succeeded' ? '' : ' · ' + t(m.status)}
                   </option>
                 ))}
               </select>
             </label>
             {archive && (
               <button onClick={() => setCompare(!compare)}>
-                {compare ? 'Single replay' : 'Compare archived decisions'}
+                {compare ? t('Single replay') : t('Compare archived decisions')}
               </button>
             )}
             {decisionTime != null && (
               <span>
-                Batch {batch} · {clock(decisionTime)}
+                {t('Batch')} {batch} · {clock(decisionTime)}
                 {currentTime !== decisionTime && ' → ' + clock(currentTime)}
               </span>
             )}
             {frameNo && (!archive || comparison) && (
               <button onClick={() => openProfit(run.id, frameNo, parcel)}>
-                {run.settings.variant_id ? 'View ledger' : 'Explain OP gap'} <ArrowRight />
+                {run.settings.variant_id ? t('View ledger') : t('Explain OP gap')} <ArrowRight />
               </button>
             )}
           </div>
           {errors.length > 0 ? (
             <div className="sim-placeholder">
               <ErrorNotice error={errors[0].error} />
-              <Button onClick={() => errors.forEach((q) => void q.refetch())}>Retry map</Button>
+              <Button onClick={() => errors.forEach((q) => void q.refetch())}>{t('Retry map')}</Button>
             </div>
           ) : aligning ? (
-            <Loading text="Aligning published frames…" />
+            <Loading text={t('Aligning published frames…')} />
           ) : unresolved ? (
             <div className="sim-placeholder">
-              <b>The requested batch is unavailable.</b>
-              {!!count && <Button onClick={() => seek(0)}>First published batch</Button>}
+              <b>{t('The requested batch is unavailable.')}</b>
+              {!!count && <Button onClick={() => seek(0)}>{t('First published batch')}</Button>}
             </div>
           ) : !frameNo || !published || !count ? (
             <div className="sim-placeholder">
@@ -287,15 +288,17 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 {methodLabel(run)} · {status(mapCell?.state ?? run.status)}
               </b>
               <p>
-                {!count && published ? 'No replay blocks are available.' : mapMethod?.message || run.message}
+                {!count && published
+                  ? t('No replay blocks are available.')
+                  : mapMethod?.message || run.message}
               </p>
             </div>
           ) : !shared.data || !frame || !data ? (
             <div className="sim-placeholder">
               {data && !frame ? (
-                <p>No replay frame at this decision time.</p>
+                <p>{t('No replay frame at this decision time.')}</p>
               ) : (
-                <Loading text="Loading network and replay…" />
+                <Loading text={t('Loading network and replay…')} />
               )}
             </div>
           ) : (
@@ -304,7 +307,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 <div>
                   <span>
                     <PackageCheck />
-                    Assigned
+                    {t('Assigned')}
                   </span>
                   <b>
                     {number(metrics.assigned)}
@@ -314,27 +317,27 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 <div>
                   <span>
                     <Hourglass />
-                    Waiting
+                    {t('Waiting')}
                   </span>
                   <b>{number(waiting)}</b>
                 </div>
                 <div>
                   <span>
                     <PackageOpen />
-                    Collected
+                    {t('Collected')}
                   </span>
                   <b>{number(metrics.collected)}</b>
                 </div>
                 <div>
                   <span>
                     <TrendingUp />
-                    Profit {meta.primary_platform ? ' · ' + meta.primary_platform : ''}
+                    {t('Profit')} {meta.primary_platform ? ' · ' + meta.primary_platform : ''}
                   </span>
                   <b>{money(metrics.profit)}</b>
                 </div>
                 {timeline.error && !profit ? (
                   <Button size="sm" variant="outline" onClick={() => void timeline.refetch()}>
-                    Retry profit chart
+                    {t('Retry profit chart')}
                   </Button>
                 ) : (
                   <ProfitChart
@@ -391,8 +394,8 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
         ) : (
           <aside className="sim-inspector sim-placeholder">
             {point && !frameNo
-              ? 'Select a parcel below to inspect the available methods.'
-              : 'Frame inspector'}
+              ? t('Select a parcel below to inspect the available methods.')
+              : t('Frame inspector')}
           </aside>
         )}
       </div>
@@ -413,17 +416,17 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
       )}
       {count > 0 && decisionTime != null && (
         <div className="sim-controls">
-          <div className="sim-stages" role="group" aria-label="Decision stages">
+          <div className="sim-stages" role="group" aria-label={t('Decision stages')}>
             {stages.map((s, i) => (
               <button
                 key={s}
-                aria-label={s}
+                aria-label={t(s)}
                 className={i < stage ? 'sim-past' : ''}
                 aria-pressed={i === stage}
                 onClick={() => jump(batch, i)}
               >
                 <span>{i + 1}</span>
-                {s}
+                {t(s)}
               </button>
             ))}
           </div>
@@ -431,8 +434,8 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
           <div className="sim-transport">
             <div className="sim-steps">
               <button
-                title="Reset"
-                aria-label="Reset"
+                title={t('Reset')}
+                aria-label={t('Reset')}
                 onClick={() => {
                   seek(0)
                   setSelection(undefined)
@@ -441,16 +444,16 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 <RotateCcw />
               </button>
               <button
-                title="Previous frame"
-                aria-label="Previous frame"
+                title={t('Previous frame')}
+                aria-label={t('Previous frame')}
                 disabled={batch <= 1}
                 onClick={() => jump(batch - 1, stage)}
               >
                 <ChevronsLeft />
               </button>
               <button
-                title="Previous stage"
-                aria-label="Previous stage"
+                title={t('Previous stage')}
+                aria-label={t('Previous stage')}
                 disabled={!cursor}
                 onClick={() => seek(cursor - 1)}
               >
@@ -458,29 +461,33 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
               </button>
               <button
                 className="sim-play"
-                title={playing || watching ? 'Pause playback' : 'Play'}
-                aria-label={playing || watching ? 'Pause playback' : 'Play'}
+                title={playing || watching ? t('Pause playback') : t('Play')}
+                aria-label={playing || watching ? t('Pause playback') : t('Play')}
                 onClick={toggle}
               >
                 {playing || watching ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
               </button>
               <button
-                title="Next stage"
-                aria-label="Next stage"
+                title={t('Next stage')}
+                aria-label={t('Next stage')}
                 disabled={cursor === last}
                 onClick={() => seek(cursor + 1)}
               >
                 <ChevronRight />
               </button>
               <button
-                title="Next frame"
-                aria-label="Next frame"
+                title={t('Next frame')}
+                aria-label={t('Next frame')}
                 disabled={batch >= count}
                 onClick={() => jump(batch + 1, stage)}
               >
                 <ChevronsRight />
               </button>
-              <select aria-label="Playback speed" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
+              <select
+                aria-label={t('Playback speed')}
+                value={speed}
+                onChange={(e) => setSpeed(+e.target.value)}
+              >
                 {[0.25, 0.5, 1, 2, 4, 8].map((n) => (
                   <option key={n} value={n}>
                     {n}×
@@ -490,7 +497,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
             </div>
             <div className="sim-playback">
               {reconnecting ? (
-                <span role="status">Reconnecting…</span>
+                <span role="status">{t('Reconnecting…')}</span>
               ) : running ? (
                 <button
                   className="sim-live"
@@ -501,20 +508,20 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                   }}
                 >
                   <Radio />
-                  {watching ? 'Live' : 'Go live'}
+                  {watching ? t('Live') : t('Go live')}
                 </button>
               ) : (
                 <span className={playing ? 'sim-playing' : ''}>
-                  {playing ? 'Playing' : cursor === last ? 'End of replay' : 'Paused'}
+                  {playing ? t('Playing') : cursor === last ? t('End of replay') : t('Paused')}
                 </span>
               )}
             </div>
             <div className="sim-seek">
               <label>
-                Batch{' '}
+                {t('Batch')}{' '}
                 <input
                   type="number"
-                  aria-label="Frame"
+                  aria-label={t('Frame')}
                   min={1}
                   max={count}
                   key={batch}
@@ -538,9 +545,9 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 <Clock3 />{' '}
                 <input
                   type="text"
-                  aria-label="Simulation time"
+                  aria-label={t('Simulation time')}
                   key={currentTime}
-                  title="Jump to HH:MM:SS"
+                  title={t('Jump to HH:MM:SS')}
                   defaultValue={clock(currentTime)}
                   onFocus={(e) => {
                     pause()
@@ -597,11 +604,11 @@ function Timeline({
     return clock(position % 5 === 4 && end != null ? end : point.decision_time_s)
   }
   const describe = (position: number) =>
-    'Batch ' +
+    t('Batch ') +
     (1 + Math.floor(position / stages.length)) +
     ' · ' +
-    stages[position % stages.length] +
-    (points?.length ? ' · ' + points[Math.floor(position / 5)].divergences.length + ' divergent' : '')
+    t(stages[position % stages.length]) +
+    (points?.length ? ' · ' + points[Math.floor(position / 5)].divergences.length + t(' divergent') : '')
   return (
     <div className="sim-progress">
       {points && (
@@ -619,7 +626,7 @@ function Timeline({
         </div>
       )}
       <input
-        aria-label="Replay timeline"
+        aria-label={t('Replay timeline')}
         aria-valuetext={describe(cursor) + ' · ' + at(cursor)}
         type="range"
         min={0}
@@ -677,7 +684,7 @@ function ProfitChart({
   if (!points.length || points[0].batch !== 1)
     return (
       <div className="sim-chart">
-        <span>Loading profit…</span>
+        <span>{t('Loading profit…')}</span>
       </div>
     )
   const start = points[0].decision_time_s,
@@ -696,11 +703,11 @@ function ProfitChart({
   }
   return (
     <div className="sim-chart">
-      <span>{hover ? 'Frame ' + hover.batch + ' · ' + money(hover.profit) : 'Profit by frame'}</span>
+      <span>{hover ? t('Frame ') + hover.batch + ' · ' + money(hover.profit) : t('Profit by frame')}</span>
       <svg
         viewBox="0 0 120 38"
         preserveAspectRatio="none"
-        aria-label="Profit by frame"
+        aria-label={t('Profit by frame')}
         onMouseMove={(e) => setHover(nearest(e))}
         onMouseLeave={() => setHover(undefined)}
         onClick={(e) => jump(nearest(e).batch, 4)}
@@ -739,7 +746,7 @@ type InspectorProps = {
   jump: Jump
   running: boolean
 }
-type Row = { entity: Entity; title: string; note: string; highlight?: boolean }
+type Row = { entity: Entity; title: string; note: string; highlight?: boolean; detail?: string }
 const entityIcons = { parcel: Package, courier: UserRound, platform: Building2, station: Warehouse }
 
 function EntityIcon({ entity, shared, world }: { entity: Entity; shared: Dict; world: Dict }) {
@@ -757,9 +764,9 @@ function EntityIcon({ entity, shared, world }: { entity: Entity; shared: Dict; w
 
 function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
   const rows: Row[] = []
-  const parcel = (id: string, note: string, highlight = false) => {
+  const parcel = (id: string, note: string, highlight = false, detail?: string) => {
     if (shared.catalog[id])
-      rows.push({ entity: { kind: 'parcel', id }, title: shared.catalog[id].label, note, highlight })
+      rows.push({ entity: { kind: 'parcel', id }, title: shared.catalog[id].label, note, highlight, detail })
   }
   if (stage === 0) {
     for (const id of frame.batch_parcels) parcel(id, words(frame.before.parcels[id]?.status))
@@ -770,7 +777,7 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
       if (stage === 2 && (d.local_matches || d.local_options))
         parcel(id, d.local_matches?.[0]?.vehicle_id ?? 'No local match')
       if (stage === 3 && (d.auction_attempts || d.awards || d.valid_bids))
-        parcel(id, d.awards?.[0] ? 'Won by ' + d.awards[0].winner : 'Auction attempt', !!d.awards?.[0])
+        parcel(id, d.awards?.[0] ? 'Won by ' : 'Auction attempt', !!d.awards?.[0], d.awards?.[0]?.winner)
       if (stage === 4 && (d.origin_receipt || d.serving_receipt || d.outcome || d.local_matches || d.awards))
         parcel(
           id,
@@ -788,7 +795,8 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
       rows.push({
         entity: { kind: 'courier', id: e.vehicle_id },
         title: e.vehicle_id,
-        note: 'Reposition → ' + e.target_region,
+        note: 'Reposition → ',
+        detail: e.target_region,
       })
     if (e.type === 'lifecycle' && !listed.has(e.parcel_id)) parcel(e.parcel_id, words(e.to_status))
     if (e.type === 'dynamics' && !e.parcel_id && e.vehicle_id)
@@ -838,18 +846,18 @@ function Inspector(props: InspectorProps) {
       ? Object.entries<Dict>(world.parcels).filter(([pid]) => parcelCourier(frame, stage, pid) === id)
       : []
   return (
-    <aside className="sim-inspector" aria-label="Frame inspector">
+    <aside className="sim-inspector" aria-label={t('Frame inspector')}>
       <div className="sim-inspector-head">
         <div>
           {selected && <EntityIcon entity={selected} world={world} shared={shared} />}
-          <strong>{selected ? label : 'Frame inspector'}</strong>
+          <strong>{selected ? label : t('Frame inspector')}</strong>
           {selected ? (
-            <button title="Back to events" aria-label="Back to events" onClick={clear}>
+            <button title={t('Back to events')} aria-label={t('Back to events')} onClick={clear}>
               <X />
             </button>
           ) : (
             <small>
-              #{frame.batch} · {stages[stage]}
+              #{frame.batch} · {t(stages[stage])}
             </small>
           )}
         </div>
@@ -859,8 +867,8 @@ function Inspector(props: InspectorProps) {
             <input
               type="search"
               value={query}
-              placeholder="Find a parcel or courier"
-              aria-label="Find a parcel or courier"
+              placeholder={t('Find a parcel or courier')}
+              aria-label={t('Find a parcel or courier')}
               onChange={(e) => {
                 setLimit(40)
                 setQuery(e.target.value)
@@ -873,11 +881,11 @@ function Inspector(props: InspectorProps) {
         {selected?.kind === 'parcel' && shared.catalog[id] && <ParcelDetails {...props} id={id} />}
         {selected?.kind === 'courier' && courier && (
           <>
-            <h4>Courier details</h4>
+            <h4>{t('Courier details')}</h4>
             <Facts
               items={{
                 Platform: courier.platform,
-                Status: words(courier.status),
+                Status: t(words(courier.status)),
                 Load: courier.load + ' / ' + courier.capacity,
                 'Next stops': courier.route.length,
                 Position: courier.point.map((n: number) => n.toFixed(5)).join(', '),
@@ -885,7 +893,7 @@ function Inspector(props: InspectorProps) {
             />
             {move && (
               <>
-                <h4>Idle repositioning</h4>
+                <h4>{t('Idle repositioning')}</h4>
                 <Facts
                   items={{
                     'Demand region': move.target_region,
@@ -894,38 +902,38 @@ function Inspector(props: InspectorProps) {
                     'Travel cost': money(move.cost_amount, 4),
                   }}
                 />
-                <p>Movement in this batch. Travel cost is tracked separately from OP.</p>
+                <p>{t('Movement in this batch. Travel cost is tracked separately from OP.')}</p>
               </>
             )}
             {courier.route.length > 0 && (
               <details>
-                <summary>Route</summary>
+                <summary>{t('Route')}</summary>
                 <p>{courier.route.join(' → ')}</p>
               </details>
             )}
             <h4>
-              Assigned parcels <span>{assigned.length}</span>
+              {t('Assigned parcels')} <span>{assigned.length}</span>
             </h4>
             {assigned.map(([pid, p]) => (
               <button className="sim-row" key={pid} onClick={() => select({ kind: 'parcel', id: pid })}>
                 <EntityIcon entity={{ kind: 'parcel', id: pid }} world={world} shared={shared} />
                 <b>{shared.catalog[pid]?.label}</b>
-                <span className="sim-note">{p.vehicle_id ? words(p.status) : 'New match'}</span>
+                <span className="sim-note">{p.vehicle_id ? t(words(p.status)) : t('New match')}</span>
                 <ChevronRight />
               </button>
             ))}
-            {!assigned.length && <p>No parcels assigned to this courier.</p>}
+            {!assigned.length && <p>{t('No parcels assigned to this courier.')}</p>}
           </>
         )}
         {station && (
           <>
-            <h4>Station</h4>
+            <h4>{t('Station')}</h4>
             <Facts items={{ 'Road node': station.node, Position: station.point.join(', ') }} />
           </>
         )}
         {selected?.kind === 'platform' && (
           <>
-            <h4>Platform ledger</h4>
+            <h4>{t('Platform ledger')}</h4>
             {platform ? (
               <Facts
                 items={{
@@ -935,22 +943,22 @@ function Inspector(props: InspectorProps) {
                   'Cross-platform': money(platform.cross_profit),
                   Serving: money(platform.serving_profit),
                   Dropoff: money(platform.dropoff_profit),
-                  Matched: platform.matched,
+                  'Matched parcels': platform.matched,
                   Pending: platform.pending,
                 }}
               />
             ) : (
-              <p>Only the target platform has a recorded ledger in this replay.</p>
+              <p>{t('Only the target platform has a recorded ledger in this replay.')}</p>
             )}
           </>
         )}
         {!selected && (
           <>
             <h4>
-              {term ? 'Results' : 'Events'} <span>{rows.length}</span>
+              {term ? t('Results') : t('Events')} <span>{rows.length}</span>
               {highlighted > 0 && (
                 <span className="sim-highlights">
-                  {highlighted} {stage === 3 ? 'awarded' : highlighted === 1 ? 'receipt' : 'receipts'}
+                  {highlighted} {t(stage === 3 ? 'awarded' : highlighted === 1 ? 'receipt' : 'receipts')}
                 </span>
               )}
             </h4>
@@ -959,25 +967,26 @@ function Inspector(props: InspectorProps) {
                 <EntityIcon entity={r.entity} world={world} shared={shared} />
                 <b>{r.title}</b>
                 <span className="sim-note" data-status={r.note}>
-                  {r.note}
+                  {t(r.note)}
+                  {r.detail}
                 </span>
                 <ChevronRight />
               </button>
             ))}
             {rows.length > limit && (
               <button className="sim-more" onClick={() => setLimit(limit + 40)}>
-                Show more
+                {t('Show more')}
               </button>
             )}
             {!rows.length && (
-              <p>{term ? 'No matching parcels or couriers.' : 'No recorded activity at this stage.'}</p>
+              <p>{term ? t('No matching parcels or couriers.') : t('No recorded activity at this stage.')}</p>
             )}
           </>
         )}
       </div>
       {!selected && !term && profits.length > 0 && (
         <section className="sim-ledgers">
-          <h4>Platform profit</h4>
+          <h4>{t('Platform profit')}</h4>
           <div>
             {profits.map(([id, p]) => (
               <button key={id} onClick={() => select({ kind: 'platform', id })}>
@@ -1001,7 +1010,7 @@ function Facts({ items }: { items: Dict }) {
         ([key, value]) =>
           value != null && (
             <div key={key}>
-              <dt>{key}</dt>
+              <dt>{t(key)}</dt>
               <dd>{value}</dd>
             </div>
           ),
@@ -1062,7 +1071,7 @@ function ParcelDetails({
       {firstDecision && !receipt && !peer && !crossAssigned && !localAssigned && (
         <div className="sim-action">
           <Button size="sm" variant="outline" onClick={() => jump(firstBatch, 1)}>
-            First decision · Frame {firstBatch}
+            {t('First decision · Frame')} {firstBatch}
             <ArrowRight />
           </Button>
         </div>
@@ -1070,15 +1079,21 @@ function ParcelDetails({
       {p.parcel_type !== 'dropoff' && (crossAssigned || localAssigned) && !receipt && !peer && (
         <div className="sim-action">
           <Button size="sm" onClick={locate} disabled={searching}>
-            {searching ? 'Locating…' : crossAssigned ? 'Jump to pickup receipt' : 'Jump to collection'}
+            {searching
+              ? t('Locating…')
+              : crossAssigned
+                ? t('Jump to pickup receipt')
+                : t('Jump to collection')}
             <ArrowRight />
           </Button>
-          {message && <p role="status">{message}</p>}
+          {message && <p role="status">{t(message)}</p>}
         </div>
       )}
       {(receipt || peer) && (
         <div className="sim-receipt">
-          <h4>Pickup receipt · Frame {frame.batch}</h4>
+          <h4>
+            {t('Pickup receipt · Frame')} {frame.batch}
+          </h4>
           <Facts
             items={{
               Collected: collected == null ? null : clock(collected),
@@ -1089,18 +1104,24 @@ function ParcelDetails({
           />
           {receipt?.assignment_frame && (
             <button onClick={() => jump(receipt.assignment_frame, 4)}>
-              Assignment · Frame {receipt.assignment_frame}
+              {t('Assignment · Frame')} {receipt.assignment_frame}
             </button>
           )}
         </div>
       )}
       <h4>
-        {auction ? 'Auction' : local ? 'Local match' : p.parcel_type === 'dropoff' ? 'Dropoff' : 'Pickup'}
+        {auction
+          ? t('Auction')
+          : local
+            ? t('Local match')
+            : p.parcel_type === 'dropoff'
+              ? t('Dropoff')
+              : t('Pickup')}
       </h4>
-      {auction && !award && <p>No award in this frame.</p>}
+      {auction && !award && <p>{t('No award in this frame.')}</p>}
       <Facts
         items={{
-          Action: stage >= 1 ? frame.decisions[id] : null,
+          Action: stage >= 1 ? t(frame.decisions[id]) : null,
           Origin: p.origin,
           [award ? 'Winner' : 'Serving']: state.serving_platform || award?.winner || local?.platform || '—',
           Courier: vehicle ? (
@@ -1119,7 +1140,10 @@ function ParcelDetails({
       />
       {stage >= 2 && d.local_options?.length > 0 && (
         <details>
-          <summary>Feasible insertions ({d.local_options.length})</summary>
+          <summary>
+            {t('Feasible insertions (')}
+            {d.local_options.length})
+          </summary>
           {d.local_options.map((v: Dict, i: number) => (
             <Facts key={i} items={{ [v.vehicle_id]: number(v.extra_km) + ' km' }} />
           ))}
@@ -1130,12 +1154,17 @@ function ParcelDetails({
           {(d.platform_bids ?? d.valid_bids ?? []).map((b: Dict, i: number) => (
             <Facts
               key={i}
-              items={{ [b.platform + ' bid']: money(b.amount, 3) + (b.valid === false ? ' · Invalid' : '') }}
+              items={{
+                [b.platform + t(' bid')]: money(b.amount, 3) + (b.valid === false ? t(' · Invalid') : ''),
+              }}
             />
           ))}
           {d.courier_bids && (
             <details>
-              <summary>Courier bids ({d.courier_bids.length})</summary>
+              <summary>
+                {t('Courier bids (')}
+                {d.courier_bids.length})
+              </summary>
               {d.courier_bids.map((v: Dict, i: number) => (
                 <Facts key={i} items={{ [v.vehicle_id]: money(v.amount, 3) }} />
               ))}
@@ -1143,10 +1172,10 @@ function ParcelDetails({
           )}
         </>
       )}
-      <h4>Parcel details</h4>
+      <h4>{t('Parcel details')}</h4>
       <Facts
         items={{
-          [stage === 4 ? 'Status' : 'Opening status']: words(state.status),
+          [stage === 4 ? 'Status' : 'Opening status']: t(words(state.status)),
           Arrival: clock(p.arrival_s),
           Deadline: p.deadline_s == null ? null : clock(p.deadline_s),
           Fare: money(p.fare),
@@ -1154,22 +1183,22 @@ function ParcelDetails({
       />
       {events.length > 0 && (
         <details>
-          <summary>Stage events</summary>
+          <summary>{t('Stage events')}</summary>
           {events.map((e: Dict, i: number) => (
             <Facts
               key={i}
               items={{
                 [clock(e.sim_time_s)]:
                   e.type === 'lifecycle'
-                    ? words(e.from_status) + ' → ' + words(e.to_status)
-                    : words(e.event_type ?? e.type),
+                    ? t(words(e.from_status)) + ' → ' + t(words(e.to_status))
+                    : t(words(e.event_type ?? e.type)),
               }}
             />
           ))}
         </details>
       )}
       <details>
-        <summary>Identifiers &amp; position</summary>
+        <summary>{t('Identifiers & position')}</summary>
         <p>{id}</p>
         <p>{p.point.join(', ')}</p>
         <p>{receipt?.assignment_id || (stage === 4 && d.assignment_id)}</p>

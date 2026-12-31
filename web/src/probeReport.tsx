@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, Download } from 'lucide-react'
 import { label, methodKey, methodLabel, paymentName, shortDate, type Dict, type Experiment } from './api'
@@ -96,7 +97,7 @@ export type ProbeResult = Summary & {
 }
 type ParcelLink = (parcel: string) => React.ReactNode
 const amount = (n: number, signed = false) =>
-  n.toLocaleString('en-US', {
+  n.toLocaleString(locale(), {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4,
     signDisplay: signed ? 'exceptZero' : 'auto',
@@ -105,10 +106,10 @@ const amount = (n: number, signed = false) =>
 export function PolicyHistory({ method }: { method: Policy }) {
   return (
     <>
-      {method.history}
+      {t(method.history)}
       {method.model && (
         <small>
-          Model {method.model} · {method.model_version}
+          {t('Model')} {method.model} · {method.model_version}
         </small>
       )}
     </>
@@ -161,7 +162,7 @@ export function ProbeReport({
     return '#' + runLink(id, 'simulation', query)
   }
   const parcelLink = (id: string) => (
-    <a href={replay(id)} title={'Open recorded parcel · ' + id}>
+    <a href={replay(id)} title={t('Open recorded parcel · ') + id}>
       {catalog?.[id]?.label || waiting.find((p) => p.parcel_id === id)?.label || id}
     </a>
   )
@@ -171,37 +172,37 @@ export function ProbeReport({
         <div className="probe-pad between">
           <div>
             <h3 title={data.run_id}>
-              {methodLabel(data)} · Seed {data.seed} · Batch {batch} · {clock(decision_time_s)}
+              {methodLabel(data)} {t('· Seed')} {data.seed} {t('· Batch')} {batch} · {clock(decision_time_s)}
               {reference.outcome && ' – ' + clock(reference.outcome.end_s)}
             </h3>
             <p>
               {mode === 'mechanism' ? (
                 <>
-                  All platforms · {name(reference)} <ArrowRight size={14} /> {name(results[1])} · Local
-                  policies fixed
+                  {t('All platforms ·')} {name(reference)} <ArrowRight size={14} /> {name(results[1])}{' '}
+                  {t('· Local policies fixed')}
                 </>
               ) : (
                 <>
                   {platform} · {policy} ·{' '}
                   {mode === 'pool'
-                    ? 'Pool decisions only · Clock fixed'
+                    ? t('Pool decisions only · Clock fixed')
                     : data.algorithm === 'mixed'
-                      ? 'Only the pool policy changes · Matcher fixed'
-                      : 'Only the local policy and matcher change'}
+                      ? t('Only the pool policy changes · Matcher fixed')
+                      : t('Only the local policy and matcher change')}
                   {' · '}
                   {paymentName(data.mechanism)}
                 </>
               )}
             </p>
             <small>
-              Reference #{data.run_id.slice(0, 8)} · Saved {shortDate(data.created_at)} · #
-              {data.id.slice(0, 8)}
+              {t('Reference #')}
+              {data.run_id.slice(0, 8)} {t('· Saved')} {shortDate(data.created_at)} · #{data.id.slice(0, 8)}
             </small>
           </div>
           <div className="row wrap">
             <Button asChild variant="outline" size="sm">
               <a href={replay(parcel_id ?? parcel)}>
-                <ArrowLeft /> Recorded batch
+                <ArrowLeft /> {t('Recorded batch')}
               </a>
             </Button>
             {['html', 'csv', 'json'].map((format) => (
@@ -216,13 +217,14 @@ export function ProbeReport({
         <details className="probe-verified">
           <summary>
             <CheckCircle2 size={16} />{' '}
-            {mode === 'pool' ? 'Original pool actions matched' : 'Original batch matched'}
+            {mode === 'pool' ? t('Original pool actions matched') : t('Original batch matched')}
             {' · '}
-            {verification.prefix_frames} prior batches replayed
-            {' · '}Future access {data.allow_future ? 'allowed' : 'off'}
+            {verification.prefix_frames} {t('prior batches replayed')}
+            {' · '}
+            {t('Future access')} {t(data.allow_future ? 'allowed' : 'off')}
           </summary>
           {verification.checks.map((check) => (
-            <p key={check}>{words(check)}</p>
+            <p key={check}>{t(words(check))}</p>
           ))}
         </details>
         <Inputs observation={observation} parcelLink={parcelLink} platform={platform} />
@@ -231,25 +233,25 @@ export function ProbeReport({
         <div className="between probe-pad">
           <div>
             <h3>
-              {mode === 'pool' ? 'Pool actions' : 'One-batch outcomes'} · {platform} decisions
+              {mode === 'pool' ? t('Pool actions') : t('One-batch outcomes')} · {platform} {t('decisions')}
             </h3>
             <p>
               {mode === 'mechanism' ? (
-                'Both trials use the recorded pool decisions. Only the global mechanism changes.'
+                t('Both trials use the recorded pool decisions. Only the global mechanism changes.')
               ) : (
                 <>
-                  Recorded actions use each run’s own inputs. Probe actions use the {methodLabel(data)}{' '}
-                  inputs.
+                  {t('Recorded actions use each run’s own inputs. Probe actions use the')} {methodLabel(data)}{' '}
+                  {t('inputs.')}
                 </>
               )}
             </p>
             {mode !== 'pool' && (
-              <p>Operating profit (OP) covers this batch only. Later receipts are excluded.</p>
+              <p>{t('Operating profit (OP) covers this batch only. Later receipts are excluded.')}</p>
             )}
           </div>
           {parcel && (
             <div className="row wrap">
-              <label htmlFor="probe-parcel">Compare parcel</label>
+              <label htmlFor="probe-parcel">{t('Compare parcel')}</label>
               <select id="probe-parcel" value={parcel} onChange={(e) => setParcel(e.target.value)}>
                 {outside && <option value={outside}>{catalog?.[outside]?.label ?? outside}</option>}
                 {waiting.map((p) => (
@@ -259,31 +261,35 @@ export function ProbeReport({
                 ))}
               </select>
               <a href={replay(parcel)}>
-                View in Simulation <ArrowUpRight size={14} />
+                {t('View in Simulation')} <ArrowUpRight size={14} />
               </a>
             </div>
           )}
         </div>
         {!waiting.length && (
-          <p className="notice">No parcels awaited a pool decision on {platform} at this time.</p>
+          <p className="notice">
+            {t('No parcels awaited a pool decision on {{platform}} at this time.', { platform })}
+          </p>
         )}
         {outside && parcel === outside && (
-          <p className="notice">Selected parcel {parcelLink(outside)} was outside this decision set.</p>
+          <p className="notice">
+            {t('Selected parcel')} {parcelLink(outside)} {t('was outside this decision set.')}
+          </p>
         )}
         <div className="scroll">
           <table className="grid-table">
             <thead>
               <tr>
-                <th>{mode === 'mechanism' ? 'Mechanism' : 'Method'}</th>
-                <th>Recorded</th>
-                <th>Probe action</th>
-                <th>Policy history and access</th>
+                <th>{mode === 'mechanism' ? t('Mechanism') : t('Method')}</th>
+                <th>{t('Recorded')}</th>
+                <th>{t('Probe action')}</th>
+                <th>{t('Policy history and access')}</th>
                 {mode !== 'pool' && (
                   <>
-                    <th>Batch OP</th>
-                    <th>vs. original</th>
-                    <th>Unfinished</th>
-                    <th>Details</th>
+                    <th>{t('Batch OP')}</th>
+                    <th>{t('vs. original')}</th>
+                    <th>{t('Unfinished')}</th>
+                    <th>{t('Details')}</th>
                   </>
                 )}
               </tr>
@@ -299,11 +305,11 @@ export function ProbeReport({
                 return (
                   <tr key={i} data-reference={m.reference} data-changed={changed}>
                     <td>
-                      <b title={m.version ? 'Version ' + m.version : undefined}>{name(m)}</b>
+                      <b title={m.version ? t('Version ') + m.version : undefined}>{name(m)}</b>
                       {m.reference ? (
-                        <small>Original</small>
+                        <small>{t('Original trial')}</small>
                       ) : (
-                        !m.run_id && m.supported && <small>Built-in</small>
+                        !m.run_id && m.supported && <small>{t('Built-in')}</small>
                       )}
                     </td>
                     <td>
@@ -321,10 +327,10 @@ export function ProbeReport({
                               href={replay(parcel, m.run_id, m.recorded)}
                               title={paymentName(m.recorded.mechanism) + ' · ' + m.run_id}
                             >
-                              Batch {m.recorded.batch} <ArrowUpRight size={13} />
+                              {t('Batch')} {m.recorded.batch} <ArrowUpRight size={13} />
                             </a>
                           ) : (
-                            'Run unavailable'
+                            t('Run unavailable')
                           )}
                         </small>
                       )}
@@ -332,39 +338,44 @@ export function ProbeReport({
                     <td className="probe-action">
                       {!m.supported ? (
                         <span className="probe-warning">
-                          <b>Unavailable</b> · {m.reason}
+                          <b>{t('Unavailable')}</b> · {m.reason && t(m.reason)}
                         </span>
                       ) : action ? (
                         <>
                           <div className="row">
                             <PoolAction action={action.action} />
-                            {changed && <b>Changed</b>}
+                            {changed && <b>{t('Changed')}</b>}
                           </div>
-                          {action.reason && <p>{words(action.reason)}</p>}
+                          {action.reason && <p>{t(words(action.reason))}</p>}
                           {Object.keys(action.evidence).length > 0 ? (
                             <details>
-                              <summary>Decision inputs</summary>
+                              <summary>{t('Decision inputs')}</summary>
                               <dl>
                                 {Object.entries(action.evidence).map(([key, value]) => (
                                   <div key={key}>
-                                    <dt>{words(key)}</dt>
+                                    <dt>{t(words(key))}</dt>
                                     <dd>
                                       {value == null
                                         ? '—'
                                         : typeof value === 'number'
-                                          ? value.toLocaleString('en-US', { maximumFractionDigits: 5 })
-                                          : String(value)}
+                                          ? value.toLocaleString(locale(), { maximumFractionDigits: 5 })
+                                          : key === 'legal_actions'
+                                            ? String(value)
+                                                .split(', ')
+                                                .map((action) => t(action))
+                                                .join(', ')
+                                            : String(value)}
                                     </dd>
                                   </div>
                                 ))}
                               </dl>
                             </details>
                           ) : (
-                            !action.reason && <small>No rationale recorded</small>
+                            !action.reason && <small>{t('No rationale recorded')}</small>
                           )}
                         </>
                       ) : parcel ? (
-                        'No pool action'
+                        t('No pool action')
                       ) : (
                         '—'
                       )}
@@ -372,8 +383,8 @@ export function ProbeReport({
                     <td>
                       <PolicyHistory method={m} />
                       <small>
-                        Future orders ·{' '}
-                        {m.future_orders ? (data.allow_future ? 'Allowed' : 'Blocked') : 'Unused'}
+                        {t('Future orders ·')}{' '}
+                        {m.future_orders ? (data.allow_future ? t('Allowed') : t('Blocked')) : t('Unused')}
                       </small>
                     </td>
                     {mode !== 'pool' &&
@@ -392,7 +403,7 @@ export function ProbeReport({
                               aria-pressed={m === selected}
                               onClick={() => setSelected(m)}
                             >
-                              Inspect
+                              {t('Inspect')}
                             </button>
                           </td>
                         </>
@@ -424,18 +435,18 @@ function Inputs({
   return (
     <details className="probe-inputs">
       <summary>
-        Pre-decision inputs · {platform} · {waiting.length} waiting · {shared.length} shared · {fleet.length}{' '}
-        couriers
+        {t('Pre-decision inputs ·')} {platform} · {waiting.length} {t('waiting ·')} {shared.length}{' '}
+        {t('shared ·')} {fleet.length} {t('couriers')}
       </summary>
       <div className="probe-columns">
         <div className="scroll">
           <table className="grid-table">
             <thead>
               <tr>
-                <th>Parcel · node</th>
-                <th>Units</th>
-                <th>Fare</th>
-                <th>Arrival · deadline</th>
+                <th>{t('Parcel · node')}</th>
+                <th>{t('Units')}</th>
+                <th>{t('Fare')}</th>
+                <th>{t('Arrival · deadline')}</th>
               </tr>
             </thead>
             <tbody>
@@ -456,12 +467,12 @@ function Inputs({
             </tbody>
           </table>
           <p>
-            Shared pool ·{' '}
-            {shared.length ? shared.map((id) => <span key={id}>{parcelLink(id)} </span>) : 'Empty'}
+            {t('Shared pool ·')}{' '}
+            {shared.length ? shared.map((id) => <span key={id}>{parcelLink(id)} </span>) : t('Empty')}
           </p>
           {Object.entries(queues).map(([id, count]) => (
             <p key={id}>
-              Queue at {id} · {count}
+              {t('Queue at')} {id} · {count}
             </p>
           ))}
         </div>
@@ -469,10 +480,10 @@ function Inputs({
           <table className="grid-table">
             <thead>
               <tr>
-                <th>Courier · node</th>
-                <th>Free / capacity</th>
-                <th>Leg left</th>
-                <th>Route · onboard</th>
+                <th>{t('Courier · node')}</th>
+                <th>{t('Free / capacity')}</th>
+                <th>{t('Leg left')}</th>
+                <th>{t('Route · onboard')}</th>
               </tr>
             </thead>
             <tbody>
@@ -487,7 +498,7 @@ function Inputs({
                   </td>
                   <td>{v.leg_remaining_km.toFixed(3)} km</td>
                   <td>
-                    {v.route.join(' → ') || 'Empty'}
+                    {v.route.join(' → ') || t('Empty')}
                     <small>
                       {v.onboard.map((id) => (
                         <span key={id}>{parcelLink(id)} </span>
@@ -503,18 +514,18 @@ function Inputs({
       {demand && (
         <div className="probe-demand">
           <b>
-            Recent demand · {clock(demand.start_s)} – {clock(demand.end_s)}
+            {t('Recent demand ·')} {clock(demand.start_s)} – {clock(demand.end_s)}
           </b>
-          <p>Up to 10 minutes · Arrivals ÷ (1 + idle couriers) · Context only</p>
+          <p>{t('Up to 10 minutes · Arrivals ÷ (1 + idle couriers) · Context only')}</p>
           {demand.regions.length ? (
             <div className="scroll">
               <table className="grid-table">
                 <thead>
                   <tr>
-                    <th>Region</th>
-                    <th>Arrivals</th>
-                    <th>Idle couriers</th>
-                    <th>Ratio</th>
+                    <th>{t('Region')}</th>
+                    <th>{t('Arrivals')}</th>
+                    <th>{t('Idle couriers')}</th>
+                    <th>{t('Ratio')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -530,7 +541,9 @@ function Inputs({
               </table>
             </div>
           ) : (
-            <p>No recent demand on {platform}.</p>
+            <p>
+              {t('No recent demand on')} {platform}.
+            </p>
           )}
         </div>
       )}
@@ -552,7 +565,7 @@ function Settlement({
     <section className="panel probe-pad">
       <div className="between">
         <h3>
-          {name} · Settlement at {clock(outcome.end_s)}
+          {name} {t('· Settlement at')} {clock(outcome.end_s)}
         </h3>
         <div className="row wrap">
           {Object.entries(by_platform).map(([platform, profit]) => (
@@ -562,7 +575,9 @@ function Settlement({
           ))}
         </div>
       </div>
-      <p>Unfinished service · {unfinished.length || 'None'}</p>
+      <p>
+        {t('Unfinished service ·')} {unfinished.length || t('None')}
+      </p>
       <div className="row wrap">
         {unfinished.map((id) => (
           <span key={id}>{parcelLink(id)}</span>
@@ -573,11 +588,11 @@ function Settlement({
           <table className="grid-table">
             <thead>
               <tr>
-                <th>Assigned parcel</th>
-                <th>Origin</th>
-                <th>Serving</th>
-                <th>Courier</th>
-                <th>Payment</th>
+                <th>{t('Assigned parcel')}</th>
+                <th>{t('Origin')}</th>
+                <th>{t('Serving')}</th>
+                <th>{t('Courier')}</th>
+                <th>{t('Payment')}</th>
               </tr>
             </thead>
             <tbody>
@@ -594,10 +609,12 @@ function Settlement({
           </table>
         </div>
       ) : (
-        <p>No assignments this batch.</p>
+        <p>{t('No assignments this batch.')}</p>
       )}
       <details>
-        <summary>Batch events · {events.length}</summary>
+        <summary>
+          {t('Batch events ·')} {events.length}
+        </summary>
         <pre>{JSON.stringify(events, null, 2)}</pre>
       </details>
     </section>

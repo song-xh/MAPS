@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Focus, Layers, LocateFixed, Minus, Plus, Scan, X } from 'lucide-react'
 import maplibregl from 'maplibre-gl'
@@ -130,7 +131,7 @@ function buildScene(
     for (const e of frame.events) {
       if (e.type === 'reposition' && (!platform || e.platform_id === platform)) guided.add(e.vehicle_id)
     }
-    if (guided.size) highlights.set('Repositioning · ' + guided.size, guidedColor)
+    if (guided.size) highlights.set('Repositioning', guidedColor)
   }
   const color = (id: string) => platformColor(id, meta.platforms)
   const add = (kind: Marker['kind'], id: string, point: Point, label: string, tint: string) => {
@@ -263,7 +264,8 @@ function MapSurface({
   const [view, setView] = useState<MapView>()
   const bounds = scene.bounds
   const selected = scene.markers.filter((m) => m.selected)
-  const focusLabel = selected.length > 1 ? 'Locate parcel and courier' : 'Locate ' + selected[0]?.kind
+  const focusLabel =
+    selected.length > 1 ? t('Locate parcel and courier') : t('Locate ') + t(selected[0]?.kind)
   function focusSelection() {
     const [[left, bottom], [right, top]] = bounds
     const xs = selected.map((m) => m.point[0])
@@ -345,19 +347,19 @@ function MapSurface({
         />
       )}
       <div className="sim-zoom">
-        <button title="Zoom in" onClick={() => camera.current?.zoom(1)}>
+        <button title={t('Zoom in')} onClick={() => camera.current?.zoom(1)}>
           <Plus />
         </button>
-        <button title="Zoom out" onClick={() => camera.current?.zoom(-1)}>
+        <button title={t('Zoom out')} onClick={() => camera.current?.zoom(-1)}>
           <Minus />
         </button>
-        <button title="Fit network" onClick={() => camera.current?.fit(bounds)}>
+        <button title={t('Fit network')} onClick={() => camera.current?.fit(bounds)}>
           <Scan />
         </button>
         {!scene.synthetic && (
           <button
-            title="Fit order locations"
-            aria-label="Fit order locations"
+            title={t('Fit order locations')}
+            aria-label={t('Fit order locations')}
             onClick={() => camera.current?.fit(activity)}
           >
             <Focus />
@@ -482,7 +484,7 @@ function CanvasSurface({
     draw()
     return () => observer.disconnect()
   }, [scene, camera, setView, viewKey, view])
-  return <canvas ref={ref} className="sim-surface" aria-label="Network map" />
+  return <canvas ref={ref} className="sim-surface" aria-label={t('Network map')} />
 }
 
 type MapProps = {
@@ -532,10 +534,11 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
       <MapSurface scene={scene} activity={activity} pause={pause} viewKey={viewKey} />
       <div className="sim-map-tools" ref={tools}>
         <button onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? <X /> : <Layers />}Layers
+          {open ? <X /> : <Layers />}
+          {t('Layers')}
         </button>
-        <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label="Map platform">
-          <option value="">All platforms</option>
+        <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label={t('Map platform')}>
+          <option value="">{t('All platforms')}</option>
           {shared.meta.platforms.map((id: string) => (
             <option key={id}>{id}</option>
           ))}
@@ -549,7 +552,9 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
                   checked={value}
                   onChange={() => setLayers({ ...layers, [key]: !value })}
                 />
-                {key === 'Demand heatmap' && shared.meta.settings?.variant_id ? 'Pickup heatmap · 10 min' : key}
+                {key === 'Demand heatmap' && shared.meta.settings?.variant_id
+                  ? t('Pickup heatmap · 10 min')
+                  : t(key)}
               </label>
             ))}
           </div>
@@ -561,23 +566,24 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
             key={key}
             className="map-key-role"
             aria-pressed={layers[key]}
-            title={(layers[key] ? 'Hide ' : 'Show ') + key.toLowerCase()}
+            title={(layers[key] ? t('Hide ') : t('Show ')) + t(key).toLowerCase()}
             onClick={() => setLayers({ ...layers, [key]: !layers[key] })}
           >
             <Glyph kind={kind} />
-            {label}
+            {t(label)}
           </button>
         ))}
         {Array.from(scene.highlights, ([label, color]) => (
           <span key={label}>
             <i style={{ background: rgb(color) }} />
-            {label}
+            {t(label)}
+            {label === 'Repositioning' && ' · ' + scene.repositioning.length}
           </span>
         ))}
         {shared.meta.platforms.map((id: string) => (
           <button
             key={id}
-            title={'Inspect ' + id}
+            title={t('Inspect ') + id}
             aria-pressed={selection?.kind === 'platform' && selection.id === id}
             onClick={() => select({ kind: 'platform', id })}
           >

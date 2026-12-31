@@ -56,7 +56,7 @@ function Report({ data: d, network, preview = false }: { data: Dict; network?: D
           pairs={[
             [t('Source'), d.format + ' · ' + d.crs],
             [t('Direction'), d.directed ? t('Directed') : t('Undirected')],
-            [t('Components'), s.components.toLocaleString()],
+            [t('Connected components'), s.components.toLocaleString()],
             [t('Routing'), t('Shortest distance (m)')],
           ]}
         />

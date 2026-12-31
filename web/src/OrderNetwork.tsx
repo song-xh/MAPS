@@ -173,7 +173,7 @@ export function OrderNetwork({ networks, groups, options, patch, add }: Props) {
                 )}
                 <div className="between">
                   <small>
-                    {candidate.matched} {t('of')} {candidate.total}
+                    {t('{{matched}} of {{total}}', { matched: candidate.matched, total: candidate.total })}
                     {candidate.median_distance_m != null &&
                       t(' · Median ') + candidate.median_distance_m.toFixed(1) + ' m'}
                   </small>

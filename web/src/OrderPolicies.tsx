@@ -134,7 +134,7 @@ export function Adaptation({ groups, options, patch, group, edit, change }: Prop
               </label>
               <small>
                 {present}/{groups.length} {groups.length === 1 ? t('group') : t('groups')} {t('mapped ·')}{' '}
-                {missing.toLocaleString()} {t('missing')}
+                {t('{{n}} missing', { n: missing.toLocaleString() })}
               </small>
             </div>
           )

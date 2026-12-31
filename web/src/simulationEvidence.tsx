@@ -1,3 +1,4 @@
+import { locale, t } from './i18n'
 import { ArrowRight, Map, Package, X } from 'lucide-react'
 import { methodLabel, methodKey, paymentName, type Dict } from './api'
 import { ErrorNotice, Loading } from './ui'
@@ -41,17 +42,19 @@ type Evidence = {
 }
 type Go = (time: number, stage: number) => void
 
-const fmt = (n: number) => (n == null ? '—' : n.toLocaleString('en-US', { maximumFractionDigits: 4 }))
+const fmt = (n: number) => (n == null ? '—' : n.toLocaleString(locale(), { maximumFractionDigits: 4 }))
 const value = (v: unknown): string =>
   Array.isArray(v)
-    ? v.map(value).join(', ') || 'None'
+    ? v.map(value).join(', ') || t('None')
     : v == null
-      ? 'Not recorded'
+      ? t('Not recorded')
       : typeof v === 'number'
         ? fmt(v)
         : typeof v === 'object'
           ? JSON.stringify(v)
-          : String(v)
+          : typeof v === 'boolean'
+            ? t(String(v))
+            : String(v)
 type Courier = (id: string) => void
 function RecordFacts({ fields, courier }: { fields: Dict; courier?: Courier }) {
   return (
@@ -60,7 +63,7 @@ function RecordFacts({ fields, courier }: { fields: Dict; courier?: Courier }) {
         ([key, v]) =>
           v !== undefined && (
             <div key={key}>
-              <dt>{words(key)}</dt>
+              <dt>{t(words(key))}</dt>
               <dd>
                 {courier && key.toLowerCase().endsWith('courier') ? (
                   <button className="sim-link" onClick={() => courier(v)}>
@@ -82,8 +85,8 @@ function DecisionFacts({ facts }: { facts: Dict[] }) {
     <>
       {facts.map(({ kind, reason, stage, parcel_id, ...fields }, i) => (
         <div className="pool-rule" key={i}>
-          <b>{words(kind)}</b>
-          {reason && <p>{reason}</p>}
+          <b>{t(words(kind))}</b>
+          {reason && <p>{t(reason)}</p>}
           <RecordFacts fields={fields} />
         </div>
       ))}
@@ -99,35 +102,35 @@ function TraceLinks({ cell, go }: { cell: EvidenceCell; go: Go }) {
       t.before?.status !== t.after?.status ||
       t.events.some((e) => ['assignment', 'awards', 'origin_receipt', 'serving_receipt'].includes(e)),
   )
-  if (!history.length) return <p>No recorded transitions for this parcel.</p>
+  if (!history.length) return <p>{t('No recorded transitions for this parcel.')}</p>
   return (
     <details className="pool-trace">
       <summary>
-        Follow parcel · {history.length} {history.length === 1 ? 'transition' : 'transitions'}
+        {t('Follow parcel ·')} {history.length} {t(history.length === 1 ? 'transition' : 'transitions')}
       </summary>
-      {history.map((t) => {
-        const receipt = t.events.some((e) => e === 'origin_receipt' || e === 'serving_receipt')
+      {history.map((entry) => {
+        const receipt = entry.events.some((e) => e === 'origin_receipt' || e === 'serving_receipt')
         const assigned =
-          t.events.includes('assignment') ||
-          t.events.includes('awards') ||
-          (t.after?.status !== t.before?.status &&
-            ['cross_assigned', 'local_assigned'].includes(t.after?.status))
+          entry.events.includes('assignment') ||
+          entry.events.includes('awards') ||
+          (entry.after?.status !== entry.before?.status &&
+            ['cross_assigned', 'local_assigned'].includes(entry.after?.status))
         return (
           <button
-            key={t.batch}
-            onClick={() => go(t.decision_time_s, receipt || assigned || !t.action ? 4 : 1)}
+            key={entry.batch}
+            onClick={() => go(entry.decision_time_s, receipt || assigned || !entry.action ? 4 : 1)}
           >
-            <b>B{t.batch}</b>
+            <b>B{entry.batch}</b>
             <span>
               {[
-                t.action,
-                assigned ? 'Assignment' : null,
-                receipt ? 'Pickup receipt' : null,
-                t.before?.status !== t.after?.status ? status(t.after?.status) : null,
+                entry.action && t(entry.action),
+                assigned ? t('Assignment') : null,
+                receipt ? t('Pickup receipt') : null,
+                entry.before?.status !== entry.after?.status ? status(entry.after?.status) : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              {t.in_scope === false && <em>Outside evaluation window</em>}
+              {entry.in_scope === false && <em>{t('Outside evaluation window')}</em>}
             </span>
             <ArrowRight />
           </button>
@@ -152,28 +155,33 @@ function Workload({ cell }: { cell: EvidenceCell }) {
       {vehicles.length ? (
         <details>
           <summary>
-            Opening fleet · {active.length} / {vehicles.length} with routes
+            {t('Opening fleet ·')} {active.length} / {vehicles.length} {t('with routes')}
           </summary>
           {vehicles.map(([id, v]) => (
             <div className="pool-courier" key={id}>
-              <b>{id}</b> · {v.platform} · {words(v.status)} · load {v.load}/{v.capacity}
+              <b>{id}</b> · {v.platform} · {t(words(v.status))} {t('· load')} {v.load}/{v.capacity}
               <p>
                 {v.point?.map((x: number) => x.toFixed(5)).join(', ')}
-                {v.route_version != null && ' · Route v' + v.route_version}
+                {v.route_version != null && t(' · Route v') + v.route_version}
               </p>
               {v.route?.length > 0 && <p>{v.route.join(' → ')}</p>}
             </div>
           ))}
         </details>
       ) : (
-        <p>Opening fleet not recorded.</p>
+        <p>{t('Opening fleet not recorded.')}</p>
       )}
     </>
   )
 }
 
 function Parcel({ cell, origin, facts }: { cell: EvidenceCell; origin: string; facts: Dict[] }) {
-  if (!cell.action) return <p>{status(cell.state)} · No pool action recorded.</p>
+  if (!cell.action)
+    return (
+      <p>
+        {status(cell.state)} {t('· No pool action recorded.')}
+      </p>
+    )
   const threshold = cell.thresholds?.[origin]
   return (
     <>
@@ -181,7 +189,7 @@ function Parcel({ cell, origin, facts }: { cell: EvidenceCell; origin: string; f
       {threshold != null && !facts.some((f) => f.threshold != null) && (
         <RecordFacts fields={{ 'Platform threshold': threshold }} />
       )}
-      {!facts.length && <p>Decision rationale not recorded.</p>}
+      {!facts.length && <p>{t('Decision rationale not recorded.')}</p>}
     </>
   )
 }
@@ -194,7 +202,9 @@ function Local({ cell, facts, courier }: { cell: EvidenceCell; facts: Dict[]; co
     <>
       {options?.length > 0 && (
         <details>
-          <summary>Feasible insertions · {options.length}</summary>
+          <summary>
+            {t('Feasible insertions ·')} {options.length}
+          </summary>
           {options.map(({ parcel_id, ...v }: Dict, i: number) => (
             <RecordFacts key={i} fields={v} />
           ))}
@@ -216,8 +226,8 @@ function Local({ cell, facts, courier }: { cell: EvidenceCell; facts: Dict[]; co
       {!facts.length && (
         <p>
           {!proposals.length && cell.action !== 'LOCAL'
-            ? 'No local proposal recorded.'
-            : 'Local validation not recorded.'}
+            ? t('No local proposal recorded.')
+            : t('Local validation not recorded.')}
         </p>
       )}
     </>
@@ -236,7 +246,7 @@ function Auction({ cell, method, facts }: { cell: EvidenceCell; method: Method; 
     !awards.length &&
     !facts.length
   )
-    return <p>No auction activity recorded.</p>
+    return <p>{t('No auction activity recorded.')}</p>
   return (
     <>
       <RecordFacts
@@ -246,11 +256,13 @@ function Auction({ cell, method, facts }: { cell: EvidenceCell; method: Method; 
         }}
       />
       {d.intent_candidates?.map((c: Dict, i: number) => (
-        <RecordFacts key={i} fields={{ [c.platform + ' candidates']: c.vehicle_ids }} />
+        <RecordFacts key={i} fields={{ [c.platform + t(' candidates')]: c.vehicle_ids }} />
       ))}
       {d.courier_bids?.length > 0 && (
         <details>
-          <summary>Courier bids · {d.courier_bids.length}</summary>
+          <summary>
+            {t('Courier bids ·')} {d.courier_bids.length}
+          </summary>
           {d.courier_bids.map((b: Dict, i: number) => (
             <RecordFacts key={i} fields={{ [b.vehicle_id]: b.amount }} />
           ))}
@@ -260,8 +272,8 @@ function Auction({ cell, method, facts }: { cell: EvidenceCell; method: Method; 
         <RecordFacts
           key={i}
           fields={{
-            [b.platform + ' bid']:
-              fmt(b.amount) + (b.valid === false ? ' · Rejected' : b.valid === true ? ' · Valid' : ''),
+            [b.platform + t(' bid')]:
+              fmt(b.amount) + (b.valid === false ? t(' · Rejected') : b.valid === true ? t(' · Valid') : ''),
           }}
         />
       ))}
@@ -278,8 +290,8 @@ function Auction({ cell, method, facts }: { cell: EvidenceCell; method: Method; 
           }}
         />
       ))}
-      {!awards.length && <p>No award recorded.</p>}
-      {!facts.length && <p>Bid validation details not recorded.</p>}
+      {!awards.length && <p>{t('No award recorded.')}</p>}
+      {!facts.length && <p>{t('Bid validation details not recorded.')}</p>}
     </>
   )
 }
@@ -309,10 +321,10 @@ function Settlement({ cell, go, courier }: { cell: EvidenceCell; go: Go; courier
         courier={courier}
         fields={{
           'Closing state':
-            cell.after?.status === 'cross_pool' ? 'In shared pool' : status(cell.after?.status),
+            cell.after?.status === 'cross_pool' ? t('In shared pool') : status(cell.after?.status),
           'Serving platform': cell.after?.serving_platform || serving?.platform || undefined,
           Courier: cell.after?.vehicle_id || serving?.vehicle_id || undefined,
-          Outcome: d.outcome && words(d.outcome),
+          Outcome: d.outcome && t(words(d.outcome)),
           'Item utility': d.item_utility,
           'Assignment ID': id,
           'Assigned at': d.assigned_time_s == null ? undefined : clock(d.assigned_time_s),
@@ -320,7 +332,10 @@ function Settlement({ cell, go, courier }: { cell: EvidenceCell; go: Go; courier
       />
       {receipt && (
         <div className="sim-receipt">
-          <b>Pickup receipt{receipt.time_s != null && ' · ' + clock(receipt.time_s)}</b>
+          <b>
+            {t('Pickup receipt')}
+            {receipt.time_s != null && ' · ' + clock(receipt.time_s)}
+          </b>
           <RecordFacts
             fields={{
               'Origin utility': origin?.utility,
@@ -332,8 +347,12 @@ function Settlement({ cell, go, courier }: { cell: EvidenceCell; go: Go; courier
       )}
       {other && (
         <button className="sim-link" onClick={() => go(other.decision_time_s, 4)}>
-          {receipt ? 'Assignment' : other.events.includes('origin_receipt') ? 'Pickup receipt' : 'Collection'}{' '}
-          · Batch {other.batch} <ArrowRight />
+          {receipt
+            ? t('Assignment')
+            : other.events.includes('origin_receipt')
+              ? t('Pickup receipt')
+              : t('Collection')}{' '}
+          {t('· Batch')} {other.batch} <ArrowRight />
         </button>
       )}
     </>
@@ -366,38 +385,38 @@ export default function ParcelEvidence({
   const data = query.data
   const parcel = data?.parcel
   return (
-    <aside className="sim-inspector pool-evidence" aria-label="Parcel evidence">
+    <aside className="sim-inspector pool-evidence" aria-label={t('Parcel evidence')}>
       <div className="sim-inspector-head">
         <div>
           <Package />
           <strong>{parcel?.label ?? id}</strong>
           <small>
-            {stages[stage]} · {methods.length} {methods.length === 1 ? 'method' : 'methods'}
+            {t(stages[stage])} · {methods.length} {t(methods.length === 1 ? 'method' : 'methods')}
           </small>
-          <button title="Back to events" aria-label="Back to events" onClick={clear}>
+          <button title={t('Back to events')} aria-label={t('Back to events')} onClick={clear}>
             <X />
           </button>
         </div>
         {parcel && (
           <p>
-            {words(parcel.parcel_type)} · Fare {fmt(parcel.fare)} · {clock(parcel.arrival_s)}
+            {t(words(parcel.parcel_type))} {t('· Fare')} {fmt(parcel.fare)} · {clock(parcel.arrival_s)}
             {parcel.deadline_s != null && ' – ' + clock(parcel.deadline_s)}
           </p>
         )}
       </div>
       <div className="sim-scroll" key={id + '/' + stage}>
-        {query.isPending && <Loading text="Reading parcel evidence…" />}
+        {query.isPending && <Loading text={t('Reading parcel evidence…')} />}
         <ErrorNotice error={query.error} />
         {data && (
           <>
             {methods.length > 1 && (
               <p className="pool-opening">
-                {data.state_diff && 'Opening parcel states differ. '}
+                {data.state_diff && t('Opening parcel states differ. ')}
                 {data.vehicle_diff === true
-                  ? 'Opening fleets differ.'
+                  ? t('Opening fleets differ.')
                   : data.vehicle_diff === false
-                    ? 'Recorded opening fleets agree.'
-                    : 'Fleet comparison unavailable.'}
+                    ? t('Recorded opening fleets agree.')
+                    : t('Fleet comparison unavailable.')}
               </p>
             )}
             {data.cells.map((cell, i) => {
@@ -412,7 +431,7 @@ export default function ParcelEvidence({
                       disabled={!method.id}
                       aria-pressed={method.id === runId}
                       onClick={() => onMap(method.id)}
-                      title="Show on map"
+                      title={t('Show on map')}
                     >
                       {method.id === runId && <Map />}
                       {methodLabel(method)}
@@ -423,7 +442,9 @@ export default function ParcelEvidence({
                       <span>{status(cell.state)}</span>
                     )}
                   </header>
-                  {cell.in_scope === false && <p className="pool-warning">Outside evaluation window</p>}
+                  {cell.in_scope === false && (
+                    <p className="pool-warning">{t('Outside evaluation window')}</p>
+                  )}
                   {cell.batch == null ? (
                     <p>{method.message}</p>
                   ) : (
@@ -435,9 +456,11 @@ export default function ParcelEvidence({
                       {stage === 4 && <Settlement cell={cell} go={go} courier={courier} />}
                       {events.length > 0 && (
                         <details>
-                          <summary>Raw events · {events.length}</summary>
+                          <summary>
+                            {t('Raw events ·')} {events.length}
+                          </summary>
                           <p>
-                            {method.id} · Batch {cell.batch}
+                            {method.id} {t('· Batch')} {cell.batch}
                           </p>
                           {events.map((e, j) => (
                             <pre key={j}>{JSON.stringify(e, null, 2)}</pre>
@@ -452,7 +475,7 @@ export default function ParcelEvidence({
             })}
             {parcel && (
               <details>
-                <summary>Parcel identifiers &amp; position</summary>
+                <summary>{t('Parcel identifiers & position')}</summary>
                 <RecordFacts
                   fields={{
                     ID: id,
@@ -465,7 +488,7 @@ export default function ParcelEvidence({
               </details>
             )}
             <details>
-              <summary>Evidence query</summary>
+              <summary>{t('Evidence query')}</summary>
               <ReadStats stats={data.stats} />
             </details>
           </>

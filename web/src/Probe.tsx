@@ -1,7 +1,19 @@
+import { t } from './i18n'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BookmarkCheck, GitFork, LoaderCircle, Plus, Save } from 'lucide-react'
-import { api, label, methodLabel, methodKey, paymentName, post, shortDate, type Dict, type Experiment, type Run } from './api'
+import {
+  api,
+  label,
+  methodLabel,
+  methodKey,
+  paymentName,
+  post,
+  shortDate,
+  type Dict,
+  type Experiment,
+  type Run,
+} from './api'
 import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { PolicyHistory, ProbeReport, type Policy, type ProbeResult, type Summary } from './probeReport'
@@ -73,23 +85,23 @@ export default function Probe({
         <div>
           <h2 className="row">
             {id ? <BookmarkCheck size={19} /> : <GitFork size={19} />}
-            {id ? 'Saved probe' : 'Decision probe'}
+            {id ? t('Saved probe') : t('Decision probe')}
           </h2>
-          <p>Probes are saved separately and excluded from paired statistics.</p>
+          <p>{t('Probes are saved separately and excluded from paired statistics.')}</p>
         </div>
         <div className="row wrap">
           <select
-            aria-label="Saved probes"
+            aria-label={t('Saved probes')}
             disabled={!records.length}
             value={id ?? ''}
             onChange={(e) => reopen(e.target.value)}
           >
             <option value="" disabled>
-              Saved probes · {records.length}
+              {t('Saved probes ·')} {records.length}
             </option>
             {records.map((r) => (
               <option value={r.id} key={r.id}>
-                B{r.batch} · {r.platform} · {modes[r.mode]} · {methodLabel(r)} · Seed {r.seed}
+                B{r.batch} · {r.platform} · {t(modes[r.mode])} · {methodLabel(r)} {t('· Seed')} {r.seed}
                 {' · '}
                 {shortDate(r.created_at)} · #{r.id.slice(0, 6)}
               </option>
@@ -104,13 +116,13 @@ export default function Probe({
                   : (location.hash = runLink(run.id, 'probe'))
               }
             >
-              <Plus /> New probe
+              <Plus /> {t('New probe')}
             </Button>
           )}
         </div>
       </header>
       <ErrorNotice error={options.error || saved.error} />
-      {(id ? saved.isLoading : options.isLoading) && <Loading text="Reading probe…" />}
+      {(id ? saved.isLoading : options.isLoading) && <Loading text={t('Reading probe…')} />}
       {id && saved.data && (
         <ProbeReport
           data={saved.data}
@@ -172,7 +184,7 @@ function Setup({
       void client.invalidateQueries({ queryKey: ['probes'] })
     },
   })
-  if (options.reason) return <p className="notice">{options.reason}</p>
+  if (options.reason) return <p className="notice">{t(options.reason)}</p>
   return (
     <form
       className="probe-setup"
@@ -184,15 +196,17 @@ function Setup({
       <fieldset className="panel probe-controls" disabled={execute.isPending}>
         <div>
           <h3>
-            {methodLabel(run)} · Seed {run.seed}
+            {methodLabel(run)} {t('· Seed')} {run.seed}
           </h3>
           <small title={run.id}>
-            Reference #{run.id.slice(0, 8)} · {paymentName(mechanism)}
+            {t('Reference #')}
+            {run.id.slice(0, 8)} · {paymentName(mechanism)}
           </small>
         </div>
         <div className="probe-fields">
           <label>
-            Physical batch · 1–{frames}
+            {t('Physical batch · 1–')}
+            {frames}
             <input
               type="number"
               required
@@ -203,7 +217,7 @@ function Setup({
             />
           </label>
           <label>
-            Target platform
+            {t('Target platform')}
             <select
               required
               disabled={platforms.length === 1}
@@ -216,9 +230,13 @@ function Setup({
             </select>
           </label>
         </div>
-        {parcel && <small title={parcel}>Selected parcel · {catalog?.[parcel]?.label ?? parcel}</small>}
+        {parcel && (
+          <small title={parcel}>
+            {t('Selected parcel ·')} {catalog?.[parcel]?.label ?? parcel}
+          </small>
+        )}
         <hr />
-        <h3>Probe scope</h3>
+        <h3>{t('Probe scope')}</h3>
         {(Object.keys(modes) as Summary['mode'][]).map((key) => (
           <label className="probe-choice" key={key}>
             <input
@@ -229,22 +247,24 @@ function Setup({
               onChange={() => setMode(key)}
             />
             <span>
-              <b>{modes[key]}</b>
+              <b>{t(modes[key])}</b>
               <small>
                 {key === 'pool'
-                  ? 'Compare decisions on the same inputs. The clock stays fixed.'
+                  ? t('Compare decisions on the same inputs. The clock stays fixed.')
                   : key === 'batch'
                     ? run.algorithm === 'mixed'
-                      ? 'Replace only the pool policy. Keep the matcher and cooperation mechanism fixed.'
-                      : 'Replace the policy and its local matcher on one platform. Keep the mechanism fixed.'
-                    : 'Change cooperation across all platforms. Keep every local policy fixed.'}
+                      ? t('Replace only the pool policy. Keep the matcher and cooperation mechanism fixed.')
+                      : t(
+                          'Replace the policy and its local matcher on one platform. Keep the mechanism fixed.',
+                        )
+                    : t('Change cooperation across all platforms. Keep every local policy fixed.')}
               </small>
             </span>
           </label>
         ))}
         {mode === 'mechanism' && (
           <label>
-            Replacement mechanism
+            {t('Replacement mechanism')}
             <select required value={replacement} onChange={(e) => setReplacement(e.target.value)}>
               {mechanisms.map((m) => (
                 <option key={m} value={m}>
@@ -257,14 +277,14 @@ function Setup({
         <hr />
         <label className="probe-choice">
           <input type="checkbox" checked={future} onChange={(e) => setFuture(e.target.checked)} />
-          <span>Allow access to future orders</span>
+          <span>{t('Allow access to future orders')}</span>
         </label>
         {reference?.future_orders && !future && (
-          <p className="notice">The reference needs access to future orders for verification.</p>
+          <p className="notice">{t('The reference needs access to future orders for verification.')}</p>
         )}
         <Button disabled={execute.isPending || (reference?.future_orders && !future)}>
           {execute.isPending ? <LoaderCircle className="spin" /> : <Save />}
-          {execute.isPending ? 'Replaying reference…' : 'Run & save probe'}
+          {execute.isPending ? t('Replaying reference…') : t('Run & save probe')}
         </Button>
         <ErrorNotice error={execute.error} />
       </fieldset>
@@ -277,27 +297,30 @@ function Setup({
               </>
             ) : (
               <>
-                {platform} · {label(origin)} and alternatives
+                {platform} · {label(origin)} {t('and alternatives')}
               </>
             )}
           </h3>
           <p>
             {mode === 'pool'
-              ? 'Verify the original pool actions, then compare methods on the same pre-decision inputs.'
-              : 'Verify the original batch, then test each change in isolation. Profit covers one batch.'}
+              ? t('Verify the original pool actions, then compare methods on the same pre-decision inputs.')
+              : t('Verify the original batch, then test each change in isolation. Profit covers one batch.')}
           </p>
         </div>
         <PolicyTable methods={candidates} reference={run.id} future={future} />
         {run.settings.variant_id && (
           <p>
-            Probes keep the reference fleet and history. Open Variants to compare complete runs under
-            different operating conditions.
+            {t(
+              'Probes keep the reference fleet and history. Open Variants to compare complete runs under different operating conditions.',
+            )}
           </p>
         )}
         {mode !== 'mechanism' && extras.length > 0 && (
           <details>
-            <summary>Additional policies · {additional.length} selected</summary>
-            <p>Built-in defaults. These policies have no recorded run in this comparison.</p>
+            <summary>
+              {t('Additional policies ·')} {additional.length} {t('selected')}
+            </summary>
+            <p>{t('Built-in defaults. These policies have no recorded run in this comparison.')}</p>
             <PolicyTable methods={extras} future={future} selected={additional} change={setAdditional} />
           </details>
         )}
@@ -324,10 +347,10 @@ function PolicyTable({
       <table className="grid-table">
         <thead>
           <tr>
-            <th>Method</th>
-            <th>Policy history</th>
-            <th>Future orders</th>
-            <th>Availability</th>
+            <th>{t('Method')}</th>
+            <th>{t('Policy history')}</th>
+            <th>{t('Future orders')}</th>
+            <th>{t('Availability')}</th>
           </tr>
         </thead>
         <tbody>
@@ -353,15 +376,15 @@ function PolicyTable({
                     )}
                     <b>{methodLabel(m)}</b>
                   </label>
-                  {m.run_id === reference && <small>Reference</small>}
+                  {m.run_id === reference && <small>{t('Reference')}</small>}
                   {m.run_id && <small title={m.run_id}>#{m.run_id.slice(0, 8)}</small>}
                 </td>
                 <td>
                   <PolicyHistory method={m} />
                 </td>
-                <td>{m.future_orders ? 'Required' : 'Unused'}</td>
+                <td>{m.future_orders ? t('Required') : t('Unused')}</td>
                 <td className={!m.supported || blocked ? 'probe-warning' : 'probe-ok'}>
-                  {!m.supported ? m.reason || 'Unsupported' : blocked ? 'Access off' : 'Available'}
+                  {!m.supported ? t(m.reason || 'Unsupported') : blocked ? t('Access off') : t('Available')}
                 </td>
               </tr>
             )
