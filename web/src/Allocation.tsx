@@ -1,4 +1,5 @@
 import { Layers } from 'lucide-react'
+import { locale, t } from './i18n'
 import type { Dict } from './api'
 
 export function initialAllocation(d: Dict) {
@@ -63,7 +64,7 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
       <div className="between">
         <h3>
           <Layers />
-          Platform allocation
+          {t('Platform allocation')}
         </h3>
         <button
           type="button"
@@ -78,22 +79,22 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
             })
           }
         >
-          Reset allocation
+          {t('Reset allocation')}
         </button>
       </div>
       <div className="form-grid study-triple">
         <label>
-          Platforms
-          <select aria-label="Platforms" value={s.platforms} onChange={(e) => split(+e.target.value)}>
+          {t('Platforms')}
+          <select aria-label={t('Platforms')} value={s.platforms} onChange={(e) => split(+e.target.value)}>
             {Array.from({ length: 15 }, (_, i) => (
               <option key={i}>{i + 2}</option>
             ))}
           </select>
         </label>
         <label>
-          Order ownership
+          {t('Order ownership')}
           <select
-            aria-label="Order ownership"
+            aria-label={t('Order ownership')}
             value={weighted ? 'weighted' : 'original'}
             onChange={(e) =>
               e.target.value === 'weighted'
@@ -107,14 +108,14 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
             }
           >
             {originalAllowed && (
-              <option value="original">{d.builtin ? 'City preset' : 'Source platforms'}</option>
+              <option value="original">{t(d.builtin ? 'City preset' : 'Source platforms')}</option>
             )}
-            <option value="weighted">Split by day</option>
+            <option value="weighted">{t('Split by day')}</option>
           </select>
         </label>
         {weighted && (
           <label>
-            Partition seed
+            {t('Partition seed')}
             <input
               type="number"
               min="0"
@@ -126,26 +127,25 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
         )}
       </div>
       <small>
-        {weighted
+        {t(weighted
           ? 'Each order belongs to one platform. Shares apply to a full day, separately for pickups and dropoffs. Window shares can vary.'
           : d.builtin
             ? 'Select the same day twice to split its orders. Changing platform count also enables splitting.'
-            : 'Keep original ownership or choose Split by day to redistribute orders.'}
+            : 'Keep original ownership or choose Split by day to redistribute orders.')}
       </small>
       {d.builtin && weighted && (
         <small>
-          Split by day uses the full deduplicated source and matches orders to the nearest node. City preset
-          uses the original station grid and service area.
+          {t('Split by day uses the full deduplicated source and matches orders to the nearest node. City preset uses the original station grid and service area.')}
         </small>
       )}
       <div className="scroll allocation-grid">
         <table className="grid-table">
           <thead>
             <tr>
-              <th>Platform</th>
-              <th>Source day / file</th>
-              {weighted && <th>Share (%)</th>}
-              <th>Assigned / day</th>
+              <th>{t('Platform')}</th>
+              <th>{t('Source day / file')}</th>
+              {weighted && <th>{t('Share (%)')}</th>}
+              <th>{t('Assigned / day')}</th>
             </tr>
           </thead>
           <tbody>
@@ -160,7 +160,7 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
                   </th>
                   <td>
                     <select
-                      aria-label={p + ' source'}
+                      aria-label={t('{{platform}} source', { platform: p })}
                       disabled={fixed}
                       value={current[p]}
                       onChange={(e) => {
@@ -193,7 +193,7 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
                           step="any"
                           min="0.01"
                           max="100"
-                          aria-label={p + ' share (%)'}
+                          aria-label={t('{{platform}} share (%)', { platform: p })}
                           placeholder={(100 / group.length).toFixed(2)}
                           value={weights[p] ?? ''}
                           onChange={(e) => editWeight(p, e.target.value)}
@@ -201,7 +201,7 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
                       )}
                     </td>
                   )}
-                  <td>{counts ? (counts.pickup + counts.dropoff).toLocaleString() : '—'}</td>
+                  <td>{counts ? (counts.pickup + counts.dropoff).toLocaleString(locale()) : '—'}</td>
                 </tr>
               )
             })}
@@ -210,9 +210,9 @@ export function Allocation({ s, d, platforms, change, daily }: Props) {
       </div>
       {weighted && shared && (
         <div className="between">
-          <small>Shares for each shared day must total 100%. Blank shares split equally.</small>
+          <small>{t('Shares for each shared day must total 100%. Blank shares split equally.')}</small>
           <button type="button" className="text-link" onClick={() => change({ weights: {} })}>
-            Split equally
+            {t('Split equally')}
           </button>
         </div>
       )}

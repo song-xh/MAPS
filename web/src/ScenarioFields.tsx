@@ -1,4 +1,5 @@
 import { Allocation } from './Allocation'
+import { locale, t } from './i18n'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CirclePlay, Clock3, Copy, Layers, MapPinned, Plus, Truck, X } from 'lucide-react'
@@ -47,12 +48,12 @@ export function CityPresets({ city, choices, error, datasets, networks, openRepl
         }}
       >
         <MapPinned />
-        City presets
+        {t('City presets')}
       </Button>
-      <dialog className="panel city-presets" ref={dialog} aria-label="City presets">
+      <dialog className="panel city-presets" ref={dialog} aria-label={t('City presets')}>
         <div className="between">
-          <h2>City presets</h2>
-          <Button size="icon" variant="ghost" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <h2>{t('City presets')}</h2>
+          <Button size="icon" variant="ghost" aria-label={t('Close')} onClick={() => dialog.current?.close()}>
             <X />
           </Button>
         </div>
@@ -66,33 +67,35 @@ export function CityPresets({ city, choices, error, datasets, networks, openRepl
                   aria-pressed={entry === spec}
                   onClick={() => select(entry.scenario.dataset)}
                 >
-                  {entry.name}
+                  {t(entry.name)}
                 </button>
               ))}
             </div>
             <div className="city-preset-info">
               <b>
-                {s.platforms} platforms · {spec.profile.primary_platform} target · Seed{' '}
+                {t('{{n}} platforms', { n: s.platforms })} · {t('{{platform}} target', { platform: spec.profile.primary_platform })} · {t('Seed')}{' '}
                 {spec.seeds.join(', ')}
               </b>
               <span>{spec.algorithms.map(label).join(' · ')}</span>
               <span>
-                {s.vehicles_per_platform} couriers per platform · {s.vehicle_capacity} units each ·{' '}
-                {s.speed_kmh} km/h
+                {t('{{n}} couriers per platform · {{capacity}} units each · {{speed}} km/h', {
+                  n: s.vehicles_per_platform, capacity: s.vehicle_capacity, speed: s.speed_kmh,
+                })}
               </span>
               <span>
-                {s.step_size_s} s frames · {s.deadline_s} s deadline · {s.service_radius_km} km radius ·{' '}
-                {s.sharing_rate * 100}% share
+                {t('{{step}} s frames · {{deadline}} s deadline · {{radius}} km radius · {{rate}}% share', {
+                  step: s.step_size_s, deadline: s.deadline_s, radius: s.service_radius_km, rate: s.sharing_rate * 100,
+                })}
               </span>
             </div>
             <div className="scroll">
               <table className="grid-table">
                 <thead>
                   <tr>
-                    <th>Platform</th>
-                    <th>{s.split === 'test' ? 'Test' : s.split} source</th>
-                    <th>Pickups</th>
-                    <th>Dropoffs</th>
+                    <th>{t('Platform')}</th>
+                    <th>{t('{{split}} source', { split: t(s.split === 'test' ? 'Test' : s.split) })}</th>
+                    <th>{t('Pickups')}</th>
+                    <th>{t('Dropoffs')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -100,45 +103,45 @@ export function CityPresets({ city, choices, error, datasets, networks, openRepl
                     <tr key={platform}>
                       <td>{platform}</td>
                       <td>{source}</td>
-                      <td>{current.counts?.[platform].pickup.toLocaleString() ?? 'All'}</td>
-                      <td>{current.counts?.[platform].dropoff.toLocaleString() ?? 'All'}</td>
+                      <td>{current.counts?.[platform].pickup.toLocaleString(locale()) ?? t('All')}</td>
+                      <td>{current.counts?.[platform].dropoff.toLocaleString(locale()) ?? t('All')}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <small>All eligible orders · Target analysis ends at {s.window_end}.</small>
+            <small>{t('All eligible orders · Target analysis ends at {{end}}.', { end: s.window_end })}</small>
             <div className="city-preset-action">
               <div>
-                <h3>Precomputed comparison</h3>
+                <h3>{t('Precomputed comparison')}</h3>
                 <small>
                   {current.replay_id
-                    ? 'Watch the saved run. Your draft stays unchanged.'
-                    : 'The full comparison replay is unavailable on this machine.'}
+                    ? t('Watch the saved run. Your draft stays unchanged.')
+                    : t('The full comparison replay is unavailable on this machine.')}
                 </small>
               </div>
               <Button
                 disabled={!current.replay_id}
                 onClick={() => current.replay_id && openReplay(current.replay_id)}
               >
-                <CirclePlay /> Open saved replay
+                <CirclePlay /> {t('Open saved replay')}
               </Button>
             </div>
             <div className="city-preset-action">
               <div>
-                <h3>Editable experiment</h3>
+                <h3>{t('Editable experiment')}</h3>
                 <small>
                   {ready
-                    ? 'The full preset sets the target, methods and seed. Scenario only keeps your evaluation settings.'
-                    : 'The order files and road network must be available locally to edit this preset.'}
+                    ? t('The full preset sets the target, methods and seed. Scenario only keeps your evaluation settings.')
+                    : t('The order files and road network must be available locally to edit this preset.')}
                 </small>
               </div>
               <div className="row wrap">
                 <Button variant="outline" disabled={!ready} onClick={() => copySettings(false)}>
-                  Scenario only
+                  {t('Scenario only')}
                 </Button>
                 <Button variant="outline" disabled={!ready} onClick={() => copySettings(true)}>
-                  <Copy /> Use full preset
+                  <Copy /> {t('Use full preset')}
                 </Button>
               </div>
             </div>
@@ -167,31 +170,41 @@ export const rules: Record<string, [string, number, number?, boolean?]> = {
   sharing_rate: ['Revenue share (0–1)', 0, 1, true],
 }
 
+function allocationMessage(message: string) {
+  const source = message.match(/^Shares for (.+) must total 100%\.$/)
+  if (source) return t('Shares for {{source}} must total 100%.', { source: source[1] })
+  const empty = message.match(/^(P\d+) has no tasks\. Check the arrival window and pickup or dropoff limits\.$/)
+  if (empty) return t('{{platform}} has no tasks. Check the arrival window and pickup or dropoff limits.', {
+    platform: empty[1],
+  })
+  return t(message)
+}
+
 export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]) {
   const errors: Issues = {}
   const imported = d && !d.builtin
   const start = s.window_start,
     end = s.window_end
-  if (!start) errors.window_start = 'Enter a start time.'
-  if (!end || (end !== '24:00' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(end))) errors.window_end = 'Use HH:MM.'
-  if (start && end && start >= end) errors.window_end = 'End must be after start.'
-  if (imported && start < d.window_start) errors.window_start = 'Earliest start is ' + d.window_start + '.'
-  if (imported && end > d.window_end) errors.window_end = 'Latest end is ' + d.window_end + '.'
-  if (s.dataset === 'synthetic' && end === '24:00') errors.window_end = 'Latest end is 23:59.'
-  if (!seeds.length) errors.seeds = 'Enter nonnegative whole numbers.'
-  else if (new Set(seeds).size !== seeds.length) errors.seeds = 'Each seed must be unique.'
+  if (!start) errors.window_start = t('Enter a start time.')
+  if (!end || (end !== '24:00' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(end))) errors.window_end = t('Use HH:MM.')
+  if (start && end && start >= end) errors.window_end = t('End must be after start.')
+  if (imported && start < d.window_start) errors.window_start = t('Earliest start is {{time}}.', { time: d.window_start })
+  if (imported && end > d.window_end) errors.window_end = t('Latest end is {{time}}.', { time: d.window_end })
+  if (s.dataset === 'synthetic' && end === '24:00') errors.window_end = t('Latest end is 23:59.')
+  if (!seeds.length) errors.seeds = t('Enter nonnegative whole numbers.')
+  else if (new Set(seeds).size !== seeds.length) errors.seeds = t('Each seed must be unique.')
   for (const [key, [, min, max, decimal]] of Object.entries(rules)) {
     const v = s[key]
     if (v === 'all' && key.endsWith('s_per_platform') && key !== 'vehicles_per_platform') continue
-    if (v === '' || !Number.isFinite(v)) errors[key] = 'Enter a value.'
-    else if (!decimal && !Number.isInteger(v)) errors[key] = 'Use a whole number.'
-    else if (decimal && max === undefined && v <= 0) errors[key] = 'Must be greater than zero.'
+    if (v === '' || !Number.isFinite(v)) errors[key] = t('Enter a value.')
+    else if (!decimal && !Number.isInteger(v)) errors[key] = t('Use a whole number.')
+    else if (decimal && max === undefined && v <= 0) errors[key] = t('Must be greater than zero.')
     else if (v < min || (max !== undefined && v > max))
       errors[key] =
-        max === undefined ? 'Minimum is ' + min + '.' : 'Use a value from ' + min + ' to ' + max + '.'
+        max === undefined ? t('Minimum is {{n}}.', { n: min }) : t('Use a value from {{min}} to {{max}}.', { min, max })
   }
   if (s.pickups_per_platform === 0 && s.dropoffs_per_platform === 0)
-    errors.pickups_per_platform = 'Select at least one pickup or dropoff.'
+    errors.pickups_per_platform = t('Select at least one pickup or dropoff.')
   const timesValid = !errors.window_start && !errors.window_end
   const real = !!d && d.id !== 'synthetic'
   const key = JSON.stringify({
@@ -242,8 +255,8 @@ export function useScenarioPreview(s: Dict, d: Dict | undefined, seeds: number[]
     for (let i = 1; i <= s.platforms; i++)
       sample['P' + i] = { pickup: s.pickups_per_platform, dropoff: s.dropoffs_per_platform }
   }
-  if (eligible && query.error) errors.sample = query.error.message
-  if (values?.errors?.length) errors.sample = values.errors.join(' ')
+  if (eligible && query.error) errors.sample = allocationMessage(query.error.message)
+  if (values?.errors?.length) errors.sample = values.errors.map(allocationMessage).join(' ')
   const totals = Object.values(sample).reduce(
     (acc, v) => ({ pickup: acc.pickup + v.pickup, dropoff: acc.dropoff + v.dropoff }),
     { pickup: 0, dropoff: 0 },
@@ -290,48 +303,48 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
       {frames > 0 && (
         <section className="study-horizon">
           <div className="between">
-            <b>{frames} frames</b>
-            <span>{s.step_size_s} s each</span>
+            <b>{t('{{n}} frames', { n: frames })}</b>
+            <span>{t('{{step}} s each', { step: s.step_size_s })}</span>
           </div>
           <div className="study-band">
             <i style={{ width: (100 * duration) / (duration + s.deadline_s) + '%' }} />
           </div>
           <div className="between">
-            <span>Arrivals</span>
+            <span>{t('Arrival window')}</span>
             <strong>
               {s.window_start} – {s.window_end}
             </strong>
           </div>
           <div className="between">
-            <span>Simulation ends</span>
+            <span>{t('Simulation ends')}</span>
             <strong>{horizon}</strong>
           </div>
           <div className="between">
-            <span>Analysis through</span>
+            <span>{t('Analysis through')}</span>
             <strong>{p.mode === TARGET ? s.window_end : horizon}</strong>
           </div>
         </section>
       )}
-      {info.loading && <small>Counting eligible orders…</small>}
+      {info.loading && <small>{t('Counting eligible orders…')}</small>}
       {hasCounts && (
         <section className="study-sample">
           <div className="between">
-            <h3>Orders per run</h3>
+            <h3>{t('Orders per run')}</h3>
             <b>
-              {(totals.pickup + totals.dropoff).toLocaleString()}
-              {available && ' / ' + (supply.pickup + supply.dropoff).toLocaleString()}
+              {(totals.pickup + totals.dropoff).toLocaleString(locale())}
+              {available && ' / ' + (supply.pickup + supply.dropoff).toLocaleString(locale())}
             </b>
           </div>
           {available ? (
             <>
-              <small>Selected / available in this window</small>
+              <small>{t('Selected / available in this window')}</small>
               <div className="study-counts">
                 <table>
                   <thead>
                     <tr>
-                      <th>Origin</th>
-                      <th>Pickups</th>
-                      <th>Dropoffs</th>
+                      <th>{t('Origin')}</th>
+                      <th>{t('Pickups')}</th>
+                      <th>{t('Dropoffs')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -340,8 +353,8 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
                         <th>{key}</th>
                         {(['pickup', 'dropoff'] as const).map((kind) => (
                           <td key={kind}>
-                            {counts[kind].toLocaleString()}{' '}
-                            <span>/ {available[key][kind].toLocaleString()}</span>
+                            {counts[kind].toLocaleString(locale())}{' '}
+                            <span>/ {available[key][kind].toLocaleString(locale())}</span>
                           </td>
                         ))}
                       </tr>
@@ -349,12 +362,12 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
                   </tbody>
                   <tfoot>
                     <tr>
-                      <th>Total</th>
+                      <th>{t('Total')}</th>
                       <td>
-                        {totals.pickup.toLocaleString()} <span>/ {supply.pickup.toLocaleString()}</span>
+                        {totals.pickup.toLocaleString(locale())} <span>/ {supply.pickup.toLocaleString(locale())}</span>
                       </td>
                       <td>
-                        {totals.dropoff.toLocaleString()} <span>/ {supply.dropoff.toLocaleString()}</span>
+                        {totals.dropoff.toLocaleString(locale())} <span>/ {supply.dropoff.toLocaleString(locale())}</span>
                       </td>
                     </tr>
                   </tfoot>
@@ -362,19 +375,20 @@ export function Workload({ info, d, s, p }: { info: Preview; d: Dict; s: Dict; p
               </div>
               {capped.length > 0 && (
                 <p className="study-hint">
-                  Limits exceed supply for {capped.join(', ')}. All available orders of the affected type will
-                  be used.
+                  {t('Limits exceed supply for {{platforms}}. All available orders of the affected type will be used.', {
+                    platforms: capped.join(', '),
+                  })}
                 </p>
               )}
             </>
           ) : (
             <small>
-              {totals.pickup} pickups · {totals.dropoff} dropoffs
+              {t('{{pickups}} pickups · {{dropoffs}} dropoffs', { pickups: totals.pickup, dropoffs: totals.dropoff })}
             </small>
           )}
           {d.derivation && (
             <small>
-              Parcel generation seed {d.seed} · {d.timezone}
+              {t('Parcel generation seed {{seed}}', { seed: d.seed })} · {d.timezone}
             </small>
           )}
         </section>
@@ -429,7 +443,7 @@ export function ScenarioFields({
     const all = s[k] === 'all'
     return (
       <div className="study-field">
-        <label htmlFor={k}>{title}</label>
+        <label htmlFor={k}>{t(title)}</label>
         <div className="row">
           <input
             id={k}
@@ -439,7 +453,7 @@ export function ScenarioFields({
             max={max}
             {...invalid(k)}
             value={all ? '' : s[k]}
-            placeholder={all ? 'All' : ''}
+            placeholder={all ? t('All') : ''}
             disabled={all}
             onChange={(e) => change({ [k]: e.target.value === '' ? '' : e.target.valueAsNumber })}
           />
@@ -447,15 +461,15 @@ export function ScenarioFields({
             <button
               className={'choice-sm ' + (all ? 'on' : '')}
               type="button"
-              aria-label={'All ' + (k === 'pickups_per_platform' ? 'pickups' : 'dropoffs')}
+              aria-label={t(k === 'pickups_per_platform' ? 'All pickups' : 'All dropoffs')}
               aria-pressed={all}
-              title={all ? 'Restore numeric limit' : 'Use every available order of this type'}
+              title={t(all ? 'Restore numeric limit' : 'Use every available order of this type')}
               onClick={() => {
                 if (!all) remember({ ...limits, [k]: s[k] })
                 change({ [k]: all ? (limits[k] ?? 1) : 'all' })
               }}
             >
-              All
+              {t('All')}
             </button>
           )}
         </div>
@@ -468,25 +482,25 @@ export function ScenarioFields({
     <>
       <section className="study-fields">
         <div className="between">
-          <h2>Scenario settings</h2>
+          <h2>{t('Scenario settings')}</h2>
           <div className="row">
-            <span className="tag">{s.platforms || '—'} platforms</span>
+            <span className="tag">{t('{{n}} platforms', { n: s.platforms || '—' })}</span>
             {presets}
           </div>
         </div>
         <div className="form-grid">
           <label>
-            Evaluation scope
+            {t('Evaluation scope')}
             <select value={p.mode} onChange={(e) => profile(e.target.value)}>
               {Object.entries(modes).map(([k, v]) => (
                 <option key={k} value={k}>
-                  {v}
+                  {t(v)}
                 </option>
               ))}
             </select>
           </label>
           <div className="study-field">
-            <label htmlFor="study-seeds">Random seeds</label>
+            <label htmlFor="study-seeds">{t('Random seeds')}</label>
             <div className="row">
               <input
                 id="study-seeds"
@@ -498,8 +512,8 @@ export function ScenarioFields({
               <button
                 type="button"
                 className="choice-sm"
-                title="Append the next seed"
-                aria-label="Add seed"
+                title={t('Append the next seed')}
+                aria-label={t('Add seed')}
                 disabled={!!seeds && !!errors.seeds}
                 onClick={() => setSeeds([...parsed, parsed.length ? Math.max(...parsed) + 1 : 0].join(', '))}
               >
@@ -511,7 +525,7 @@ export function ScenarioFields({
           {s.dataset === 'synthetic' && field('platforms')}
           {p.mode === TARGET && (
             <label>
-              Target platform
+              {t('Target platform')}
               <select
                 value={p.primary_platform}
                 onChange={(e) => update({ profile: { ...p, primary_platform: e.target.value } })}
@@ -525,10 +539,10 @@ export function ScenarioFields({
         </div>
         <small>
           {p.mode === TARGET
-            ? 'Only the target releases pickups. Analysis stops at the arrival cutoff.'
+            ? t('Only the target releases pickups. Analysis stops at the arrival cutoff.')
             : p.mode === 'custom_mixed_policy'
-              ? 'One policy per platform with shared matching and payment rules.'
-              : 'Each method runs on every platform. Methods share orders and initial fleets per seed unless you vary the fleet.'}
+              ? t('One policy per platform with shared matching and payment rules.')
+              : t('Each method runs on every platform. Methods share orders and initial fleets per seed unless you vary the fleet.')}
         </small>
       </section>
       {s.dataset !== 'synthetic' && (
@@ -538,7 +552,7 @@ export function ScenarioFields({
         <div className="between">
           <h3>
             <Clock3 />
-            Arrival window
+            {t('Arrival window')}
           </h3>
           {s.dataset !== 'synthetic' && (
             <button
@@ -551,14 +565,14 @@ export function ScenarioFields({
                 })
               }
             >
-              Use full window · {d.builtin ? '00:00' : d.window_start}–{d.builtin ? '24:00' : d.window_end}
+              {t('Use full window')} · {d.builtin ? '00:00' : d.window_start}–{d.builtin ? '24:00' : d.window_end}
             </button>
           )}
         </div>
         <div className="form-grid study-triple">
           {['window_start', 'window_end'].map((key, i) => (
             <div key={key} className="study-field">
-              <label htmlFor={key}>{i ? 'Arrival end' : 'Arrival start'}</label>
+              <label htmlFor={key}>{t(i ? 'Arrival end' : 'Arrival start')}</label>
               <input
                 type={key === 'window_end' && s.dataset !== 'synthetic' ? 'text' : 'time'}
                 id={key}
@@ -572,7 +586,7 @@ export function ScenarioFields({
             </div>
           ))}
           <label>
-            Frame interval (s)
+            {t('Frame interval (s)')}
             <select value={s.step_size_s} onChange={(e) => change({ step_size_s: +e.target.value })}>
               {[10, 15, 20, 30, 60].map((i) => (
                 <option key={i}>{i}</option>
@@ -585,9 +599,9 @@ export function ScenarioFields({
         <div className="between">
           <h3>
             <Layers />
-            {s.dataset === 'synthetic' ? 'Generated orders' : d.builtin ? 'Order counts' : 'Order limits'}
+            {t(s.dataset === 'synthetic' ? 'Generated orders' : d.builtin ? 'Order counts' : 'Order limits')}
           </h3>
-          {s.dataset !== 'synthetic' && <small>{'Per platform, without replacement'}</small>}
+          {s.dataset !== 'synthetic' && <small>{t('Per platform, without replacement')}</small>}
         </div>
         <div className="form-grid">
           {field('pickups_per_platform', true)}
@@ -598,7 +612,7 @@ export function ScenarioFields({
             {errors.sample}{' '}
             {!info.available && (
               <button className="text-link" onClick={() => info.retry()}>
-                Retry
+                {t('Retry')}
               </button>
             )}
           </div>
@@ -607,7 +621,7 @@ export function ScenarioFields({
       <section className="study-fields">
         <h3>
           <Truck />
-          Fleet & service rules
+          {t('Fleet & service rules')}
         </h3>
         <div className="form-grid study-triple">
           {field('vehicles_per_platform')}
@@ -618,8 +632,9 @@ export function ScenarioFields({
           {field('sharing_rate')}
         </div>
         <small>
-          Pickup deadlines start at arrival. The simulator continues for {s.deadline_s || 0} s after arrivals
-          close.
+          {t('Pickup deadlines start at arrival. The simulator continues for {{seconds}} s after arrivals close.', {
+            seconds: s.deadline_s || 0,
+          })}
         </small>
       </section>
     </>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { t } from './i18n'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpRight, BookMarked, BookmarkPlus, FlaskConical, Pencil, X } from 'lucide-react'
 import { api, methodLabel, post, shortDate, type Dict, type Experiment, type Run } from './api'
@@ -13,15 +14,27 @@ export const defaultQuestion = {
   controls: 'Same sampled orders, initial fleet and seed',
   scope: 'All sampled pickups',
 }
+function defaultLabel(key: string, value: string) {
+  return value === defaultQuestion[key as keyof typeof defaultQuestion] ? t(value) : value
+}
+
+function tabLabel(key: string) {
+  const labels: Record<string, string> = {
+    simulation: 'Simulation', analysis: 'Analysis', compare: 'Compare',
+    contrasts: 'Variants', profit: 'Profit', probe: 'Probe',
+  }
+  return labels[key] ? t(labels[key]) : key
+}
+
 export function QuestionFields({ question, update }: { question: Dict; update: (v: Dict) => void }) {
   return (
     <div className="question-fields">
       <label>
-        Research question
+        {t('Research question')}
         <textarea
           required
           rows={2}
-          value={question.text}
+          value={defaultLabel('text', question.text)}
           onChange={(e) => update({ ...question, text: e.target.value })}
         />
       </label>
@@ -33,8 +46,8 @@ export function QuestionFields({ question, update }: { question: Dict; update: (
           controls: 'Controls',
         }).map(([key, title]) => (
           <label key={key}>
-            {title}
-            <input value={question[key]} onChange={(e) => update({ ...question, [key]: e.target.value })} />
+            {t(title)}
+            <input value={defaultLabel(key, question[key])} onChange={(e) => update({ ...question, [key]: e.target.value })} />
           </label>
         ))}
       </div>
@@ -48,7 +61,7 @@ export function QuestionPicker({ question, update }: { question?: Dict; update: 
       <div className="tabs">
         <button aria-pressed={!question} onClick={() => update(null)}>
           <FlaskConical />
-          Free experiment
+          {t('Free experiment')}
         </button>
         <button
           aria-pressed={!!question}
@@ -57,7 +70,7 @@ export function QuestionPicker({ question, update }: { question?: Dict; update: 
           }}
         >
           <BookMarked />
-          Investigate a question
+          {t('Investigate a question')}
         </button>
       </div>
       {question && <QuestionFields question={question} update={update} />}
@@ -123,10 +136,10 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
     return () => dlg.close()
   }, [])
   return (
-    <dialog className="research-dialog" ref={ref} onCancel={close} aria-label="Research notebook">
+    <dialog className="research-dialog" ref={ref} onCancel={close} aria-label={t('Research notebook')}>
       <div className="between">
-        <h2>Research notebook</h2>
-        <Button variant="ghost" size="icon" title="Close notebook" onClick={close}>
+        <h2>{t('Research notebook')}</h2>
+        <Button variant="ghost" size="icon" title={t('Close notebook')} onClick={close}>
           <X />
         </Button>
       </div>
@@ -136,10 +149,10 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
             <QuestionFields question={question} update={setQuestion} />
             <div className="row">
               <Button disabled={!question.text.trim() || change.isPending} onClick={() => change.mutate()}>
-                Save question
+                {t('Save question')}
               </Button>
               <Button variant="ghost" onClick={() => setEditing(false)}>
-                Cancel
+                {t('Cancel')}
               </Button>
             </div>
             <ErrorNotice error={change.error} />
@@ -147,24 +160,25 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
         ) : (
           <>
             <div className="between">
-              <strong>{savedQuestion?.text || 'Free experiment'}</strong>
+              <strong>{savedQuestion ? defaultLabel('text', savedQuestion.text) : t('Free experiment')}</strong>
               {!exp.preset && !view && (
                 <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
                   <Pencil />
-                  {savedQuestion ? 'Edit question' : 'Add question'}
+                  {t(savedQuestion ? 'Edit question' : 'Add question')}
                 </Button>
               )}
             </div>
             {savedQuestion && (
               <p>
-                {[savedQuestion.factor, savedQuestion.metric, savedQuestion.scope, savedQuestion.controls]
+                {['factor', 'metric', 'scope', 'controls']
+                  .map((key) => defaultLabel(key, savedQuestion[key]))
                   .filter(Boolean)
                   .join(' · ')}
               </p>
             )}
             {view && (
               <p>
-                Saved finding · {view.title}
+                {t('Saved finding')} · {view.title}
                 <br />
                 {view.notes}
               </p>
@@ -179,45 +193,45 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
             save.mutate()
           }}
         >
-          <h3>Save current evidence</h3>
+          <h3>{t('Save current evidence')}</h3>
           <p>
-            {methodLabel(run)} · Seed {run.seed} ·{' '}
-            {exp.runs.some((r) => ['queued', 'running'].includes(r.status))
+            {methodLabel(run)} · {t('Seed')} {run.seed} ·{' '}
+            {t(exp.runs.some((r) => ['queued', 'running'].includes(r.status))
               ? 'Provisional · active runs may publish more frames'
-              : 'Fixed run references'}{' '}
-            · {tab}
+              : 'Fixed run references')}{' '}
+            · {tabLabel(tab)}
           </p>
           <label>
-            Finding title
+            {t('Finding title')}
             <input
               required
-              placeholder="e.g. First shared-pool disagreement"
+              placeholder={t('e.g. First shared-pool disagreement')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
           <label>
-            Interpretation
+            {t('Interpretation')}
             <textarea
               rows={2}
               value={notes}
-              placeholder="What did the evidence show?"
+              placeholder={t('What did the evidence show?')}
               onChange={(e) => setNotes(e.target.value)}
             />
           </label>
           <div className="row">
             <Button disabled={save.isPending || !title.trim()}>
               <BookmarkPlus />
-              Save evidence
+              {t('Save evidence')}
             </Button>
-            {save.isSuccess && <small role="status">Saved to this experiment</small>}
+            {save.isSuccess && <small role="status">{t('Saved to this experiment')}</small>}
           </div>
           <ErrorNotice error={save.error} />
         </form>
       )}
-      <h3>Saved findings</h3>
+      <h3>{t('Saved findings')}</h3>
       <ErrorNotice error={views.error} />
-      {!views.data?.length && <p>No saved findings yet.</p>}
+      {!views.data?.length && <p>{t('No saved findings yet.')}</p>}
       {views.data?.map((v) => {
         const unavailable = v.missing_runs.includes(v.run_id)
         const current = exp.runs.find((r) => r.id === v.run_id)
@@ -226,14 +240,14 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
             <div>
               <b>{v.title}</b>
               <p>
-                {shortDate(v.created_at)} · {v.tab} {current && ' · Seed ' + current.seed} ·{' '}
-                {v.run_ids.length} runs
+                {shortDate(v.created_at)} · {tabLabel(v.tab)}{current && ' · ' + t('Seed') + ' ' + current.seed} ·{' '}
+                {t(v.run_ids.length === 1 ? '{{n}} run' : '{{n}} runs', { n: v.run_ids.length })}
               </p>
               {v.notes && <p>{v.notes}</p>}
               {v.missing_runs.length > 0 && (
                 <p>
-                  Missing runs · {v.missing_runs.map((id: string) => id.slice(0, 8)).join(', ')}.{' '}
-                  <a href="#trash">Check recycle bin</a>
+                  {t('Missing runs')} · {v.missing_runs.map((id: string) => id.slice(0, 8)).join(', ')}.{' '}
+                  <a href="#trash">{t('Check recycle bin')}</a>
                 </p>
               )}
             </div>
@@ -248,7 +262,7 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
                 close()
               }}
             >
-              Reopen
+              {t('Reopen')}
               <ArrowUpRight />
             </Button>
           </div>
@@ -261,20 +275,20 @@ function EvidenceDialog({ exp, run, tab, view, close }: Props & { close: () => v
 export function ResearchBar(props: Props) {
   const [open, setOpen] = useState(false)
   const { exp, view, run, tab } = props
-  const text = (view ? view.question : exp.spec?.question)?.text
+  const text = defaultLabel('text', (view ? view.question : exp.spec?.question)?.text)
   return (
     <>
       <div className="research-strip">
-        <button onClick={() => setOpen(true)} title={text || 'Research notebook'}>
+        <button onClick={() => setOpen(true)} title={text || t('Research notebook')}>
           <BookMarked size={16} />
-          <span>{view ? 'Saved · ' + view.title : text || 'Research notebook'}</span>
-          <b>{view ? 'View evidence' : 'Question & findings'}</b>
+          <span>{view ? t('Saved') + ' · ' + view.title : text || t('Research notebook')}</span>
+          <b>{t(view ? 'View evidence' : 'Question & findings')}</b>
         </button>
-        {view && <a href={'#' + runLink(run.id, tab, new URLSearchParams())}>Latest attempts</a>}
+        {view && <a href={'#' + runLink(run.id, tab, new URLSearchParams())}>{t('Latest attempts')}</a>}
       </div>
       {view?.missing_runs?.length > 0 && (
         <p className="notice">
-          Some cited runs are unavailable. <a href="#trash">Check recycle bin</a>
+          {t('Some cited runs are unavailable.')} <a href="#trash">{t('Check recycle bin')}</a>
         </p>
       )}
       {open && <EvidenceDialog {...props} close={() => setOpen(false)} />}

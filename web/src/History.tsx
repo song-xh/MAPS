@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { t } from './i18n'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ArrowLeft, RotateCcw, Trash2 } from 'lucide-react'
 import { api, methodLabel, post, shortDate, type Experiment, type Run } from './api'
@@ -42,16 +43,16 @@ export function useHistorySync() {
   }, [client])
 }
 
-const runName = (r: Pick<Run, 'algorithm' | 'seed'>) => methodLabel(r) + ' · Seed ' + r.seed
-const runCount = (n: number) => n + (n === 1 ? ' run' : ' runs')
+const runName = (r: Pick<Run, 'algorithm' | 'seed'>) => methodLabel(r) + ' · ' + t('Seed') + ' ' + r.seed
+const runCount = (n: number) => t(n === 1 ? '{{n}} run' : '{{n}} runs', { n })
 
 function request(change: Change) {
   switch (change.action) {
     case 'rename':
       return {
-        title: 'Rename experiment',
-        note: 'This changes the display name and copied configuration. Original run snapshots stay unchanged.',
-        submit: 'Save name',
+        title: t('Rename experiment'),
+        note: t('This changes the display name and copied configuration. Original run snapshots stay unchanged.'),
+        submit: t('Save name'),
         send: (name: string) =>
           api('/api/experiments/' + change.experiment.id, {
             method: 'PATCH',
@@ -61,39 +62,34 @@ function request(change: Change) {
       }
     case 'trash': {
       const list = change.experiments
-      const subject = list.length === 1 ? '“' + list[0].name + '”' : list.length + ' experiments'
+      const subject = list.length === 1 ? '“' + list[0].name + '”' : t('{{n}} experiments', { n: list.length })
       return {
-        title: 'Move to recycle bin?',
-        note:
-          subject +
-          ' and ' +
-          runCount(list.flatMap((e) => e.runs).length) +
-          ' will leave your history. You can restore them with all saved files.',
-        submit: 'Move to recycle bin',
+        title: t('Move to recycle bin?'),
+        note: t('{{subject}} and {{runs}} will leave your history. You can restore them with all saved files.', {
+          subject, runs: runCount(list.flatMap((e) => e.runs).length),
+        }),
+        submit: t('Move to recycle bin'),
         send: () => post('/api/experiments/trash', { ids: list.map((e) => e.id) }),
       }
     }
     case 'remove': {
       const last = change.experiment.runs.length === 1
       return {
-        title: last ? 'Move the last run and experiment?' : 'Move run to recycle bin?',
-        note:
-          runName(change.run) +
-          (last
-            ? ' is the last run in “' +
-              change.experiment.name +
-              '”. The experiment will also move to the recycle bin.'
-            : ' will be excluded from comparisons until restored. Other runs stay in your history.'),
-        submit: last ? 'Move both to recycle bin' : 'Move to recycle bin',
+        title: t(last ? 'Move the last run and experiment?' : 'Move run to recycle bin?'),
+        note: t(last
+          ? '{{run}} is the last run in “{{name}}”. The experiment will also move to the recycle bin.'
+          : '{{run}} will be excluded from comparisons until restored. Other runs stay in your history.',
+          { run: runName(change.run), name: change.experiment.name }),
+        submit: t(last ? 'Move both to recycle bin' : 'Move to recycle bin'),
         send: () =>
           api('/api/runs/' + change.run.id + (last ? '?include_experiment=true' : ''), { method: 'DELETE' }),
       }
     }
     case 'cancel':
       return {
-        title: 'Cancel run?',
-        note: runName(change.run) + ' will stop. Wait for cancellation to finish before removing it.',
-        submit: 'Cancel run',
+        title: t('Cancel run?'),
+        note: t('{{run}} will stop. Wait for cancellation to finish before removing it.', { run: runName(change.run) }),
+        submit: t('Cancel run'),
         send: () => post('/api/runs/' + change.run.id + '/cancel'),
       }
     case 'restore':
@@ -104,25 +100,25 @@ function request(change: Change) {
         '“' + item.name + '” · ' + (item.kind === 'runs' ? runName(item.runs[0]) : runCount(item.runs.length))
       if (change.action === 'restore')
         return {
-          title: 'Restore to experiment history?',
-          note:
-            subject +
-            (item.kind === 'runs' && item.experiment_hidden
-              ? ' will return with its parent experiment. Other deleted runs stay in the recycle bin.'
-              : ' will return to your history and comparisons.'),
-          submit: 'Restore',
+          title: t('Restore to experiment history?'),
+          note: t(item.kind === 'runs' && item.experiment_hidden
+            ? '{{subject}} will return with its parent experiment. Other deleted runs stay in the recycle bin.'
+            : '{{subject}} will return to your history and comparisons.', { subject }),
+          submit: t('Restore'),
           send: () => post(path + '/restore'),
         }
       return {
-        title: 'Delete permanently?',
-        note:
-          subject +
-          ' and its saved results, logs and replay files will be erased. This cannot be undone. Datasets and networks are kept.' +
-          (item.probe_count
-            ? ' This also removes ' + item.probe_count + (item.probe_count === 1 ? ' saved probe.' : ' saved probes.')
-            : '') +
-          (item.views?.length ? ' Saved findings losing evidence: ' + item.views.join(', ') : ''),
-        submit: 'Delete permanently',
+        title: t('Delete permanently?'),
+        note: [
+          t('{{subject}} and its saved results, logs and replay files will be erased. This cannot be undone. Datasets and networks are kept.', { subject }),
+          item.probe_count > 0 && t(item.probe_count === 1
+            ? 'This also removes {{n}} saved probe.'
+            : 'This also removes {{n}} saved probes.', { n: item.probe_count }),
+          item.views?.length && t('The following saved findings will lose evidence. {{views}}', {
+            views: item.views.join(', '),
+          }),
+        ].filter(Boolean).join(' '),
+        submit: t('Delete permanently'),
         send: () => api(path + '/purge?confirm=true', { method: 'DELETE' }),
       }
     }
@@ -169,7 +165,7 @@ export function HistoryDialog({ change, close }: { change: Change; close: (saved
         {change.action === 'rename' && (
           <input
             required
-            aria-label="Experiment name"
+            aria-label={t('Experiment name')}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
@@ -178,14 +174,14 @@ export function HistoryDialog({ change, close }: { change: Change; close: (saved
         <ErrorNotice error={save.error} />
         <div className="row">
           <Button type="button" variant="outline" disabled={save.isPending} onClick={() => close(false)}>
-            {change.action === 'cancel' ? 'Keep running' : 'Cancel'}
+            {t(change.action === 'cancel' ? 'Keep running' : 'Cancel')}
           </Button>
           <Button
             type="submit"
             variant={['rename', 'restore'].includes(change.action) ? 'default' : 'destructive'}
             disabled={save.isPending || (change.action === 'rename' && !name.trim())}
           >
-            {save.isPending ? 'Saving…' : submit}
+            {save.isPending ? t('Saving…') : submit}
           </Button>
         </div>
       </form>
@@ -204,13 +200,13 @@ export function RecycleBin() {
     <>
       <div className="page-head between">
         <div>
-          <h1>Recycle bin</h1>
-          <p>Items stay here until you restore or permanently delete them.</p>
+          <h1>{t('Recycle bin')}</h1>
+          <p>{t('Items stay here until you restore or permanently delete them.')}</p>
         </div>
         <Button variant="outline" asChild>
           <a href="#experiments">
             <ArrowLeft />
-            Experiments
+            {t('Experiments')}
           </a>
         </Button>
       </div>
@@ -221,29 +217,29 @@ export function RecycleBin() {
           {query.data.length === 0 && (
             <div className="empty">
               <Trash2 />
-              <b>Recycle bin is empty</b>
+              <b>{t('Recycle bin is empty')}</b>
             </div>
           )}
           {query.data.map((item) => (
             <article className="between" key={item.id}>
               <div>
                 <div className="row wrap">
-                  <span className="tag">{item.kind === 'experiments' ? 'Experiment' : 'Run'}</span>
+                  <span className="tag">{t(item.kind === 'experiments' ? 'Experiment' : 'Run')}</span>
                   <b>{item.name}</b>
                 </div>
                 <small>
-                  Removed {shortDate(item.deleted_at)} · {runCount(item.runs.length)}
-                  {item.probe_count > 0 && ' · ' + item.probe_count + (item.probe_count === 1 ? ' probe' : ' probes')}
+                  {t('Removed {{date}}', { date: shortDate(item.deleted_at) })} · {runCount(item.runs.length)}
+                  {item.probe_count > 0 && ' · ' + t(item.probe_count === 1 ? '{{n}} probe' : '{{n}} probes', { n: item.probe_count })}
                 </small>
                 {item.kind === 'runs' ? (
                   <div className="row wrap">
                     {runName(item.runs[0])} <Status status={item.runs[0].status} />
                     <small>#{item.id.slice(0, 8)}</small>
-                    {item.experiment_hidden && <small>Restores the experiment too</small>}
+                    {item.experiment_hidden && <small>{t('Restores the experiment too')}</small>}
                   </div>
                 ) : (
                   <details>
-                    <summary>Included runs</summary>
+                    <summary>{t('Included runs')}</summary>
                     {item.runs.map((r) => (
                       <div className="row" key={r.id}>
                         {runName(r)}
@@ -257,11 +253,11 @@ export function RecycleBin() {
               <div className="row wrap">
                 <Button size="sm" variant="outline" onClick={() => setChange({ action: 'restore', item })}>
                   <RotateCcw />
-                  Restore
+                  {t('Restore')}
                 </Button>
                 <Button size="sm" variant="destructive" onClick={() => setChange({ action: 'purge', item })}>
                   <Trash2 />
-                  Delete permanently
+                  {t('Delete permanently')}
                 </Button>
               </div>
             </article>
