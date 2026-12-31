@@ -4,7 +4,7 @@ Run a parcel-dispatch experiment, inspect individual decisions and compare metho
 
 ## Start locally
 
-From the repository root, use Python 3.11 or newer and a Node.js toolchain compatible with Vite 7. These commands use PowerShell. On Linux and macOS, activate the environment with `source .venv/bin/activate`.
+Use Python 3.11 or newer and Node.js 22.12 or newer. Run these PowerShell commands from the repository root. On Linux and macOS, activate the environment with `source .venv/bin/activate`.
 
 ```powershell
 python -m venv .venv
