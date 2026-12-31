@@ -533,7 +533,9 @@ export function Builder({ onOpen }: { onOpen: Open }) {
                         ? 'Missing local data'
                         : a.id === 'synthetic'
                           ? '2–16 platforms · Generated'
-                          : (a.days?.length ? a.days.length + ' days' : a.platforms + ' platforms') +
+                          : (a.days?.length
+                              ? a.days.length + (a.days.length === 1 ? ' day' : ' days')
+                              : a.platforms + ' platforms') +
                             ' · ' +
                             (a.builtin ? 'Built-in' : 'User imported · v' + a.version)}
                     </small>
