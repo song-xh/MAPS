@@ -13,7 +13,7 @@ from time import perf_counter
 
 import torch
 
-from mpcs.algorithms.PPO import PrivatePPOAgent
+from mpcs.algorithms.PPO import PPODecision, PrivatePPOAgent
 from mpcs.algorithms.PPOState import ConfiguredLocalObservationEncoder
 from mpcs.config import DatasetSplit, ExperimentConfig
 from mpcs.core.Domain import (
@@ -82,6 +82,7 @@ class PPOPolicySession:
             for platform_id in config.platform_ids
         }
         self._batches: dict[str, object] = {}
+        self.last_decisions: dict[str, tuple[PPODecision, ...]] = {}
         self._bpt: dict[str, float] = {platform_id: 0.0 for platform_id in config.platform_ids}
         self._pending: dict[str, dict[str, _PendingRelease]] = {
             platform_id: {} for platform_id in config.platform_ids
@@ -249,7 +250,7 @@ class PPOPolicySession:
             )
             decisions.append(ParcelDecision(parcel_id=pickup.parcel_id, action=action))
             batch.apply(pickup=pickup, action=action)
-        agent.finish_decision_batch()
+        self.last_decisions[platform_id] = agent.finish_decision_batch()
         self._bpt[platform_id] = perf_counter() - started
         return PlatformActionBatch(
             frame=frame, platform_id=platform_id, decisions=tuple(decisions)

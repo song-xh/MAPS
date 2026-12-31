@@ -77,6 +77,10 @@ if __name__ == "__main__":
             from .plugins import discover
 
             response = discover(**data)
+        elif sys.argv[1] == "decision":
+            from .probe_trial import evaluate
+
+            response = evaluate(**data)
         else:
             response = _dry_run(**data)
     print(json.dumps(response))

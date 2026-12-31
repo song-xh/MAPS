@@ -5,7 +5,7 @@ from mpcs.algorithms.baseline.Greedy import GreedyParcelPolicy
 from mpcs.core.Domain import ParcelAction
 
 
-def _pool_fact(matcher, decision, row, threshold, fare, rank, ramcom):
+def pool_fact(matcher, decision, row, threshold, fare, rank, ramcom):
     action = decision.action
     if isinstance(matcher, GreedyParcelPolicy):
         count = len(row.get("local_options", ()))
@@ -93,7 +93,7 @@ def collect(
             if pid not in catalog:
                 continue
             row = details.get(pid, {})
-            fact = _pool_fact(
+            fact = pool_fact(
                 matchers[platform],
                 decision,
                 row,

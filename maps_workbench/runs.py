@@ -41,6 +41,9 @@ def initialize(root: Path) -> None:
             CREATE TABLE IF NOT EXISTS research_views (
                 id TEXT PRIMARY KEY, experiment_id TEXT, created_at TEXT, contents TEXT);
             CREATE INDEX IF NOT EXISTS views_by_experiment ON research_views(experiment_id);
+            CREATE TABLE IF NOT EXISTS probes (
+                id TEXT PRIMARY KEY, run_id TEXT NOT NULL, metadata TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS probes_by_reference ON probes(run_id);
             CREATE TABLE IF NOT EXISTS history_trash (
                 run_id TEXT PRIMARY KEY, kind TEXT NOT NULL, item_id TEXT NOT NULL, deleted_at TEXT NOT NULL);
             CREATE VIEW IF NOT EXISTS visible_runs AS
@@ -207,6 +210,7 @@ def list_trash(root: Path) -> list[dict]:
             SELECT t.item_id, t.deleted_at, t.kind, e.id AS experiment_id, e.name,
                    r.id, r.status, json_extract(r.settings, '$.algorithm') AS algorithm,
                    json_extract(r.settings, '$.seed') AS seed,
+                   (SELECT COUNT(*) FROM probes p WHERE p.run_id=r.id) AS probe_count,
                    NOT EXISTS(SELECT 1 FROM visible_runs WHERE experiment_id=e.id) AS experiment_hidden
             FROM history_trash t JOIN runs r ON t.run_id=r.id JOIN experiments e ON e.id=r.experiment_id
             ORDER BY t.deleted_at DESC, r.rowid
@@ -215,10 +219,11 @@ def list_trash(root: Path) -> list[dict]:
         for row in rows:
             item = entries.setdefault(row["item_id"], {
                 "id": row["item_id"], "kind": row["kind"], "experiment_id": row["experiment_id"],
-                "name": row["name"], "deleted_at": row["deleted_at"], "runs": [],
+                "name": row["name"], "deleted_at": row["deleted_at"], "runs": [], "probe_count": 0,
                 "experiment_hidden": bool(row["experiment_hidden"]),
             })
             item["runs"].append({key: row[key] for key in ("id", "status", "algorithm", "seed")})
+            item["probe_count"] += row["probe_count"]
         references = {}
         for row in db.execute("""
                 SELECT DISTINCT t.item_id, v.id, json_extract(v.contents, '$.title') AS title
@@ -252,6 +257,8 @@ def purge(root: Path, kind: str, key: str, confirm: bool) -> dict:
         experiment = rows[0]["experiment_id"]
         run_ids = [row["id"] for row in rows]
         paths = [root / "runs" / run_id for run_id in run_ids]
+        paths.extend(root / "probes" / run_id for run_id in run_ids)
+        db.executemany("DELETE FROM probes WHERE run_id=?", ((run_id,) for run_id in run_ids))
         db.executemany("DELETE FROM runs WHERE id=?", ((run_id,) for run_id in run_ids))
         db.execute("DELETE FROM history_trash WHERE kind=? AND item_id=?", (kind, key))
         # The frozen checkpoint is shared by live and individually trashed runs.

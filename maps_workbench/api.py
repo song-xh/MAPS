@@ -22,6 +22,7 @@ from . import (
     hub,
     import_jobs,
     mapping_templates,
+    probes,
     profit,
     replay,
     runs,
@@ -51,6 +52,7 @@ app.include_router(hub.router)
 app.include_router(mapping_templates.router)
 app.include_router(analysis.router)
 app.include_router(study.router)
+app.include_router(probes.router)
 app.include_router(trajectory.router)
 app.include_router(profit.router)
 history_api.register(app, home)

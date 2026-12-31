@@ -12,6 +12,7 @@ type TrashItem = {
   experiment_hidden: boolean
   deleted_at: string
   views?: string[]
+  probe_count: number
   runs: Pick<Run, 'id' | 'algorithm' | 'seed' | 'status'>[]
 }
 
@@ -117,6 +118,9 @@ function request(change: Change) {
         note:
           subject +
           ' and its saved results, logs and replay files will be erased. This cannot be undone. Datasets and networks are kept.' +
+          (item.probe_count
+            ? ' This also removes ' + item.probe_count + (item.probe_count === 1 ? ' saved probe.' : ' saved probes.')
+            : '') +
           (item.views?.length ? ' Saved findings losing evidence: ' + item.views.join(', ') : ''),
         submit: 'Delete permanently',
         send: () => api(path + '/purge?confirm=true', { method: 'DELETE' }),
@@ -229,6 +233,7 @@ export function RecycleBin() {
                 </div>
                 <small>
                   Removed {shortDate(item.deleted_at)} · {runCount(item.runs.length)}
+                  {item.probe_count > 0 && ' · ' + item.probe_count + (item.probe_count === 1 ? ' probe' : ' probes')}
                 </small>
                 {item.kind === 'runs' ? (
                   <div className="row wrap">
