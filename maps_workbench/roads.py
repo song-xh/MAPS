@@ -15,6 +15,7 @@ from mpcs.core.RoadArtifact import (
     RoadArtifactManifest,
     _read_manifest,
     _write_artifact,
+    compile_road_artifact,
     load_road_network_artifact,
     road_artifact_fingerprint,
 )
@@ -88,7 +89,10 @@ def import_network(options: dict, directory: Path) -> dict:
         road = load_road_network_artifact(source, source_cache_size=1)
     else:
         raise ValueError("Network format must be graphml or compiled")
+    return _store_network(road, manifest, directory.resolve() / "network", kind)
 
+
+def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Path, kind: str) -> dict:
     with road:
         directed = road.graph_is_directed
         csr = road._directed_csr
@@ -120,8 +124,7 @@ def import_network(options: dict, directory: Path) -> dict:
         }
         if kind == "graphml":
             stats["source_edges"] = manifest.audit["source_edges"]
-        output = directory.resolve() / "network"
-        output.mkdir()
+        output.mkdir(parents=True, exist_ok=True)
         _write_artifact(
             output,
             replace(manifest, node_count=len(ids), edge_count=int(csr.nnz),
@@ -132,27 +135,71 @@ def import_network(options: dict, directory: Path) -> dict:
             csr_indices=csr.indices,
             csr_indptr=csr.indptr,
         )
-        arcs = preview_indices(csr.nnz, 1200)
-        starts = np.searchsorted(csr.indptr, arcs, side="right") - 1
-        segments = np.column_stack((coords[starts], coords[csr.indices[arcs]]))
-        return {
-            "path": str(output),
-            "format": kind,
-            "parser": manifest.parser_version,
-            "crs": "EPSG:4326",
-            "routing_cost": "distance_m",
-            "directed": directed,
-            "node_count": len(ids),
-            "edge_count": int(csr.nnz) if directed else (int(csr.nnz) + int(np.count_nonzero(csr.diagonal()))) // 2,
-            "arc_count": int(csr.nnz),
-            "bounds": bounds(coords),
-            "fields": ["node_id", "x", "y", "length_m"],
-            "segments": segments.tolist(),
-            "spatial_preview": coords[preview_indices(len(ids), 200)].tolist(),
-            "preview": [
-                {"node_id": str(node_id), "x": float(x), "y": float(y)}
-                for node_id, (x, y) in zip(ids[:6], coords[:6])
-            ],
-            "warnings": warnings,
-            "stats": stats,
+        return _report(output, kind, manifest, ids, coords, csr, stats, warnings)
+
+
+def _report(output, kind, manifest, ids, coords, csr, stats, warnings) -> dict:
+    arcs = preview_indices(csr.nnz, 1200)
+    starts = np.searchsorted(csr.indptr, arcs, side="right") - 1
+    segments = np.column_stack((coords[starts], coords[csr.indices[arcs]]))
+    return {
+        "path": str(output),
+        "format": kind,
+        "parser": manifest.parser_version,
+        "crs": "EPSG:4326",
+        "routing_cost": "distance_m",
+        "directed": manifest.directed,
+        "node_count": len(ids),
+        "edge_count": int(csr.nnz) if manifest.directed else (int(csr.nnz) + int(np.count_nonzero(csr.diagonal()))) // 2,
+        "arc_count": int(csr.nnz),
+        "bounds": bounds(coords),
+        "fields": ["node_id", "x", "y", "length_m"],
+        "segments": segments.tolist(),
+        "spatial_preview": coords[preview_indices(len(ids), 200)].tolist(),
+        "preview": [
+            {"node_id": str(node_id), "x": float(x), "y": float(y)}
+            for node_id, (x, y) in zip(ids[:6], coords[:6])
+        ],
+        "warnings": warnings,
+        "stats": stats,
+    }
+
+
+def prepare_builtin(item: dict) -> dict:
+    """Expose MPCS preset roads to the external order matcher without changing their routing."""
+    output = Path(item["path"])
+    kind = item["format"]
+    if kind == "Generated":
+        from mpcs.data.Adapters import _synthetic_road_network
+        from mpcs.experiments.Presets import dataset_preset
+
+        road = _synthetic_road_network(dataset_preset("synthetic", output_root=output.parent))
+        manifest = RoadArtifactManifest(
+            fingerprint="synthetic-v1", source_path="synthetic", source_size=0, source_mtime_ns=0,
+            parser_version="synthetic-v1", directed=road.graph_is_directed,
+            node_count=len(road.node_ids), edge_count=road.edge_count, audit={},
+        )
+        return _store_network(road, manifest, output, kind)
+    if kind == "graphml":
+        return import_network({"format": kind, "paths": [item["source_path"]], "crs": item["crs"]}, output.parent)
+
+    manifest = compile_road_artifact(Path(item["source_path"]), output, parser_version=kind)
+    audit = dict(manifest.audit)
+    with load_road_network_artifact(output, source_cache_size=1) as road:
+        # Both native parsers normalize the raw streets to an undirected component.
+        input_edges = (audit["built_edge_count"] if "built_edge_count" in audit else
+                       audit["source_edge_count"] - audit["removed_self_loop_count"] - audit["collapsed_edge_count"])
+        stats = {
+            "audit": audit,
+            "input_nodes": audit["source_node_count"],
+            "input_arcs": 2 * input_edges,
+            "components": audit["component_count"],
+            "isolated_nodes": 0,
+            "isolated_scope": "retained",
+            "excluded_nodes": audit["source_node_count"] - manifest.node_count,
+            "excluded_arcs": 2 * input_edges - manifest.edge_count,
+            "retained_nodes": manifest.node_count,
+            "retained_arcs": manifest.edge_count,
         }
+        return _report(output, kind, manifest, road.node_ids, road._coordinates, road._directed_csr, stats,
+                       ["MPCS uses the largest connected component of the simplified undirected network."])

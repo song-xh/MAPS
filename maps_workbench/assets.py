@@ -8,6 +8,9 @@ from uuid import uuid4
 
 from .storage import database, timestamp
 
+PARCEL_COLUMNS = ["order_id", "start_epoch_s", "end_epoch_s", "origin_lon", "origin_lat",
+                  "destination_lon", "destination_lat", "parcel_type", "fare_amount", "capacity_units"]
+
 
 def initialize(root: Path) -> None:
     with database(root) as db:
@@ -15,55 +18,184 @@ def initialize(root: Path) -> None:
             id TEXT PRIMARY KEY, kind TEXT, name TEXT, version INTEGER,
             registered INTEGER, reuse_key TEXT, created_at TEXT, data TEXT,
             UNIQUE(kind, name, version))""")
+        for kind in ("datasets", "networks"):
+            for item in builtins(kind):
+                # Dataset and network IDs coincide in existing MPCS scenarios.
+                key = f"builtin:{kind}:{item['id']}"
+                folder = root.resolve() / "builtins" / kind / item["id"]
+                if kind == "networks":
+                    item["path"] = str(folder / "network")
+                    files = [Path(item["source_path"])] if item["source_path"] else []
+                else:
+                    files = [Path(item["path"]) / name for name in item["sources"]]
+                stats = [path.stat() for path in files] if item["available"] else []
+                reuse = json.dumps([item, [(s.st_size, s.st_mtime_ns) for s in stats]])
+                db.execute("""INSERT INTO assets VALUES(?,?,?,1,1,?,?,?)
+                              ON CONFLICT(id) DO UPDATE SET data=excluded.data, reuse_key=excluded.reuse_key
+                              WHERE assets.reuse_key != excluded.reuse_key""",
+                           (key, kind, key, reuse, timestamp(), json.dumps(item)))
 
 
 def builtins(kind: str) -> list[dict]:
     if kind not in ("datasets", "networks"):
         return []
+    from mpcs import arguments
     from mpcs.config import DatasetSplit
     from mpcs.experiments.Presets import dataset_preset
+
+    folders = arguments.PROJECT_ROOT / "dataset"
+    if kind == "networks":
+        return [
+            {"id": key, "name": label, "builtin": True, "origin": "builtin", "version": 1,
+             "crs": "EPSG:4326", "available": source is None or source.is_file(),
+             "format": parser, "source_path": str(source) if source else ""}
+            for key, label, parser, source in (
+                ("synthetic", "Synthetic", "Generated", None),
+                ("chengdu", "Chengdu", "legacy-chengdu-v1", arguments.GRAPH_PATH),
+                ("shanghai", "Shanghai", "osm-shanghai-v1",
+                 folders / "LaDe/Shanghai/roadnetwork/osm_shanghai_drive.graphml"),
+                ("new_york", "New York", "graphml",
+                 folders / "NewYork/roadnetwork/new_york_city_drive.graphml"),
+            )
+        ]
 
     results = []
     for key, label in (("synthetic", "Synthetic"), ("chengdu", "Chengdu"),
                        ("shanghai", "Shanghai"), ("shanghai16", "Shanghai 16")):
-        if kind == "networks" and key == "shanghai16":
-            continue
-        cfg = dataset_preset(key, output_root=Path("output"))
         generated = key == "synthetic"
         network = "shanghai" if key == "shanghai16" else key
-        data = {"id": key, "name": label, "builtin": True, "version": 1, "crs": "EPSG:4326"}
-        if kind == "networks":
-            data.update(available=generated or cfg.paths.graph_path.is_file(),
-                        format="Generated" if generated else cfg.dataset.road_parser,
-                        path="" if generated else str(cfg.paths.graph_path))
-        else:
-            splits = ["test"] if key.startswith("shanghai") else ["train", "validation", "test"]
-            defaults = {split: {p: cfg.dataset.source_files_for_platform(p, DatasetSplit(split))[0]
-                                for p in cfg.platform_ids} for split in splits} if not generated else {}
-            files = sorted(p.name for p in cfg.paths.dataset_root.glob("order_*")) if not generated else []
-            data.update(network=network, splits=splits, sources=files, default_sources=defaults,
-                        available=generated or set(defaults["test"].values()).issubset(files),
-                        format="Generated" if generated else "parcel-v2",
-                        platforms=4 if generated else len(cfg.platform_ids),
-                        crs="GCJ-02" if key == "chengdu" else "EPSG:4326",
-                        window_start={"synthetic": "00:00", "chengdu": "08:00"}.get(key, "09:00"),
-                        window_end={"synthetic": "00:01", "chengdu": "09:00"}.get(key, "10:00"))
+        splits = ["test"] if key.startswith("shanghai") else ["train", "validation", "test"]
+        data = {"id": key, "name": label, "builtin": True, "origin": "builtin", "version": 1,
+                "network": network, "splits": splits, "sources": [], "default_sources": {},
+                "path": "", "available": generated, "format": "Generated" if generated else "parcel-v2",
+                "platforms": 16 if key == "shanghai16" else 4,
+                "crs": "GCJ-02" if key == "chengdu" else "EPSG:4326",
+                "window_start": {"synthetic": "00:00", "chengdu": "08:00"}.get(key, "09:00"),
+                "window_end": {"synthetic": "00:01", "chengdu": "09:00"}.get(key, "10:00")}
+        if not generated:
+            try:
+                cfg = dataset_preset(key, output_root=Path("output"))
+            except FileNotFoundError as exc:
+                data["warnings"] = [str(exc)]
+            else:
+                defaults = {split: {p: cfg.dataset.source_files_for_platform(p, DatasetSplit(split))[0]
+                                    for p in cfg.platform_ids} for split in splits}
+                files = sorted(p.name for p in cfg.paths.dataset_root.glob("order_*") if p.is_file())
+                data.update(path=str(cfg.paths.dataset_root.resolve()), sources=files, default_sources=defaults,
+                            available=set(defaults["test"].values()).issubset(files), platforms=len(cfg.platform_ids))
         results.append(data)
     return results
 
 
+def _entry(kind: str, row) -> dict:
+    data = json.loads(row["data"])
+    data.setdefault("origin", "builtin" if data["builtin"] else "user")
+    if kind == "networks" and data["format"] != "Generated":
+        source = Path(data["source_path"]) if data["builtin"] else Path(data["path"]) / "manifest.json"
+        data["available"] = source.is_file()
+    elif kind == "datasets" and data["path"]:
+        data["available"] = data["available"] and Path(data["path"]).exists()
+    return data
+
+
 def list_assets(root: Path, kind: str) -> list[dict]:
     with database(root) as db:
-        entries = db.execute("SELECT data FROM assets WHERE kind=? AND registered=1 ORDER BY rowid DESC",
+        entries = db.execute("""SELECT data FROM assets WHERE kind=? AND registered=1
+                                ORDER BY CASE WHEN id LIKE 'builtin:%' THEN rowid END NULLS LAST, rowid DESC""",
                              (kind,)).fetchall()
-    return builtins(kind) + [json.loads(row["data"]) for row in entries]
+    return [_entry(kind, row) for row in entries]
 
 
 def get_asset(root: Path, kind: str, key: str) -> dict:
-    for item in list_assets(root, kind):
-        if item["id"] == key:
-            return item
+    with database(root) as db:
+        row = db.execute("SELECT data FROM assets WHERE kind=? AND registered=1 AND id IN (?,?)",
+                         (kind, key, f"builtin:{kind}:{key}")).fetchone()
+    if row:
+        return _entry(kind, row)
     raise ValueError(f"Unknown {kind} asset: {key}")
+
+
+def read_parcel_day(path: Path):
+    """Read a headerless MPCS parcel-v2 day as an Arrow table, retaining text order IDs."""
+    import pyarrow as pa
+    import pyarrow.csv as csv
+
+    return csv.read_csv(
+        path,
+        read_options=csv.ReadOptions(column_names=PARCEL_COLUMNS),
+        convert_options=csv.ConvertOptions(column_types={"order_id": pa.string(), "parcel_type": pa.int8()}),
+    )
+
+
+def _preset_orders(item: dict) -> dict:
+    """Summarize pre-labelled parcel-v2 files before scenario windowing and sampling."""
+    if item["id"] == "synthetic":
+        return {"days": [], "stats": {}, "preview": [], "spatial_preview": []}
+    import numpy as np
+
+    from mpcs.core.Domain import GeoPoint
+    from mpcs.core.TaskUtils import _gcj02_to_wgs84
+    from .roads import preview_indices
+
+    days, points, samples = [], [], []
+    for source in item["sources"]:
+        table = read_parcel_day(Path(item["path"]) / source)
+        tags = table["parcel_type"].to_numpy()
+        pickup, dropoff = int(np.count_nonzero(tags == 0)), int(np.count_nonzero(tags == 1))
+        days.append(dict(date=source, raw_rows=len(table), valid_rows=pickup + dropoff,
+                         pickup=pickup, dropoff=dropoff))
+        samples.extend(table.slice(0, 6 - len(samples)).to_pylist())
+        indexes = preview_indices(len(table), max(1, 400 // len(item["sources"])))
+        for row in table.take(indexes).to_pylist():
+            location = "origin" if row["parcel_type"] == 0 else "destination"
+            point = GeoPoint(longitude_deg=row[f"{location}_lon"], latitude_deg=row[f"{location}_lat"])
+            if item["crs"] == "GCJ-02":
+                point = _gcj02_to_wgs84(point)
+            points.append([point.longitude_deg, point.latitude_deg])
+    stats = {field: sum(day[field] for day in days) for field in ("raw_rows", "valid_rows", "pickup", "dropoff")}
+    return {**stats, "stats": stats, "days": days, "fields": PARCEL_COLUMNS, "preview": samples,
+            "spatial_preview": points, "normalized_crs": "EPSG:4326", "timezone": "Asia/Shanghai"}
+
+
+def _detail(root: Path, kind: str, key: str) -> dict:
+    item = get_asset(root, kind, key)
+    if not item["available"]:
+        raise FileNotFoundError(f"{item['name']} is unavailable. Check the local source files.")
+    if not item["builtin"]:
+        return item
+    from mpcs.core.BuildLock import ExclusiveBuildLock
+
+    report = root / "builtins" / kind / key / "quality.json"
+    with ExclusiveBuildLock(report):
+        item = get_asset(root, kind, key)
+        if "stats" in item and report.is_file() and (
+            kind == "datasets" or (Path(item["path"]) / "manifest.json").is_file()
+        ):
+            return json.loads(report.read_text(encoding="utf-8"))
+        from .roads import prepare_builtin
+
+        data = {**item, **(prepare_builtin(item) if kind == "networks" else _preset_orders(item))}
+        report.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        summary = {k: v for k, v in data.items() if k not in ("segments", "spatial_preview", "preview")}
+        with database(root) as db:
+            db.execute("UPDATE assets SET data=? WHERE id=?", (json.dumps(summary), f"builtin:{kind}:{key}"))
+        return data
+
+
+def network_detail(root: Path, key: str) -> dict:
+    return _detail(root, "networks", key)
+
+
+def dataset_detail(root: Path, key: str) -> dict:
+    return _detail(root, "datasets", key)
+
+
+def quality_file(root: Path, key: str, kind: str | None = None) -> Path:
+    if kind in ("datasets", "networks"):
+        detail = network_detail if kind == "networks" else dataset_detail
+        if detail(root, key)["builtin"]:
+            return root / "builtins" / kind / key / "quality.json"
+    return root / "assets" / key / "quality.json"
 
 
 def register(root: Path, kind: str, name: str, data: dict, *, key=None,
@@ -74,7 +206,7 @@ def register(root: Path, kind: str, name: str, data: dict, *, key=None,
         version = db.execute("SELECT COALESCE(MAX(version),0)+1 FROM assets WHERE kind=? AND name=?",
                              (kind, name)).fetchone()[0]
         asset = {**data, "name": name, "version": version, "id": key, "created_at": timestamp(),
-                 "available": True, "builtin": False}
+                 "available": True, "builtin": False, "origin": "user"}
         db.execute("INSERT INTO assets VALUES(?,?,?,?,?,?,?,?)",
                    (key, kind, name, version, int(not preview), reuse_key, asset["created_at"], json.dumps(asset)))
     return asset
@@ -106,9 +238,7 @@ def preview_asset(root: Path, kind: str, options: dict) -> dict:
     name = options.get("name", "").strip() or paths[0].stem
     options = {**options, "paths": list(map(str, paths))}
     if kind == "datasets":
-        network = get_asset(root, "networks", options.get("network"))
-        if not network.get("path") or network["builtin"]:
-            raise ValueError("Select an imported network for map matching.")
+        network = network_detail(root, options.get("network"))
         options["network_path"] = network["path"]
     elif kind != "networks":
         raise ValueError("Expected datasets or networks")
@@ -140,7 +270,8 @@ def preview_asset(root: Path, kind: str, options: dict) -> dict:
 
 def confirm(root: Path, key: str) -> dict:
     with database(root) as db:
-        row = db.execute("SELECT data FROM assets WHERE id=? AND kind IN ('datasets','networks')", (key,)).fetchone()
+        row = db.execute("SELECT data FROM assets WHERE id=? AND id NOT LIKE 'builtin:%' "
+                         "AND kind IN ('datasets','networks')", (key,)).fetchone()
         if row is None:
             raise ValueError("Preview not found")
         data = json.loads(row["data"])
@@ -154,21 +285,24 @@ def _remove_outputs(root: Path, keys: list[str]) -> None:
     for key in keys:
         directory = root / "assets" / key
         if directory.is_dir():
-            shutil.rmtree(directory)
+            try:
+                shutil.rmtree(directory)
+            except OSError as exc:
+                raise ValueError(f"Cannot remove {directory}. Close open files and retry. {exc}") from exc
 
 
 def discard_preview(root: Path, key: str) -> bool:
     with database(root) as db:
         deleted = db.execute("DELETE FROM assets WHERE id=? AND registered=0", (key,)).rowcount
-    if deleted:
-        _remove_outputs(root, [key])
+        if deleted:
+            _remove_outputs(root, [key])
     return bool(deleted)
 
 
 def remove(root: Path, key: str, referenced: bool) -> None:
     with database(root) as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT kind FROM assets WHERE id=?", (key,)).fetchone()
+        row = db.execute("SELECT kind FROM assets WHERE id=? AND id NOT LIKE 'builtin:%'", (key,)).fetchone()
         if row is None:
             raise ValueError("Only local imports can be removed.")
         linked = db.execute("SELECT id,registered FROM assets WHERE json_extract(data, '$.network')=?",
@@ -177,4 +311,4 @@ def remove(root: Path, key: str, referenced: bool) -> None:
             raise ValueError("This version is referenced by a dataset or an experiment.")
         keys = [key, *(item["id"] for item in linked)]
         db.executemany("DELETE FROM assets WHERE id=?", ((item,) for item in keys))
-    _remove_outputs(root, keys)
+        _remove_outputs(root, keys)
