@@ -13,6 +13,12 @@ from playwright.sync_api import expect, sync_playwright
 
 def check(page, url, run):
     page.goto(url + "#runs/" + run + "/analysis")
+    # P1 #01 arrives two seconds after B14 opens. It is visible at the end of that batch.
+    page.get_by_label("Trace a cell").select_option(index=1)
+    page.locator(".an-drill").last.locator("button").first.click()
+    expect(page.locator(".sim-map")).to_contain_text("P1 #01")
+    expect(page.locator(".sim-method")).to_contain_text("Batch 14")
+    page.go_back()
     selector = page.locator(".an-filter select")
     for index, value in enumerate(("P1", "32600", "33220")):
         selector.nth(index).select_option(value)

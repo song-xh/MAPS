@@ -828,7 +828,7 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
           {location && cell.isFetching && <Loading text="Loading…" />}
           {location && cell.error && <ErrorNotice error={cell.error}/>}
           {location && cell.data?.orders.map((o: Dict) => <button key={o.parcel_id} title={o.parcel_id}
-            onClick={() => openBatch(run.id, o.batch, o.parcel_id, 1, d.bins.find((v: Dict) =>
+            onClick={() => openBatch(run.id, o.batch, o.parcel_id, 4, d.bins.find((v: Dict) =>
               v.x === location.value[0] && v.y === location.value[1])?.bounds)}>
             {o.label} · B{o.batch} · {clock(o.arrival_s)} <ArrowUpRight size={12}/>
           </button>)}
