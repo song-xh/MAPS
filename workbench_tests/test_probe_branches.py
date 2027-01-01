@@ -59,6 +59,12 @@ def test_public_branch_matches_the_isolated_batch_and_is_recycled(tmp_path, monk
     assert row["by_platform"] == pytest.approx({"P1": 19.4, "P2": 6, "P3": 0, "P4": -10.5})
     assert row["gap"] == pytest.approx(14.9)
     assert row["draw_changes"]
+    query = api + "/trajectory/compare"
+    isolated, = client.get(query, params={"kind": "window", "branch": result["id"]}).raise_for_status().json()["queries"]
+    assert isolated["matched"] and isolated["answer"][key]["profit"] == pytest.approx(284.85)
+    assert set(isolated["answer"]) == {key}
+    assert client.get(query, params={"kind": "platform_gap", "branch": result["id"]}).status_code == 422
+    assert client.get(query, params={"kind": "window", "branch": result["id"], "start_s": 9999}).status_code == 422
     parcel = next(pid for pid, name in result["labels"].items() if name == "P1 · #04")
     assert row["reference"]["decisions"][parcel] == "RELEASE"
     assert row["branch"]["decisions"][parcel] == "LOCAL"

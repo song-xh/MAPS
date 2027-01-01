@@ -5,17 +5,45 @@ from math import fsum, isclose
 from time import perf_counter
 
 from . import frame_index as index
-from . import replay
+from . import replay, study
 from .analysis_facts import COMPONENTS
 from .profit_facts import ledger
 from .trajectory import Trajectory, _statistics
 
 KINDS = ("first", "parcel", "assignment", "window")
+EXTENDED = KINDS + ("change", "courier", "chain", "handoff", "platform_gap")
 
 
 def _first(root, experiment, selected, scan):
-    comparison = Trajectory(root, selected, scan, experiment)
+    # Align complete ten-frame blocks only on matching physical clocks. City archives use their own timeline.
+    clocks = {(r["settings"].get("window_start"), r["settings"].get("step_size_s")) for r in selected}
+    aligned = len(clocks) == 1 and not any(r.get("preset") for r in selected)
+    comparison = Trajectory(root, selected, scan, experiment, initial_only=aligned)
+    if aligned:
+        records = {m["id"]: r for m, r in zip(comparison.methods, comparison.records)}
+        seconds = {s for record in comparison.records for s in record.batches}
+        for i in range(1, max(map(index.block_count, selected), default=0)):
+            if any(comparison._summary(s)["divergences"] for s in sorted(seconds)):
+                break
+            seconds = set()
+            for run in selected:
+                if i >= index.block_count(run):
+                    continue
+                record = records[run["id"]]
+                rows, _ = index._partition(root, run, i, comparison.stats, scan)
+                if not rows:
+                    record.missing.append(i)
+                    comparison.diagnostics.append(f'{run["algorithm"]}: replay blocks unavailable [{i}]')
+                for row in rows:
+                    record.add(row)
+                    seconds.add(row["decision_time_s"])
+                    record.last = row["decision_time_s"]
     data = comparison.navigation()
+    if data["first"]:
+        second = data["first"]["decision_time_s"]
+        data["timeline"] = [row for row in data["timeline"] if row["decision_time_s"] <= second]
+    if any(record.missing for record in comparison.records):
+        data["reason"] = "Missing blocks. The earliest observed difference may not be the first."
     # Equal action counts alone could hide swapped decisions.
     for moment in data["timeline"]:
         second = moment["decision_time_s"]
@@ -179,6 +207,7 @@ def _indexed_postings(root, run, stats, start, end, missing):
             stats["build_ms"] += (perf_counter() - started) * 1000
         else:
             stats["partitions_decoded"] += 1
+            stats[(key, i, "ledger")] += 1
         yield from postings
 
 
@@ -208,14 +237,100 @@ def _window(root, run, stats, scan, start, end, platform, missing, diagnostics):
             "unattributed": fsum(row["unattributed"] for row in entries), "entries": entries}
 
 
-def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None, end_s=None, platform=""):
+def _contributions(window, platform):
+    orders = defaultdict(list)
+    unmatched = []
+    for row in window["entries"]:
+        if row["platform"] != platform:
+            continue
+        unmatched.append(row["unattributed"])
+        for pid, component, amount in row["orders"]:
+            orders[pid].append({"amount": amount, "component": component, "batch": row["batch"],
+                                "decision_time_s": row["time_s"]})
+    return orders, fsum(unmatched)
+
+
+def _gap(selected, windows, baseline, diagnostics):
+    """Order contributions and platform contributions are two views of the same recorded OP."""
+    result = {}
+    if baseline and baseline not in windows:
+        raise ValueError("Select a reference run from this comparison.")
+    for run in selected:
+        key = run["id"]
+        compatible = [r for r in selected if study.group_id(run) == study.group_id(r) and windows[r["id"]]]
+        peer = next(r for r in selected if r["id"] == baseline) if baseline else next(iter(compatible), run)
+        source = peer["id"]
+        if source == key:
+            continue
+        left, right = windows[source], windows[key]
+        if not left or not right:
+            continue
+        if (left["start_s"], left["end_s"]) != (right["start_s"], right["end_s"]):
+            diagnostics.append("Different cutoffs. Choose a common ledger window.")
+            continue
+        platforms = {}
+        for p in sorted(left["platforms"].keys() & right["platforms"].keys()):
+            a, b = left["platforms"][p], right["platforms"][p]
+            prior, x = _contributions(left, p)
+            new, y = _contributions(right, p)
+            orders = []
+            for pid in sorted(prior.keys() | new.keys()):
+                delta = fsum(v["amount"] for v in new[pid]) - fsum(v["amount"] for v in prior[pid])
+                orders.append({"parcel_id": pid, "gap": delta, "base": prior[pid], "target": new[pid]})
+            orders.sort(key=lambda o: -abs(o["gap"]))
+            residual = (b - a) - fsum([y - x, *(o["gap"] for o in orders)])
+            platforms[p] = {"base": a, "target": b, "gap": b - a, "orders": orders,
+                            "unattributed_gap": y - x, "residual": residual}
+        result[key] = {"baseline": source, "platforms": platforms,
+                       "gap": fsum(v["gap"] for v in platforms.values()),
+                       "same_group": study.group_id(run) == study.group_id(peer)}
+    if not result:
+        diagnostics.append("No pair has a common ledger. Select a reference and completed methods.")
+    return result
+
+
+def _branch_window(root, reference, branch, scan, stats, start, end, platform):
+    from .probe_branches import _directory, branch_frames, load_branch
+
+    folder = _directory(root, reference, branch)
+    stats["bytes_read"] += (folder / "status.json").stat().st_size
+    if scan:
+        stats["bytes_read"] += (folder / "frames.jsonl.gz").stat().st_size
+        stats["blocks_read"] += 1
+        rows = ((frame["batch"], frame["decision_time_s"],
+                 {e["platform_id"]: e["delta_profit"] for e in frame["events"]
+                  if e["type"] == "ledger_delta" and e["platform_id"] in frame["record"]["profit_by_platform"]})
+                for frame in branch_frames(root, reference, branch))
+    else:
+        data = load_branch(root, reference, branch)
+        if data["status"] != "succeeded":
+            raise ValueError("Select a completed branch.")
+        stats["index_read_bytes"] += (folder / "result.json").stat().st_size
+        rows = ((row["batch"], row["decision_time_s"], row["branch"]["by_platform"]) for row in data["timeline"])
+    entries = [{"batch": batch, "time_s": s, "platform": p, "profit": v}
+               for batch, s, amounts in rows if (start is None or s >= start) and (end is None or s < end)
+               for p, v in sorted(amounts.items()) if not platform or platform == p]
+    if not entries:
+        raise ValueError("No branch ledger in this selection. Choose overlapping decision times.")
+    return {reference: {"branch": branch, "entries": entries, "profit": fsum(r["profit"] for r in entries)}}
+
+
+def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None, end_s=None, platform="",
+            courier=None, baseline=None, branch=None, reference=None):
+    if kind in ("change", "courier", "chain", "handoff"):
+        from . import query_decisions
+        return query_decisions.measure(root, experiment, selected, kind, scan, parcel=parcel, courier=courier,
+                                       start_s=start_s, end_s=end_s, platform=platform)
     if kind == "first":
         return _first(root, experiment, selected, scan)
     start, stats = perf_counter(), Counter()
+    if branch:
+        answer = _branch_window(root, reference or selected[0]["id"], branch, scan, stats, start_s, end_s, platform)
+        return answer, [], _statistics(start, stats, scan)
     answer, diagnostics = {}, []
     for run in selected:
         missing, notes = [], []
-        if kind == "window":
+        if kind in ("window", "platform_gap"):
             result = _window(root, run, stats, scan, start_s, end_s, platform, missing, notes)
         else:
             result = _parcel(root, run, parcel, stats, scan, kind == "assignment", missing)
@@ -225,25 +340,32 @@ def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None
             notes.append(f"replay blocks unavailable {missing}")
         diagnostics.extend(f'{run["algorithm"]}: {message}' for message in notes)
         answer[run["id"]] = result
+    if kind == "platform_gap":
+        answer = _gap(selected, answer, baseline, diagnostics)
     return answer, diagnostics, _statistics(start, stats, scan)
 
 
-def compare_queries(root, experiment, selected, *, parcel=None, start_s=None, end_s=None, platform="", kinds=KINDS):
+def compare_queries(root, experiment, selected, *, parcel=None, start_s=None, end_s=None, platform="", kinds=KINDS,
+                    courier=None, baseline=None, branch=None, reference=None):
     """Bind all three reads to the same attempts and published frame counts."""
     queries = []
     for kind in kinds:
-        if kind not in KINDS:
+        if kind not in EXTENDED:
             raise ValueError("Unknown evidence query")
-        if kind in ("parcel", "assignment") and not parcel:
+        if kind == "courier" and not courier and len(kinds) > 1:
             continue
-        options = {"parcel": parcel, "start_s": start_s, "end_s": end_s, "platform": platform}
+        if kind in ("parcel", "assignment", "chain") and not parcel:
+            continue
+        options = {"parcel": parcel, "start_s": start_s, "end_s": end_s, "platform": platform,
+                   "courier": courier, "baseline": baseline, "branch": branch, "reference": reference}
         scan, index_read, repeat = [measure(root, experiment, selected, kind, raw, **options)
                                     for raw in (True, False, False)]
         answer = scan[0]
         matched = answer == index_read[0] == repeat[0]
         diagnostics = list(dict.fromkeys(message for read in (scan, index_read, repeat) for message in read[1]))
         query = {"kind": kind, "matched": matched, "diagnostics": diagnostics, "answer": answer,
-                 "scan": scan[2], "index": index_read[2], "reuse": repeat[2]}
+                 "scan": scan[2], "index": index_read[2], "reuse": repeat[2],
+                 "same_diagnostics": scan[1] == index_read[1] == repeat[1]}
         if not matched:
             query.update(index_answer=index_read[0], reuse_answer=repeat[0])
         if kind == "first":

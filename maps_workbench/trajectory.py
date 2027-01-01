@@ -74,16 +74,17 @@ def _location(record, pid, second):
 
 def _statistics(start, stats, scan):
     counts = {k: stats[k] for k in ("blocks_read", "partitions_decoded", "index_read_bytes", "index_bytes", "built_blocks",
-                                    "write_bytes", "tail_frames", "build_ms")}
+                                    "write_bytes", "tail_frames", "build_ms", "directory_checks", "decoded_parts")}
     return {
-        **counts, "source": "scan" if scan else "index", "query_ms": (perf_counter() - start) * 1000,
+        **counts, "blocks": [{"run_id": k[0], "block": k[1], "source": k[2]} for k in stats if isinstance(k, tuple)],
+        "source": "scan" if scan else "index", "query_ms": (perf_counter() - start) * 1000,
         "replay_bytes": stats["bytes_read"], "bytes_read": stats["bytes_read"] + stats["index_read_bytes"],
     }
 
 
 class Trajectory:
     def __init__(self, root, selected, scan, experiment=None, *, at=None, trace=True, parcel=None,
-                 pair=None, differences=False):
+                 pair=None, differences=False, initial_only=False):
         self.start = perf_counter()
         self.stats = Counter()
         self.scan = scan
@@ -95,7 +96,7 @@ class Trajectory:
         self.compare = _comparison_ids(selected, pair)
         self.details = {}
         self.provisional = any(r["status"] in ("queued", "running") for r in selected)
-        records = [read_run(root, r, self.stats, scan, at=at, trace=trace, parcel=parcel) for r in selected]
+        records = [read_run(root, r, self.stats, scan, at=at, trace=trace, parcel=parcel, initial_only=initial_only) for r in selected]
         self.diagnostics = study.input_differences(root, selected, records)
         by_method = {study.method_id(run): (run, record) for run, record in zip(selected, records)}
         design = experiment or {"runs": selected}
@@ -356,14 +357,18 @@ def courier(key: str, vehicle_id: str, seed: int | None = None, pins: str | None
 @router.get("/runs/{key}/trajectory/compare")
 def compare(key: str, seed: int | None = None, pins: str | None = None, view: str | None = None,
             parcel: str | None = None, start_s: int | None = None, end_s: int | None = None,
-            platform: str = "", kind: str | None = None):
-    from .query_evidence import KINDS, compare_queries
+            platform: str = "", kind: str | None = None, courier: str | None = None,
+            baseline: str | None = None, branch: str | None = None):
+    from .query_evidence import KINDS, EXTENDED, compare_queries
 
     root, experiment, selected = _selection(key, seed, pins, view)
-    if kind in ("parcel", "assignment") and not parcel:
+    if branch and kind != "window":
+        raise ValueError("A branch must be selected explicitly for the window query.")
+    if kind in ("parcel", "assignment", "chain") and not parcel:
         raise ValueError("Select a parcel to compare its evidence.")
     return compare_queries(root, experiment, selected, parcel=parcel, start_s=start_s, end_s=end_s,
-                           platform=platform, kinds=(kind,) if kind else KINDS)
+                           platform=platform, courier=courier, baseline=baseline, branch=branch, reference=key,
+                           kinds=EXTENDED if kind == "all" else (kind,) if kind else KINDS)
 
 
 @router.get("/runs/{key}/trajectory/batch")

@@ -118,6 +118,7 @@ def _stored(source, part, stats):
         stats["index_read_bytes"] += len(data)
         _remember(part, modified, data)
     stats["index_bytes"] += len(data)
+    stats["decoded_parts"] += 1
     return json.loads(gzip.decompress(data))
 
 
@@ -148,6 +149,7 @@ def read_catalog(root, key, stats=None, scan=False):
 
 def _raw(root, run, index, stats):
     stats["blocks_read"] += 1
+    stats[(run["id"], index, "replay")] += 1
     path = replay.chunk_path(root, run["id"], index)
     if path != replay.LATEST:
         stats["bytes_read"] += path.stat().st_size
@@ -166,6 +168,7 @@ def _partition(root, run, index, stats, scan):
         rows = _stored(source, directory / "index" / f"part-{index:04d}.json.gz", stats)
         if rows is not None:
             stats["partitions_decoded"] += 1
+            stats[(key, index, "partition")] += 1
             return rows[:size], []
     start = perf_counter()
     raw = _raw(root, run, index, stats)
@@ -185,7 +188,8 @@ def block_count(run):
     return (run["frames"] + CHUNK_FRAMES - 1) // CHUNK_FRAMES
 
 
-def _sources(root, run, missing):
+def _sources(root, run, missing, stats):
+    stats["directory_checks"] += block_count(run)
     stamps = []
     for index in range(block_count(run)):
         source = replay.chunk_path(root, run["id"], index)
@@ -202,7 +206,7 @@ def _sources(root, run, missing):
 def locate(root, run, stats, missing, *, parcel=None, assignment=None, settlement=False):
     """One run-local directory for sealed blocks. Always examine the published tail."""
     key = run["id"]
-    stamps = _sources(root, run, missing)
+    stamps = _sources(root, run, missing, stats)
     tail = run["frames"] % CHUNK_FRAMES and run["status"] in ("queued", "running")
     if tail:
         stamps.pop()
@@ -297,7 +301,7 @@ def read_run(root: Path, run: dict, stats=None, scan=False, *, initial_only=Fals
         if trace:
             needed.update(locate(root, run, stats, result.missing, parcel=parcel))
         else:
-            _sources(root, run, result.missing)
+            _sources(root, run, result.missing, stats)
         if run["id"].startswith("preset:"):
             timeline = replay.timeline(root, run["id"])[:run["frames"]]
             if timeline:

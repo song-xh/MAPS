@@ -81,3 +81,26 @@ def test_point_read_and_independent_window_scan(pair):
     mismatch, = client.get(query).json()["queries"]
     assert not mismatch["matched"] and mismatch["diagnostics"]
     assert mismatch["answer"][keys[0]]["profit"] == pytest.approx(mismatch["index_answer"][keys[0]]["profit"] + 1)
+
+
+def test_nine_questions_keep_references_and_reconcile_by_order(pair):
+    client, url, keys, folder = pair
+    events = [json.loads(row) for row in (folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assignment = next(e for e in events if e["type"] == "assignment")
+    options = {"kind": "all", "parcel": assignment["parcel_id"], "courier": assignment["vehicle_id"],
+               "baseline": keys[1], "platform": "P1"}
+    queries = client.get(url + "/compare", params=options).raise_for_status().json()["queries"]
+    assert len(queries) == 9 and all(q["matched"] and q["same_diagnostics"] for q in queries)
+    diff = queries[-1]["answer"][keys[0]]
+    assert diff["baseline"] == keys[1]
+    p = diff["platforms"]["P1"]
+    assert p["target"] == pytest.approx(sum(e["delta_profit"] for e in events
+                                            if e["type"] == "ledger_delta" and e["platform_id"] == "P1"))
+    assert diff["gap"] == pytest.approx(sum(r["gap"] for r in p["orders"]) + p["unattributed_gap"])
+    assert abs(p["residual"]) < 1e-9
+    first = queries[0]
+    assert first["answer"]["first"] == client.get(url).json()["first"]
+    assert first["scan"]["blocks_read"] == 2 * ((first["answer"]["frames"] + 9) // 10)
+    (folder / "frames-0000.json.gz").unlink()
+    incomplete, = client.get(url + "/compare?kind=first").raise_for_status().json()["queries"]
+    assert incomplete["matched"] and "Missing blocks" in incomplete["answer"]["reason"]

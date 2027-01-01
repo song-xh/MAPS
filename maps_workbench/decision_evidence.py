@@ -159,6 +159,7 @@ def blocks(root, run, stats, scan=False, missing=None, indices=None):
                 stats["build_ms"] += (perf_counter() - started) * 1000
         else:
             stats["partitions_decoded"] += 1
+            stats[(key, index, "decision")] += 1
         yield index, rows[:count]
 
 
