@@ -38,8 +38,8 @@ def _absence(method, record, second):
     return "ended" if status == "succeeded" else status
 
 
-def _method(run, record, attempts, baselines):
-    group = study.group_id(run)
+def _method(run, record, experiment, baselines):
+    group = study.group_id(run, experiment)
     method = study.method_id(run)
     condition = run["settings"].get("variant_id")
     coverage = "none"
@@ -54,7 +54,7 @@ def _method(run, record, attempts, baselines):
         "group": group, "mechanism": study.group_key(run)[2], "future_orders": study.future_orders(run),
         "baseline": "baseline" if condition else baselines.setdefault(group, method),
         "history": [{k: r[k] for k in ("id", "status", "message", "frames")}
-                    for r in attempts if study.method_id(r) == method and r["seed"] == run["seed"]],
+                    for r in experiment["runs"] if study.method_id(r) == method and r["seed"] == run["seed"]],
     }
 
 
@@ -116,7 +116,7 @@ class Trajectory:
                 self.records.append(RunIndex())
                 continue
             run, record = by_method[name]
-            self.methods.append(_method(run, record, design["runs"], baselines))
+            self.methods.append(_method(run, record, design, baselines))
             self.records.append(record)
             if differences and run["id"] in self.compare:
                 indices = None

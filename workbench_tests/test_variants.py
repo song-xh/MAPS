@@ -69,6 +69,12 @@ def test_variants_remain_distinct_in_replay_repeat_and_saved_evidence(root):
     saved = client.post("/api/experiments/" + experiment["id"] + "/views",
                         json={"run_id": key, "tab": "contrasts", "title": "One change per run"}).raise_for_status()
     assert len(saved.json()["run_ids"]) == 4
+    comparison = client.get(path + "/trajectory/compare", params={
+        "view": saved.json()["id"], "kind": "platform_gap", "end_s": 60,
+    }).raise_for_status().json()
+    query, = comparison["queries"]
+    assert query["matched"] and query["answer"][key]["baseline"] == experiment["runs"][0]["id"]
+    assert experiment["runs"][3]["id"] not in query["answer"]
     for group in client.get(path + "/analysis").raise_for_status().json()["comparison"]:
         assert len(group["methods"]) == 1
     ledger = client.get(path + "/profit", params={"filters": '{"divergent":true}'}).raise_for_status().json()

@@ -148,7 +148,8 @@ function Headline({ data, group, update, state }: Section) {
         <div>
           <h3>{paymentName(group.mechanism)}</h3>
           <p>
-            {t(modes[group.mode])} {group.owner} {t('· Seed')} {data.seed} · {t(group.future_orders ? 'Future orders' : 'Current orders')} ·{' '}
+            {t(modes[group.mode])} {group.owner} {t('· Seed')} {data.seed} ·{' '}
+            {t(group.future_orders == null ? 'Mixed order access' : group.future_orders ? 'Future orders' : 'Current orders')} ·{' '}
             {data.restricted ? t('Linked credits') : t('Ledger OP')}
           </p>
         </div>

@@ -238,7 +238,7 @@ def measure(root, experiment, selected, kind, scan, *, parcel=None, courier=None
         catalog = _shared_catalog(root, selected, stats, scan, notes)
         if len(selected) < 2:
             notes.append("Comparison requires at least two runs.")
-        if len({study.group_id(run) for run in selected}) > 1:
+        if len({study.group_id(run, experiment) for run in selected}) > 1:
             notes.append("Descriptive comparison across evaluation groups.")
         if kind == "change":
             answer = _first_change(streams, catalog, parcel)

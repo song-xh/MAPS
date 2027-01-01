@@ -168,3 +168,11 @@ def test_shared_seeds_and_independent_mechanisms():
     assert observed["seeds"] == [1, 2] and not observed["future_orders"]
     assert future["future_orders"] and future["baseline"] == "ramcom"
     assert future["methods"][1]["differences"]["profit"]["mean"] == -2
+
+    saved = {"legacy_scope": True, "profit": {"baselines": {paper["key"]: "impgta"}}}
+    mixed, = analysis.comparison({"view": saved, "runs": [
+        sample("greedy", 1, 3), sample("impgta", 1, 7),
+    ]})
+    assert mixed["baseline"] == "impgta" and mixed["seeds"] == [1]
+    assert mixed["methods"][0]["differences"]["profit"]["mean"] == -4
+    assert mixed["future_orders"] is None and "Mixed order access" in analysis._comparison_html(mixed)

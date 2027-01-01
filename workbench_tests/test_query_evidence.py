@@ -109,7 +109,7 @@ def test_nine_questions_keep_references_and_reconcile_by_order(pair):
 def test_platform_gap_uses_the_current_group_baseline_before_the_saved_one(pair, tmp_path):
     client, url, keys, _ = pair
     run = runs.get_run(tmp_path, keys[0])
-    group = study.group_id(run)
+    group = study.group_id(run, {})
     saved = study.save_view(run["experiment_id"], study.ViewRequest(
         title="Compare to MRA", run_id=keys[0], profit={"baselines": {group: "mra"}},
     ))

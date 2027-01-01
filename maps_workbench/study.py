@@ -31,8 +31,10 @@ def future_orders(run):
     return run["settings"].get("future_orders", run["algorithm"] in algorithms.FUTURE_ORDER_METHODS)
 
 
-def group_id(run):
+def group_id(run, experiment):
     key = "|".join(field or "" for field in group_key(run))
+    if experiment.get("view", {}).get("legacy_scope"):
+        return key
     return key + ("|future" if future_orders(run) else "")
 
 
@@ -41,7 +43,7 @@ def baselines(experiment, selected, requested=None):
     saved = experiment.get("view", {}).get("profit", {}).get("baselines", {})
     groups = {}
     for run in selected:
-        groups.setdefault(group_id(run), []).append(run["algorithm"])
+        groups.setdefault(group_id(run, experiment), []).append(run["algorithm"])
     result = {}
     for key, methods in groups.items():
         choice = (requested or {}).get(key)
@@ -183,7 +185,7 @@ def _read_view(root, db, row, exp):
         "created_at": row["created_at"],
         "experiment_id": exp["id"],
         **contents,
-        "legacy_scope": "scope" not in contents,
+        "legacy_scope": "scope" not in contents or contents.get("legacy_scope", False),
         "scope": investigation_scope(contents),
         "missing_runs": [key for key in contents["run_ids"] if key not in visible],
         "missing_probes": [ref["probe_id"] for ref in references if not probe_pair.probe_path(root, db, **ref)],
@@ -268,6 +270,8 @@ def save_view(key: str, body: ViewRequest):
         exp["runs"] = [r for r in exp["runs"] if r["id"] in cited]
     pins = {**body.scope.get("pins", {}), **body.pins, method_id(current): current["id"]}
     contents = body.model_dump(exclude={"view", "pins", "probe"})
+    if exp.get("view", {}).get("legacy_scope"):
+        contents["legacy_scope"] = True
     if body.tab == "probe" and (not body.probe or body.probe.references[0].run_id != body.run_id):
         raise ValueError("Select two probes with the displayed run as the first reference.")
     if body.probe:

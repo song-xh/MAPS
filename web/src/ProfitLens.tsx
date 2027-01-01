@@ -4,7 +4,7 @@ import { t } from './i18n'
 import { BatchOverview } from './BatchOverview'
 import './investigation.css'
 
-type Method = { algorithm: string; scope: Dict; group: Dict }
+type Method = { algorithm: string; scope: Dict; group: Dict; future_orders: boolean }
 type Props = {
   data: Dict
   state: Dict
@@ -20,7 +20,7 @@ const amount = (n: number | null) => n == null ? '—' : n.toFixed(4)
 function pairs(data: Dict): Method[] {
   return data.groups.flatMap((group: Dict) => group.methods
     .filter((m: Dict) => m.scope)
-    .map((m: Dict) => ({ algorithm: m.algorithm, scope: m.scope, group })))
+    .map((m: Dict) => ({ algorithm: m.algorithm, scope: m.scope, group, future_orders: m.future_orders })))
 }
 
 export function selectedPair(data: Dict, state: Dict) {
@@ -105,7 +105,7 @@ export function ProfitLens({ data, state, update, inspect, clock, pending }: Pro
           <div className="lens-amount"><small>Δ OP</small><b>{gap == null ? '—' : signed(gap)}</b></div>
         </div>
         {!strict && <p className="lens-reason">{[base, target].map(m => [
-          label(m.algorithm), paymentName(m.group.mechanism), t(m.group.future_orders ? 'Future orders' : 'Current orders'),
+          label(m.algorithm), paymentName(m.group.mechanism), t(m.future_orders ? 'Future orders' : 'Current orders'),
         ].join(' · ')).join(' / ')} · {t('Excluded from paired estimates')}</p>}
         {complete && !data.restricted ? (
           <BatchOverview frames={frames} clock={clock} gap={{ label: title, batch: state.focus?.batch, inspect: inspectBatch }}

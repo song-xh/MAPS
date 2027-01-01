@@ -250,18 +250,19 @@ def _contributions(window, platform):
     return orders, fsum(unmatched)
 
 
-def _gap(selected, windows, baseline, diagnostics, baselines):
+def _gap(experiment, selected, windows, baseline, diagnostics, baselines):
     """Order contributions and platform contributions are two views of the same recorded OP."""
     result = {}
     if baseline and baseline not in windows:
         raise ValueError("Select a reference run from this comparison.")
+    groups = {r["id"]: study.group_id(r, experiment) for r in selected}
     for run in selected:
         key = run["id"]
-        compatible = [r for r in selected if study.group_id(run) == study.group_id(r) and windows[r["id"]]]
+        compatible = [r for r in selected if groups[key] == groups[r["id"]] and windows[r["id"]]]
+        ref = "baseline" if run["settings"].get("variant_id") else baselines.get(groups[key])
         if baseline:
             peer = next(r for r in selected if r["id"] == baseline)
-        elif baselines.get(study.group_id(run)):
-            ref = baselines[study.group_id(run)]
+        elif ref:
             peer = next((r for r in compatible if study.method_id(r) == ref), None)
             if peer is None:
                 diagnostics.append(f"Saved reference {ref} unavailable in this selection.")
@@ -292,7 +293,7 @@ def _gap(selected, windows, baseline, diagnostics, baselines):
                             "unattributed_gap": y - x, "residual": residual}
         result[key] = {"baseline": source, "platforms": platforms,
                        "gap": fsum(v["gap"] for v in platforms.values()),
-                       "same_group": study.group_id(run) == study.group_id(peer)}
+                       "same_group": groups[key] == groups[source]}
     if not result:
         diagnostics.append("No pair has a common ledger. Select a reference and completed methods.")
     return result
@@ -352,7 +353,7 @@ def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None
         answer[run["id"]] = result
     if kind == "platform_gap":
         saved = experiment.get("view", {}).get("profit", {}).get("baselines", {})
-        answer = _gap(selected, answer, baseline, diagnostics, {**saved, **(baselines or {})})
+        answer = _gap(experiment, selected, answer, baseline, diagnostics, {**saved, **(baselines or {})})
     return answer, diagnostics, _statistics(start, stats, scan)
 
 

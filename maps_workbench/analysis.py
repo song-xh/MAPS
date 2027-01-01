@@ -98,7 +98,7 @@ def comparison(experiment, root=None, baselines=None, selected=None):
     for run in selected:
         settings = run["settings"]
         by_id[run["id"]] = run
-        group = (study.group_id(run), *study.group_key(run), study.future_orders(run))
+        group = (study.group_id(run, experiment), *study.group_key(run))
         methods = groups.setdefault(group, {})
         method = methods.setdefault(run["algorithm"], {
             "algorithm": run["algorithm"], "version": settings.get("algorithm_version"),
@@ -114,7 +114,8 @@ def comparison(experiment, root=None, baselines=None, selected=None):
             samples[seed] = {"id": run["id"], "seed": seed, "status": run["status"]}
 
     result = []
-    for (key, mode, owner, mechanism, future), methods in groups.items():
+    for (key, mode, owner, mechanism), methods in groups.items():
+        access = {m["future_orders"] for m in methods.values()}
         common = set.intersection(*(
             {s for s, item in m["samples"].items() if item["status"] == "succeeded"}
             for m in methods.values()
@@ -153,7 +154,7 @@ def comparison(experiment, root=None, baselines=None, selected=None):
             }
             method["samples"] = list(samples.values())
         result.append({"key": key, "mode": mode, "owner": owner, "mechanism": mechanism, "excluded": excluded,
-                       "future_orders": future,
+                       "future_orders": access.pop() if len(access) == 1 else None,
                        "baseline": baseline, "seeds": sorted(common), "methods": list(methods.values())})
     return result
 
@@ -190,12 +191,18 @@ def analysis_data(root: Path, key: str, view=None, pins=None, baselines=None, **
     )
 
 
+def access_label(group):
+    if group["future_orders"] is None:
+        return " · Mixed order access (original comparison)"
+    return " · Future orders" if group["future_orders"] else ""
+
+
 def _records(data):
     """Tabular views shared by the CSV and the standalone report."""
     yield "Metrics", [data["metrics"]]
     yield "Platforms", data["platforms"]
     for group in data["comparison"]:
-        prefix = group["mechanism"] + (" · future orders" if group["future_orders"] else "")
+        prefix = group["mechanism"] + access_label(group)
         summary, samples, differences = [], [], []
         for method in group["methods"]:
             for metric, stats in method["statistics"].items():
@@ -255,7 +262,7 @@ def _comparison_html(group):
     seeds = group["seeds"]
     heading = (f'<h3>{escape(group["mechanism"])} · {escape(group["mode"].replace("_", " "))}'
                + (f' · {escape(group["owner"])}' if group["owner"] else "")
-               + (" · Future orders" if group["future_orders"] else "") + "</h3>")
+               + access_label(group) + "</h3>")
     if not seeds:
         return heading + "<p>No successful seeds shared by every method in this group.</p>"
 

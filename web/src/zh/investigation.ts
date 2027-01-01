@@ -99,6 +99,7 @@ export default {
   'Reference method': '参照方法',
   'Compare method': '对照方法',
   'Current orders': '当前订单',
+  'Mixed order access': '未来订单访问权限不同',
   'Excluded from paired estimates': '不计入配对统计',
   'Click to inspect · drag to filter': '点击查看批次 · 拖动筛选时段',
   'Order contributions': '订单贡献',

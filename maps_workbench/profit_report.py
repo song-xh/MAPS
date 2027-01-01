@@ -6,6 +6,7 @@ from html import escape
 from io import StringIO
 from urllib.parse import urlencode
 
+from .analysis import access_label
 from .profit_charts import comparison_charts
 
 
@@ -41,8 +42,7 @@ def _tables(data):
         name = f'{group["mechanism"]} · {group["mode"].replace("_", " ")}'
         if group["owner"]:
             name += f' · {group["owner"]}'
-        if group["future_orders"]:
-            name += " · Future orders"
+        name += access_label(group)
         for method in group["methods"]:
             meta = {"method": method["algorithm"], "baseline": group["baseline"]}
             for metric, values in method["differences"].items():
