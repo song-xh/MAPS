@@ -60,8 +60,9 @@ export function runLink(runId: string, tab: string, query = viewQuery()) {
   return 'runs/' + runId + '/' + tab + (search ? '?' + search : '')
 }
 
-export function openBatch(runId: string, batch: number, parcel?: string, stage = 4) {
+export function openBatch(runId: string, batch: number, parcel?: string, stage = 4, bounds?: number[]) {
   const query = viewQuery()
+  if (bounds) query.set('bounds', bounds.join(','))
   query.set('batch', String(batch))
   query.set('stage', String(stage))
   if (parcel) query.set('parcel', parcel)

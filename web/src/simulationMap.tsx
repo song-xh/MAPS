@@ -264,7 +264,14 @@ function MapSurface({
       [Math.max(...xs) + dx, Math.max(...ys) + dy],
     ]
   }
-  const [initialBounds] = useState(() => selected.length && !scene.synthetic ? focusBounds() : bounds)
+  const [initialBounds] = useState<Scene['bounds']>(() => {
+    const box = new URLSearchParams(location.hash.split('?')[1]).get('bounds')?.split(',').map(Number)
+    if (box?.length === 4 && box.every(Number.isFinite)) {
+      sessionStorage.removeItem(viewKey)
+      return [[box[0],box[1]], [box[2],box[3]]]
+    }
+    return selected.length && !scene.synthetic ? focusBounds() : bounds
+  })
   useEffect(() => {
     if (fallback) return
     const node = host.current!

@@ -16,7 +16,8 @@ import { Baseline, Chart, clock, Panel, type Translate } from './Analysis'
 import { ledgerWindow, locationParams, pinRuns, rememberWindow, runLink, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { CopyLink } from './Research'
-import { ProfitLens } from './ProfitLens'
+import { LedgerBridge } from './LedgerBridge'
+import { ProfitLens, selectedPair } from './ProfitLens'
 import { DecisionFinder } from './DecisionFinder'
 import { OrderTrace } from './OrderTrace'
 import './analysis.css'
@@ -902,7 +903,9 @@ export default function Profit({ experiment, run, view }: Props) {
       </>
     )
   if (!data) return <Loading text="Reading ledger entries and matched seeds…" />
+  const pair = selectedPair(data, state)
   const downloads = new URLSearchParams(search)
+  if (state.lens) downloads.set('lens', JSON.stringify(state.lens))
   downloads.set('focus', JSON.stringify(state.focus ?? {}))
   downloads.set('selection', JSON.stringify(data.sources.map((s: Dict) => s.id)))
   const remember = () =>
@@ -1005,6 +1008,7 @@ export default function Profit({ experiment, run, view }: Props) {
           inspect={inspect}
         />
       )}
+      {pair && <LedgerBridge data={data} a={pair.base} b={pair.target} strict={pair.strict} update={update} />}
       {data.missing_methods.length > 0 && (
         <p>
           {t('Unavailable for this seed ·')} {data.missing_methods.map(label).join(', ')}

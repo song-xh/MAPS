@@ -626,7 +626,23 @@ function Overview({
 
 function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => void }) {
   const [location, setLocation] = useState<Dict | null>(null)
-  const { run, parcels: p, filters: f, flow } = data
+  const { run, parcels: p, filters: f, window: w } = data
+  const [unit, setUnit] = useState('count')
+  const [edge, setEdge] = useState('')
+  const flow = data.flow.filter((r: Dict) => unit === 'count' || r.payment > 0)
+  const key = (r: Dict) => r.origin + ' → ' + r.serving
+  const selected = flow.find((r: Dict) => key(r) === edge)
+  const cell = useQuery({
+    queryKey: ['cell', run.id, w, f, location, viewQuery().toString()],
+    enabled: !!location,
+    queryFn: () => {
+      const [x, y] = location!.value
+      const search = viewQuery()
+      for (const [k, v] of Object.entries({ ...f, x, y, start_s: w.start_s, end_s: w.end_s }))
+        search.set(k, String(v))
+      return api<Dict>('/api/runs/' + run.id + '/analysis/cell?' + search)
+    },
+  })
   const source = sourceLabel(data)
   const parcelSource = (tr: Translate) =>
     [source(tr), f.region, f.parcel_type && tr(f.parcel_type)].filter(Boolean).join(' · ')
@@ -659,8 +675,9 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
         links: flow.map((r: Dict) => ({
           source: tr('From') + ' ' + r.origin,
           target: tr('To') + ' ' + r.serving,
-          value: r.count,
-          origin: r.origin,
+          value: r[unit],
+          edge: key(r),
+          lineStyle: { opacity: key(r) === edge ? 0.83 : 0.32 },
         })),
       },
     ],
@@ -711,9 +728,19 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
   return (
     <div className="an-grid an-equal">
       <Panel title={t('Platform flows')} subtitle={t('Pickup origin → serving platform')}>
+        {data.flow.length > 0 && <div className="an-row">
+          <select aria-label={t('Flow width')} value={unit} onChange={e => { setUnit(e.target.value); setEdge('') }}>
+            <option value="count">{t('Pickup count')}</option>
+            <option value="payment">{t('Payment transferred')}</option>
+          </select>
+          <select aria-label={t('Trace a flow')} value={edge} onChange={e => setEdge(e.target.value)}>
+            <option value="">{t('Trace a flow')}</option>
+            {flow.map((r: Dict) => <option key={key(r)} value={key(r)}>{key(r)} · {num(r[unit], 2)}</option>)}
+          </select>
+        </div>}
         {flow.length ? (
           <Chart
-            title="Assigned pickups by origin and serving platform"
+            title={unit === 'count' ? 'Assigned pickups by origin and serving platform' : 'Payment transferred'}
             option={sankey}
             height={Math.max(252, data.platform_ids.length * 24)}
             source={source}
@@ -721,19 +748,28 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
               t('{{local}} local · {{cross}} cross-platform', {
                 local: num(data.metrics.local_count),
                 cross: num(data.metrics.cross_count),
-              }) + (data.platform_ids.length > 1 ? ' · ' + t('Select a flow to filter by origin.') : '')
+              }) + (data.platform_ids.length > 1 ? ' · ' + t('Select a link to trace its orders or a source to filter.') : '')
             }
             onClick={(e) => {
-              if (e.data.origin && data.platform_ids.length > 1) filter({ platform: e.data.origin })
+              if (e.data.edge) setEdge(e.data.edge)
+              else if (e.data.origin && data.platform_ids.length > 1) filter({ platform: e.data.origin })
             }}
           />
         ) : (
           <div className="an-empty">
-            {run.preset
+            {unit === 'payment' ? t('No payments in this window.') : run.preset
               ? t('This replay stores assignment totals only.')
               : t('No assignments in this window.')}
           </div>
         )}
+        {selected && <div className="an-drill">
+          <strong>{edge} · {t('Assignment')} → {t('Order trace')}</strong>
+          {selected.orders.map((o: Dict) => <button key={o.assignment_id ?? o.parcel_id}
+            title={o.parcel_id} onClick={() => openProfit(run.id, o.batch, o.parcel_id)}>
+            B{o.batch} · {o.assignment_id?.slice(0, 19) ?? o.parcel_id}
+            {o.payment != null && ' · ' + t('Payment') + ' ' + num(o.payment, 4)} <ArrowUpRight size={12}/>
+          </button>)}
+        </div>}
       </Panel>
       <Panel title={t('Parcel activity')} subtitle={t('Region and type apply only to this panel.')}>
         <div className="an-row">
@@ -783,6 +819,20 @@ function Geography({ data, filter }: { data: Dict; filter: (value: Filters) => v
         ) : (
           <div className="an-empty">{t('No arrivals match these filters.')}</div>
         )}
+        {!!d?.bins?.length && <div className="an-drill">
+          <select aria-label={t('Trace a cell')} value={location?.value.join(',') ?? ''}
+            onChange={e => setLocation(e.target.value ? {value:e.target.value.split(',').map(Number)} : null)}>
+            <option value="">{t('Trace a cell')}</option>
+            {d.cells.map((value: number[]) => <option key={value.join(',')} value={value.join(',')}>{detail({value})}</option>)}
+          </select>
+          {location && cell.isFetching && <Loading text="Loading…" />}
+          {location && cell.error && <ErrorNotice error={cell.error}/>}
+          {location && cell.data?.orders.map((o: Dict) => <button key={o.parcel_id} title={o.parcel_id}
+            onClick={() => openBatch(run.id, o.batch, o.parcel_id, 1, d.bins.find((v: Dict) =>
+              v.x === location.value[0] && v.y === location.value[1])?.bounds)}>
+            {o.label} · B{o.batch} · {clock(o.arrival_s)} <ArrowUpRight size={12}/>
+          </button>)}
+        </div>}
         {p.activity && (
           <p className="an-activity">
             {num(p.activity.collected)} {t('collected ·')} {num(p.activity.unloaded)} {t('unloaded ·')}{' '}

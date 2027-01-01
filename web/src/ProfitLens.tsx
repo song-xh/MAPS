@@ -23,16 +23,27 @@ function pairs(data: Dict): Method[] {
     .map((m: Dict) => ({ algorithm: m.algorithm, scope: m.scope, group })))
 }
 
-// A descriptive pair never alters the matched samples used by the report.
-export function ProfitLens({ data, state, update, inspect, clock, pending }: Props) {
+export function selectedPair(data: Dict, state: Dict) {
   const rows = pairs(data)
   if (rows.length < 2) return null
+  if (state.lens && (!rows.some(m => m.scope.run_id === state.lens.base) ||
+    !rows.some(m => m.scope.run_id === state.lens.target))) return null
   const paired = rows.find(m => m.group.seeds.includes(data.seed) && m.algorithm !== m.group.baseline)
   const base = rows.find(m => m.scope.run_id === state.lens?.base)
     ?? rows.find(m => m.algorithm === paired?.group.baseline && m.group === paired.group) ?? rows[0]
   const target = rows.find(m => m !== base && m.scope.run_id === state.lens?.target)
     ?? rows.find(m => m !== base && m.group === base.group) ?? rows.find(m => m !== base)!
   const strict = base.group === target.group && base.group.seeds.includes(data.seed)
+  return { rows, base, target, strict }
+}
+
+// A descriptive pair never alters the matched samples used by the report.
+export function ProfitLens({ data, state, update, inspect, clock, pending }: Props) {
+  const selection = selectedPair(data, state)
+  if (!selection) return state.lens ? <div className="op-warning">
+    {t('The selected pair is unavailable. Restore the original runs or select a new pair.')}
+    <button onClick={() => update({lens: undefined})}>{t('Reset comparison')}</button></div> : null
+  const { rows, base, target, strict } = selection
   const choose = (which: string, id: string) => {
     const lens = { base: base.scope.run_id, target: target.scope.run_id }
     if (id === lens[which === 'base' ? 'target' : 'base']) {

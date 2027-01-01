@@ -7,6 +7,7 @@ import { t } from './i18n'
 import { findingRoute } from './Research'
 import { OrderLineage } from './OrderLineage'
 import './orderTrace.css'
+import { OrderJourney } from './OrderJourney'
 
 type Props = {
   data: Dict
@@ -244,6 +245,8 @@ export function OrderTrace({ data, view, focus, inspect, change, money }: Props)
               'Select an action, assignment or outcome to replay it. Gaps use the baseline within each group.',
             )}
       </footer>
+      <OrderJourney rows={rows} data={data} focus={batch}
+        jump={(run, batch, stage) => inspect(data, run, batch, pid, stage)} />
       <OrderLineage runId={data.run_id} parcelId={pid} />
     </section>
   )

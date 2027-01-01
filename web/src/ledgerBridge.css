@@ -1,0 +1,6 @@
+.op-bridge { display:grid; gap:10px; margin-top:2px; min-width:0 }
+.op-bridge .an-scroll { max-height:360px }
+.op-bridge table { width:100%; text-align:left; font-variant-numeric:tabular-nums }
+.op-bridge td,.op-bridge th { padding:6px 10px; border-bottom:1px solid var(--line) }
+.op-bridge :is(td,th):last-child { text-align:right }
+.op-bridge .an-plot { min-width:0 }
