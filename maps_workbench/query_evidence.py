@@ -304,8 +304,6 @@ def _branch_window(root, reference, branch, scan, stats, start, end, platform):
     folder = _directory(root, reference, branch)
     stats["bytes_read"] += (folder / "status.json").stat().st_size
     if scan:
-        stats["bytes_read"] += (folder / "frames.jsonl.gz").stat().st_size
-        stats["blocks_read"] += 1
         rows = ((frame["batch"], frame["decision_time_s"],
                  {e["platform_id"]: e["delta_profit"] for e in frame["events"]
                   if e["type"] == "ledger_delta" and e["platform_id"] in frame["record"]["profit_by_platform"]})
@@ -319,6 +317,9 @@ def _branch_window(root, reference, branch, scan, stats, start, end, platform):
     entries = [{"batch": batch, "time_s": s, "platform": p, "profit": v}
                for batch, s, amounts in rows if (start is None or s >= start) and (end is None or s < end)
                for p, v in sorted(amounts.items()) if not platform or platform == p]
+    if scan:
+        stats["bytes_read"] += (folder / "frames.jsonl.gz").stat().st_size
+        stats["blocks_read"] += 1
     if not entries:
         raise ValueError("No branch ledger in this selection. Choose overlapping decision times.")
     return {reference: {"branch": branch, "entries": entries, "profit": fsum(r["profit"] for r in entries)}}

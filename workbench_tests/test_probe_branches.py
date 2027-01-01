@@ -152,6 +152,8 @@ def test_cancel_before_preparation_and_failed_intervention(tmp_path, monkeypatch
         probe_branches.execute(tmp_path, key, branch_id)
         with pytest.raises(ValueError, match="completed branch"):
             list(probe_branches.branch_frames(tmp_path, key, branch_id))
+        response = client.get(f"/api/runs/{key}/trajectory/compare", params={"kind": "window", "branch": branch_id})
+        assert response.status_code == 422 and "completed branch" in response.text
     assert client.get(f"{url}/{cancelled}").json()["status"] == "cancelled"
     result = client.get(f"{url}/{failed}").json()
     assert result["status"] == "failed" and "catalog" in result["error"]
