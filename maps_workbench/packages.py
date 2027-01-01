@@ -18,6 +18,7 @@ from . import (
     query_evidence,
     study,
 )
+from .spec import MIXED
 from .storage import home
 
 router = APIRouter(prefix="/api")
@@ -41,12 +42,23 @@ def _requirements(root, spec):
     for field in ("dataset", "network"):
         if scenario[field] != "synthetic":
             needs.append(f"Registered {field} · {scenario[field]}")
-    methods = set(spec["algorithms"]) | set(spec["profile"].get("platform_policies", {}).values())
-    methods.discard("mixed")
+    methods = set(spec["algorithms"])
+    profile = spec["profile"]
+    variants = spec.get("variants", [])
+    if profile["mode"] == MIXED:
+        methods = set(profile["platform_policies"].values())
+        methods.update(v["value"] for v in variants if v["factor"].startswith("platform_policies."))
+        for field, label, catalog in (
+            ("local_matcher", "Local matcher", algorithms.matchers),
+            ("cross_mechanism", "Cooperation mechanism", algorithms.mechanisms),
+        ):
+            components = {profile[field]} | {v["value"] for v in variants if v["factor"] == field}
+            builtins = {item["id"] for item in catalog(root) if item["builtin"]}
+            needs += [f"{label} · {name}" for name in sorted(components - builtins)]
     installed = {a["id"] for a in algorithms.catalog(root) if a["builtin"]}
     needs += [f"Local policy · {name}" for name in sorted(methods - installed)]
     models = set(spec.get("models", {}).values())
-    models.update(v["value"] for v in spec.get("variants", []) if v["factor"] == "model")
+    models.update(v["value"] for v in variants if v["factor"] == "model")
     needs += [f"Registered model · {model}" for model in sorted(models)]
     return needs
 
@@ -136,19 +148,29 @@ def build_package(root, view):
     )
     window = data["filters"]
     kinds = query_evidence.KINDS if focus.get("parcel") else ("first", "window")
+    common_end = None
     if exp.get("preset"):
         # Legacy city archives lack the event stream for a full ledger check.
         kinds = ()
+    else:
+        # Deadline variants share arrivals but can finish at different times.
+        common_end = min(r["summary"]["analysis_end_s"] for r in selected)
+        if window["start_s"] >= common_end:
+            kinds = tuple(kind for kind in kinds if kind != "window")
+    end = min(window["end_s"], common_end) if "window" in kinds else None
     costs = query_evidence.compare_queries(
         root,
         exp,
         selected,
         parcel=focus.get("parcel"),
         start_s=window["start_s"],
-        end_s=window["end_s"],
+        end_s=end,
         platform=window["platform"],
         kinds=kinds,
     )
+    costs["ledger_window"] = {k: window[k] for k in ("start_s", "end_s", "platform")}
+    costs["common_end_s"] = common_end
+    costs["query_window"] = {**costs["ledger_window"], "end_s": end} if end is not None else None
     notes = [f"Unavailable run · {rid}" for rid in view["missing_runs"]]
     notes += [f"Unavailable probe · {pid}" for pid in view.get("missing_probes", [])]
     if not kinds:

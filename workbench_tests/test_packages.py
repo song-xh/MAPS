@@ -8,7 +8,7 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from maps_workbench import assets, runs, worker
+from maps_workbench import assets, packages, runs, worker
 from maps_workbench.api import app
 from maps_workbench.spec import ExperimentSpec, resolve
 from maps_workbench.storage import database
@@ -94,3 +94,57 @@ def test_package_roundtrip(tmp_path, monkeypatch):
     with ZipFile(BytesIO(client.get(sim_path).raise_for_status().content)) as archive:
         assert b"Unavailable baseline" in archive.read("index.html")
         assert b"OP vs greedy" not in archive.read("ledger.html")
+
+
+def test_deadline_package_retains_selected_ledger_and_queries_only_shared_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPS_HOME", str(tmp_path))
+    assets.initialize(tmp_path)
+    runs.initialize(tmp_path)
+    client = TestClient(app)
+    spec = ExperimentSpec(
+        scenario={"platforms": 2, "pickups_per_platform": 3, "deadline_s": 60},
+        variants=[{"id": "long", "name": "More time", "factor": "deadline_s", "value": 120}],
+    )
+    exp = runs.submit(tmp_path, spec.model_dump(), resolve(tmp_path, spec))
+    for run in exp["runs"]:
+        with database(tmp_path) as db:
+            db.execute("UPDATE runs SET status='running' WHERE id=?", (run["id"],))
+        worker.execute(tmp_path, run["id"])
+    key = next(r["id"] for r in exp["runs"] if r["settings"]["variant_id"] == "long")
+
+    def package(start):
+        body = {"title": "More time", "run_id": key, "tab": "profit",
+                "profit": {"filters": {"start_s": start, "platform": "P1"}}}
+        view = client.post(f"/api/experiments/{exp['id']}/views", json=body).raise_for_status().json()
+        response = client.get(f"/api/views/{view['id']}/package.zip").raise_for_status()
+        return ZipFile(BytesIO(response.content))
+
+    with package(30) as archive:
+        costs = json.loads(archive.read("queries.json"))
+        assert costs["ledger_window"] == {"start_s": 30, "end_s": 180, "platform": "P1"}
+        assert costs["query_window"] == {"start_s": 30, "end_s": 120, "platform": "P1"}
+        result = next(q for q in costs["queries"] if q["kind"] == "window")
+        assert result["matched"] and len(result["answer"]) == 2
+        assert {r["end_s"] for r in result["answer"].values()} == {120}
+        assert "00:00:30–00:03:00" in archive.read("ledger.html").decode()
+        assert b"[00:00:30, 00:02:00)" in archive.read("index.html")
+    with package(120) as archive:
+        costs = json.loads(archive.read("queries.json"))
+        assert costs["query_window"] is None and costs["common_end_s"] == 120
+        assert [q["kind"] for q in costs["queries"]] == ["first"]
+        assert b"Window query omitted" in archive.read("index.html")
+        assert "00:02:00–00:03:00" in archive.read("ledger.html").decode()
+
+
+def test_mixed_package_identifies_local_components_and_policy_variants(tmp_path):
+    assets.initialize(tmp_path)
+    spec = ExperimentSpec(
+        scenario={"platforms": 2},
+        profile={"mode": "custom_mixed_policy", "platform_policies": {"P1": "mra", "P2": "mra"},
+                 "local_matcher": "city_match", "cross_mechanism": "city_auction"},
+        algorithms=["mixed"],
+        variants=[{"id": "custom", "name": "Custom", "factor": "platform_policies.P2", "value": "city_policy"}],
+    )
+    assert set(packages._requirements(tmp_path, spec.model_dump())) == {
+        "Local matcher · city_match", "Cooperation mechanism · city_auction", "Local policy · city_policy",
+    }

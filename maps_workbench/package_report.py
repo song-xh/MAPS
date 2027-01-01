@@ -2,6 +2,8 @@
 
 from html import escape
 
+from .profit_report import _clock
+
 
 def _cell(value):
     if value is None:
@@ -71,6 +73,22 @@ def render(view, data, costs, notes, needs, files):
     title = escape(view["title"])
     parcel = f" · {_cell(label)}" if label else ""
     frame = f" · Batch {batch}" if batch else ""
+    ledger = costs["ledger_window"]
+    interval = f'[{_clock(ledger["start_s"])}, {_clock(ledger["end_s"])})'
+    window = costs["query_window"]
+    coverage = ""
+    if window:
+        coverage = (
+            f'Window queries cover [{_clock(window["start_s"])}, {_clock(window["end_s"])}) '
+            'across all orders on the selected ledgers.'
+        )
+        if window["end_s"] < ledger["end_s"]:
+            coverage += " The earliest condition cutoff limits the common interval."
+    elif costs["common_end_s"] is not None:
+        coverage = (
+            f'Window query omitted. The selected interval starts at or after the earliest '
+            f'condition cutoff of {_clock(costs["common_end_s"])}.'
+        )
     instructions = ""
     if "experiment.json" in files:
         instructions = """<p>In an installed MAPS workspace, choose Experiments → Import spec and select
@@ -90,14 +108,14 @@ th{{background:#eff5fd}}small{{color:#42627f}}aside{{color:#8d4a12}}p,li{{overfl
 {parcel}{frame}</small><h2>{escape(question)}</h2><p>{escape(view["notes"])}</p></header>
 <nav>{links}</nav><aside>{warnings}</aside>
 <h2>Recorded outcomes</h2>
-<p>Actions refer to the selected batch. OP follows the saved filters in the ledger report.
+<p>Actions refer to the selected batch. OP follows the saved ledger filters for {interval}.
 Deltas use each group's baseline. A dash marks an unavailable or inapplicable value.</p>
 {_table(["Method", "Mechanism", "Baseline", "Action", "Outcome", "Order OP", "Selected OP", "Δ OP"], methods)}
 <p>Each receipt confirms service. Only the original posting counts toward OP.
 For a two-history finding, histories.html shows the separate trials and their immediate results.</p>
 <h2>Evidence queries at export</h2>
-<p>Each path uses the same recorded attempts. Window queries follow the time and platform selection across
-all orders. Index reads may include construction. Reuse is a subsequent request in this process.</p>
+<p>Each path uses the same recorded attempts. {coverage}
+Index reads may include construction. Reuse is a subsequent request in this process.</p>
 {_table(["Question", "Agreement", "Path", "Replay blocks", "Bytes read", "Built blocks", "Server ms"], queries)}
 <h2>Reproduction inputs</h2>
 <ul>{required or "<li>Built-in Synthetic workload and installed methods.</li>"}</ul>{instructions}
