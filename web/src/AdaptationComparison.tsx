@@ -5,6 +5,7 @@ import { assetChanges } from './Builder'
 import { runImport } from './OrderImport'
 import { fields } from './OrderMapping'
 import { t } from './i18n'
+import { runLink } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import './lineage.css'
 
@@ -143,7 +144,7 @@ function SourceResults({ data }: { data: Dict }) {
   )
 }
 
-function ExperimentResults({ ids }: { ids: string[] }) {
+function ExperimentResults({ submitted }: { submitted: Experiment[] }) {
   const experiments = useQuery({
     queryKey: ['experiments'],
     queryFn: () => api<Experiment[]>('/api/experiments'),
@@ -160,18 +161,21 @@ function ExperimentResults({ ids }: { ids: string[] }) {
           </tr>
         </thead>
         <tbody>
-          {ids.map((id) => {
-            const exp = experiments.data?.find((e) => e.id === id)
+          {submitted.map((original) => {
+            const exp = experiments.data?.find((e) => e.id === original.id)
             if (!exp) return null
-            const methods = ['greedy', 'mra'].map((name) => exp.runs.find((r) => r.algorithm === name)!)
-            const [a, b] = methods.map((run) => run.summary?.profit)
+            const runs = exp.runs.filter((r) => original.runs.some((initial) => initial.id === r.id))
+            const methods = ['greedy', 'mra'].map((name) => runs.find((r) => r.algorithm === name))
+            const [a, b] = methods.map((run) => run?.summary?.profit)
+            const target = runs.find((r) => r.status === 'succeeded')
+            const query = new URLSearchParams({ restore: JSON.stringify({ selection: runs.map((r) => r.id) }) })
             return (
-              <tr key={id}>
+              <tr key={original.id}>
                 <th>
-                  <a href={'#runs/' + methods[0].id + '/profit'}>{exp.name}</a>
+                  {target ? <a href={'#' + runLink(target.id, 'profit', query)}>{exp.name}</a> : exp.name}
                 </th>
-                {methods.map((r) => (
-                  <td key={r.id}>{r.summary?.profit.toFixed(4) ?? t(r.status)}</td>
+                {methods.map((r, i) => (
+                  <td key={i}>{r ? r.summary?.profit.toFixed(4) ?? t(r.status) : t('Run unavailable')}</td>
                 ))}
                 <td>{a != null && b != null ? (b - a).toFixed(4) : '—'}</td>
               </tr>
@@ -197,7 +201,7 @@ function Compare({ dataset: d, day, defaults }: { dataset: Dict; day: string; de
   const [result, show] = useState<Dict>()
   const [tracking, track] = useState<Dict>()
   const [saving, save] = useState(false)
-  const [submitted, submit] = useState<string[]>([])
+  const [submitted, submit] = useState<Experiment[]>([])
   const [error, fail] = useState<unknown>()
   const draft = useRef('')
   const task = useRef<AbortController | undefined>(undefined)
@@ -253,8 +257,8 @@ function Compare({ dataset: d, day, defaults }: { dataset: Dict; day: string; de
       }
       if (run) {
         for (const spec of result.experiments.slice(submitted.length)) {
-          const exp = await post('/api/experiments', spec)
-          submit((old) => [...old, exp.id])
+          const exp = await post<Experiment>('/api/experiments', spec)
+          submit((old) => [...old, exp])
           void query.invalidateQueries({ queryKey: ['experiments'] })
         }
       }
@@ -355,7 +359,7 @@ function Compare({ dataset: d, day, defaults }: { dataset: Dict; day: string; de
               </Button>
             )}
           </div>
-          {!!submitted.length && <ExperimentResults ids={submitted} />}
+          {!!submitted.length && <ExperimentResults submitted={submitted} />}
         </>
       )}
     </>
