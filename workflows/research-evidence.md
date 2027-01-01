@@ -14,7 +14,9 @@ In **Experiments → Investigate a question**, enter “Can the same pickup lead
 | Supply | 5 couriers per platform, 30 units each, 36 km/h, 4 km service radius, sharing rate 0.3. |
 | Methods | Greedy with `pool-random`, MRA, ImpGTA and rule-based RL-CAPA. Keep the last method in its own payment group. ImpGTA can inspect future orders. |
 
-Review the parameters, run all four methods and open **Analysis**. Drag from batch 11 through 41 to select [09:03:20, 09:13:40). Return to the full window before opening **OP gap**. Use Greedy as the baseline for random pool with fixed payment.
+Review the parameters, run all four methods and open **Analysis**. Choose P1 and drag across batches 11–41 to select [09:03:20, 09:13:40). Open **Explain OP gap**. The selected recipient and boundaries follow the investigation. Greedy receives 68.8463 and MRA receives 58.9370. Select P1 #07. Its −8.6359 contribution and the other entries’ −1.2734 explain the −9.9093 difference.
+
+Follow Greedy’s B57 pickup. **Back to B41** retains the selected postings. **Extend window** includes B57 and changes the P1 totals to 95.1668 and 85.2576. The difference happens to be unchanged. Check both totals before resetting to the full time range and all ledgers.
 
 ## Follow the money and the clock
 
@@ -28,11 +30,15 @@ The new runs recorded 209.3918 OP for Greedy, 185.9856 for MRA and 209.3918 each
 
 Use **Largest absolute contribution → Show first** for #10, then **Next order** for #07. Open **Order source and preparation**. The selected order came from row 6477 of `order_20170508`, 47.528 m from the matched road node. Its fare was generated as 10.31, with a five-unit load.
 
-Choose **Different actions · same selected OP** for P2 #03, also the first pool divergence. Greedy releases and commits at B9, with pickup at B15. RL-CAPA waits at B9, commits at B14 and collects at B20. Both credit 7.5460 to the origin and 2.5560 to the serving platform, including the 3.2340 transfer exactly once on each side. The order yields 10.1020 in both runs. The payment mechanisms differ.
+Choose **Different actions · same selected OP** for P2 #03. This is the first pool divergence across the four methods. Greedy releases and commits at B9, with pickup at B15. RL-CAPA waits at B9, commits at B14 and collects at B20. Both credit 7.5460 to the origin and 2.5560 to the serving platform, including the 3.2340 transfer exactly once on each side. The order yields 10.1020 in both runs. The payment mechanisms differ.
 
 ## Challenge the interpretation
 
-In **Simulation**, locate P1 #07 at B41. Select a map method and inspect the four decision columns. In **Compare reads**, run all four questions. Open **Explain OP gap → Probe this decision**. Use **One batch · platform policy**, target P1, allow future access for the method that requires it, and save a trial with Greedy as the reference. Repeat with MRA as the reference. Each trial verifies the preceding 40 batches and reproduces the original batch before applying the alternative.
+In **Simulation**, locate P1 #07 at B41. Select a map method and inspect the four decision columns. Select **Greedy / MRA**. The first pool difference is now B41. Change the axis to assignment. P2 #02 already changes couriers at B9. At B41 use **Decision timeline** to inspect P1 courier 1. Its commitments to P1 #02 and #03 lead back to B15 and B34. Both methods chose LOCAL at both times, assigning courier 2 under Greedy and courier 1 under MRA.
+
+In **Compare reads**, select a courier and run all available questions. Each answer links back to its physical batch. Return to all methods to see the earlier B9 divergence. Q4 and Q9 constrain earnings by decision time and recipient. The remaining queries follow observed evidence across the run. The [read measurements](../docs/probe-performance.md) show differences between a new index, opening it again and repeating a query.
+
+Open **Explain OP gap → Probe this decision**. Use **One batch · platform policy**, target P1 and save a trial with Greedy as the reference. Keep future access disabled for the two-method check. Repeat with MRA as the reference. Each trial verifies the preceding 40 batches and reproduces the original batch before applying the alternative.
 
 | Compared input | Greedy action | MRA action | Whole-batch OP for each |
 | --- | --- | --- | ---: |
@@ -42,6 +48,18 @@ In **Simulation**, locate P1 #07 at B41. Select a map method and inspect the fou
 **Compare courier inputs** shows courier 1 with 30 free units and no stops on the Greedy history. On the MRA history the same courier has 24 free units, one stop and 2.163 km remaining on the current leg. The trial substitutes P1's policy and local matcher. Other platforms and the cooperation rule stay fixed.
 
 Return to **OP gap → Disagreement disappears in both probes → Open verified pair**. Save the pair in **Question & findings**. Reopen its link in another browser and switch languages. The acceptance run added a third trial for the same pickup and batch. A new browser reopened the original Greedy and MRA histories in their saved order. The two outcome links led back to Greedy B57 and MRA B76 respectively.
+
+## Change one dispatch
+
+Select Greedy, P1 #02 and B15. In **Short branch**, select a feasible replacement for courier 2, choose courier 1 and end at B41. Replaying the preceding 14 batches and all 27 control batches verifies the reference. Only the initial assignment changes. System OP for B15–41 moves from 76.9033 to 78.1862. P1 gains 1.2829, P2 stays at 8.0570 and three orders are affected.
+
+In B41 courier 1 has 24 free units in the branch. With no remaining stop the algorithm still chooses LOCAL on #07. The order requires five units. The observed MRA route differs. **Check branch ledger** reads the branch’s own entries. A separate controlled variant is needed to change the policy across the run.
+
+## Inspect a handoff
+
+On the archived Haikou seed 42 select **Same pool action · different handoff** and P1 #04. Both methods release at B11. At B15 MRA assigns P2. The origin receives 7.4130 from a 10.59 fare after a 3.1770 transfer. P2 earns 1.6846 after 1.4924 of travel. The B34 receipts add no further OP. The order unloads at B43. Under Greedy it expires at B46. Expand the order history to see every auction attempt.
+
+In **Analysis**, switch the flow width between pickup count and payment. Select a link to open its assignments. A heat cell lists arrivals under the chosen region and type. Open one row to inspect its location. These spatial filters leave the recipient ledger intact.
 
 ## Audit the package
 
