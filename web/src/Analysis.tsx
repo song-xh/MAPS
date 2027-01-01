@@ -36,7 +36,7 @@ import {
 } from './api'
 import { platformColor } from './platforms'
 import { BatchOverview } from './BatchOverview'
-import { openBatch, openProfit, stored, viewQuery } from './study'
+import { currentWindow, ledgerWindow, openBatch, openProfit, rememberWindow, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import './analysis.css'
 
@@ -1156,9 +1156,14 @@ function Definitions({ data }: { data: Dict }) {
 
 export default function Analysis({ experiment, run, onSelect, compare, setCompare }: Props) {
   const storage = 'profit/' + experiment.id
-  const [overview, setOverview] = useState<Record<string, Filters>>(() => stored(storage).overview ?? {})
-  const filters = overview[run.id] ?? {}
-  const setFilters = (value: Filters) => setOverview({ ...overview, [run.id]: value })
+  const [filters, setFilters] = useState<Filters>(() => {
+    const state = stored(storage)
+    const own = state.overview?.[run.id] ?? {}
+    if (state.filters == null && !location.hash.includes('window=')) return own
+    return Object.fromEntries(Object.entries({
+      region: own.region, parcel_type: own.parcel_type, ...currentWindow(experiment.id),
+    }).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]))
+  })
   const [baselines, setBaselines] = useState(() => stored(storage).baselines ?? {})
   const [showExport, setExport] = useState(false)
   const changeBaseline = (key: string, method: string) => {
@@ -1171,8 +1176,12 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
   search.set('baselines', JSON.stringify(baselines))
   const params = '?' + new URLSearchParams([...search, ...new URLSearchParams(filters)])
   useEffect(() => {
-    sessionStorage.setItem(storage, JSON.stringify({ ...stored(storage), overview }))
-  }, [storage, overview])
+    const previous = stored(storage)
+    const overview = { ...previous.overview, [run.id]: filters }
+    const ledger = ledgerWindow(filters)
+    sessionStorage.setItem(storage, JSON.stringify({ ...previous, overview, filters: ledger, focus: {}, page: 0 }))
+    rememberWindow(ledger)
+  }, [storage, run.id, filters])
   const query = useQuery({
     queryKey: ['analysis', run.id, experiment.name, params, experiment.runs.map((r) => [r.id, r.status])],
     queryFn: () => api<Dict>(path + params),

@@ -206,22 +206,22 @@
   white-space: nowrap;
   vertical-align: middle;
 }
-.probe-history .probe-methods :is(th, td):is(:nth-child(3), :nth-child(4)),
+.probe-history .probe-methods tbody tr:nth-child(2) > *,
 .probe-fleet th[scope]:nth-child(2) {
   background: #f1f6ff;
   color: #2459a9;
 }
-.probe-history .probe-methods :is(th, td):nth-child(n+5),
+.probe-history .probe-methods tbody tr:nth-child(3) > *,
 .probe-fleet th[scope]:last-child {
   background: #eff9f6;
   color: #116c59;
 }
-.probe-history .probe-methods :is(th, td):is(:nth-child(4), :nth-child(6)) {
-  text-align: right;
-  padding-right: 20px;
-  font-variant-numeric: tabular-nums;
+.probe-history .probe-methods .history-original {
+  outline: 2px solid #526882;
+  outline-offset: -3px;
   font-weight: 600;
 }
+.probe-history .probe-methods small { display: block; color: #49617d; font-size: 10px }
 .probe-history .grid-table span {
   color: var(--muted);
   font-size: 11px;

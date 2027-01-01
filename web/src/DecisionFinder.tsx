@@ -2,13 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, ChevronLeft, ChevronRight, ScanSearch } from 'lucide-react'
 import { api, label, type Dict } from './api'
 import { t } from './i18n'
-import { locationParams, pinRuns, runLink } from './study'
+import { locationParams, pinRuns, probeQuery, runLink } from './study'
 
 const prompts = {
   amount: 'Largest absolute contribution',
   first: 'First pool divergence',
   equal: 'Different actions · same selected OP',
   outcome: 'Same action · different outcome',
+  handoff: 'Same pool action · different handoff',
   agreement: 'Disagreement disappears in both probes',
 }
 
@@ -42,8 +43,7 @@ export function DecisionFinder({
   const first = data.patterns.first[0]
   const hit = choices[index]
   const pair = kind === 'agreement' && hit
-  if (pair)
-    for (const key of ['batch', 'platform', 'parcel', 'probe', 'peer']) pins.set(key, String(hit[key]))
+  if (pair) probeQuery(pins, hit)
   const fetching = kind === 'agreement' && archived.isLoading
   return (
     <section className="case-finder" aria-label={t('Find a decision')}>

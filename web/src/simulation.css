@@ -1,3 +1,15 @@
+.sim-method .ledger-chip {
+  display:inline-flex;
+  gap:6px;
+  align-items:center;
+  border-radius:6px;
+  padding:3px 7px;
+  background:#e3f3ef;
+  color:#086053;
+  flex-wrap:wrap;
+}
+.sim-method .ledger-chip.is-outside { background:#fff0da; color:#85430b }
+.sim-method .ledger-chip button { min-height:20px; padding:1px 5px; font-size:11px }
 .sim-view {
   display: flex;
   flex-direction: column;

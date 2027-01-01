@@ -41,7 +41,7 @@ import {
   type Trajectory,
 } from './simulationBatch'
 import ParcelEvidence from './simulationEvidence'
-import { openProfit, stored, viewQuery } from './study'
+import { currentWindow, openProfit, rememberWindow, stored, viewQuery } from './study'
 
 const chunkSize = 10
 const number = (n: number) => n?.toLocaleString(locale(), { maximumFractionDigits: 3 }) ?? '—'
@@ -63,10 +63,13 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState<number>(saved.speed ?? 1)
   const [selection, setSelection] = useState<Entity | undefined>(saved.selection)
+  const [ledger, setLedger] = useState(() => currentWindow(experiment.id))
   const [baselines] = useState(() => stored('profit/' + experiment.id).baselines)
   const url = path + '/trajectory'
   const publishing = experiment.runs.some((r) => r.seed === run.seed && active(r))
-  const query = params.toString()
+  const navigation = new URLSearchParams(params)
+  if (!archive) navigation.set('differences', 'true')
+  const query = navigation.toString()
   const trajectory = useQuery({
     queryKey: ['trajectory', url, query],
     enabled: compare,
@@ -215,6 +218,26 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   function onMap(id: string) {
     if (id !== run.id) onSelect(id)
   }
+  const first = points?.[0]?.decision_time_s ?? timeline.data?.[0]?.decision_time_s
+  const step = shared.data?.meta?.settings?.step_size_s ?? (frame ? frame.time_s - frame.decision_time_s : 0)
+  const outside = decisionTime != null &&
+    (decisionTime < (ledger.start_s ?? 0) || decisionTime >= (ledger.end_s ?? Infinity))
+  const returnBatch = first != null && step && outside
+    ? 1 + Math.floor(((decisionTime! < (ledger.start_s ?? 0) ? ledger.start_s! : ledger.end_s! - 1) - first) / step)
+    : null
+  function extendLedger() {
+    if (decisionTime == null || !step) return
+    const next = {
+      ...ledger,
+      start_s: ledger.start_s == null ? undefined : Math.min(ledger.start_s, decisionTime),
+      end_s: ledger.end_s == null ? undefined : Math.max(ledger.end_s, frame?.time_s ?? decisionTime + step),
+    }
+    const key = 'profit/' + experiment.id
+    const state = stored(key)
+    sessionStorage.setItem(key, JSON.stringify({ ...state, filters: next }))
+    rememberWindow(next)
+    setLedger(next)
+  }
   const errors = [shared, frames].filter((q) => q.error)
   const meta = shared.data?.meta
   const metrics = stage === 4 ? frame?.record : frame?.prior_metrics
@@ -223,7 +246,6 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
     stage === 4
       ? (frame?.time_s ?? point?.cells.find((c) => c.batch != null)?.time_s ?? decisionTime)
       : decisionTime
-  const step = meta?.settings.step_size_s ?? (frame ? frame.time_s - frame.decision_time_s : 0)
   const start = points?.[0]?.decision_time_s ?? decisionTime - step * (batch - 1)
   const end = points?.at(-1)?.cells.find((c) => c.batch != null)?.time_s ?? start + step * count
   const parcel = selection?.kind === 'parcel' ? selection.id : undefined
@@ -262,6 +284,15 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
               <span>
                 {t('Batch')} {batch} · {clock(decisionTime)}
                 {currentTime !== decisionTime && ' → ' + clock(currentTime)}
+              </span>
+            )}
+            {(ledger.platform || ledger.start_s != null || ledger.end_s != null) && (
+              <span className={'ledger-chip' + (outside ? ' is-outside' : '')}>
+                OP · {ledger.platform || t('All ledgers')}
+                {first != null && <> · {clock(ledger.start_s ?? first)}–{ledger.end_s != null ? clock(ledger.end_s) : t('End')}</>}
+                {outside && <> · {t('Outside window')}</>}
+                {returnBatch && <button onClick={() => jump(returnBatch, 4)}>{t('Back to B{{n}}', { n: returnBatch })}</button>}
+                {outside && frame && <button onClick={extendLedger}>{t('Extend window')}</button>}
               </span>
             )}
             {frameNo && (!archive || comparison) && (
@@ -413,6 +444,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
           onMap={onMap}
           onPick={(id) => select({ kind: 'parcel', id })}
           go={go}
+          ledgerWindow={ledger}
           baselines={baselines}
           storageKey={viewKey + '/matrix'}
         />
@@ -774,8 +806,12 @@ function eventRows({ frame, stage, shared }: InspectorProps): Row[] {
   if (stage === 0) {
     for (const id of frame.batch_parcels) parcel(id, words(frame.before.parcels[id]?.status))
   } else if (stage === 1) {
-    for (const [id, action] of Object.entries<string>(frame.decisions)) parcel(id, action)
+    for (const id of frame.batch_parcels) parcel(id, words(shared.catalog[id]?.parcel_type))
   } else {
+    if (stage === 2) {
+      for (const [id, action] of Object.entries<string>(frame.decisions))
+        if (!frame.details[id]?.local_matches && !frame.details[id]?.local_options) parcel(id, action)
+    }
     for (const [id, d] of Object.entries<Dict>(frame.details)) {
       if (stage === 2 && (d.local_matches || d.local_options))
         parcel(id, d.local_matches?.[0]?.vehicle_id ?? 'No local match')
@@ -1041,14 +1077,14 @@ function ParcelDetails({
   const receipt = stage === 4 && d.origin_receipt
   const peer = stage === 4 && d.serving_receipt
   const collected = receipt?.time_s ?? peer?.time_s
-  const crossAssigned = state.status === 'cross_assigned' || (stage < 4 && award)
-  const localAssigned = state.status === 'local_assigned' || (stage < 4 && local)
+  const crossAssigned = state.status === 'cross_assigned'
+  const localAssigned = state.status === 'local_assigned'
   const vehicle = parcelCourier(frame, stage, id)
   const step = shared.meta.settings.step_size_s ?? frame.time_s - frame.decision_time_s
   const firstBatch = Math.max(1, frame.batch + Math.ceil((p.arrival_s - frame.decision_time_s) / step))
-  const firstDecision = p.parcel_type === 'pickup' && firstBatch !== frame.batch && firstBatch <= count
+  const firstDecision = stage >= 2 && p.parcel_type === 'pickup' && firstBatch !== frame.batch && firstBatch <= count
   const auction = stage >= 3 && (d.auction_attempts || award)
-  const events = (frame.events ?? []).filter((e: Dict) => e.parcel_id === id && e.stage === stageKeys[stage])
+  const events = (frame.events ?? []).filter((e: Dict) => e.parcel_id === id && (e.type === 'decision' ? stage === 2 : e.stage === stageKeys[stage]))
   const [message, setMessage] = useState('')
   const [searching, setSearching] = useState(false)
   useEffect(() => {
@@ -1073,7 +1109,7 @@ function ParcelDetails({
     <>
       {firstDecision && !receipt && !peer && !crossAssigned && !localAssigned && (
         <div className="sim-action">
-          <Button size="sm" variant="outline" onClick={() => jump(firstBatch, 1)}>
+          <Button size="sm" variant="outline" onClick={() => jump(firstBatch, 2)}>
             {t('First decision · Frame')} {firstBatch}
             <ArrowRight />
           </Button>
@@ -1124,7 +1160,7 @@ function ParcelDetails({
       {auction && !award && <p>{t('No award in this frame.')}</p>}
       <Facts
         items={{
-          Action: stage >= 1 ? t(frame.decisions[id]) : null,
+          Action: stage >= 2 ? t(frame.decisions[id]) : null,
           Origin: p.origin,
           [award ? 'Winner' : 'Serving']: state.serving_platform || award?.winner || local?.platform || '—',
           Courier: vehicle ? (

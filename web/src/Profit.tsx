@@ -13,9 +13,10 @@ import {
   type Run,
 } from './api'
 import { Baseline, Chart, clock, Panel, type Translate } from './Analysis'
-import { locationParams, pinRuns, runLink, stored, viewQuery } from './study'
+import { ledgerWindow, locationParams, pinRuns, rememberWindow, runLink, stored, viewQuery } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { CopyLink } from './Research'
+import { ProfitLens } from './ProfitLens'
 import { DecisionFinder } from './DecisionFinder'
 import { OrderTrace } from './OrderTrace'
 import './analysis.css'
@@ -146,7 +147,7 @@ function Headline({ data, group, update, state }: Section) {
         <div>
           <h3>{paymentName(group.mechanism)}</h3>
           <p>
-            {t(modes[group.mode])} {group.owner} {t('· Seed')} {data.seed} ·{' '}
+            {t(modes[group.mode])} {group.owner} {t('· Seed')} {data.seed} · {t(group.future_orders ? 'Future orders' : 'Current orders')} ·{' '}
             {data.restricted ? t('Linked credits') : t('Ledger OP')}
           </p>
         </div>
@@ -625,7 +626,7 @@ function Evidence({ data, rows, pid }: { data: Dict; rows: Dict[]; pid: string }
                         batch: e.frame,
                         line: e.line,
                       })}
-                      onClick={() => inspect(data, s.run_id, e.frame, pid, e.type === 'decision' ? 1 : 4)}
+                      onClick={() => inspect(data, s.run_id, e.frame, pid, e.type === 'decision' ? 2 : 4)}
                     >
                       #{e.frame} · {name}
                       {time >= data.window.limit_s && ' · ' + t('after cutoff')} <ArrowUpRight size={12} />
@@ -787,7 +788,7 @@ function Orders({ data, group, state, update }: Section) {
   )
 }
 
-function ViewLink({ data, focus, find }: { data: Dict; focus: Dict; find?: string }) {
+function ViewLink({ data, focus, find, lens }: { data: Dict; focus: Dict; find?: string; lens?: Dict }) {
   const params = pinRuns(data)
   params.set(
     'restore',
@@ -796,6 +797,7 @@ function ViewLink({ data, focus, find }: { data: Dict; focus: Dict; find?: strin
       baselines: Object.fromEntries(data.groups.map((g: Dict) => [g.key, g.baseline])),
       focus,
       find,
+      lens,
       ...(data.view ? {} : { selection: data.sources.map((s: Dict) => s.id) }),
     }),
   )
@@ -806,6 +808,10 @@ function initialView(storage: string, run: Run) {
   const params = locationParams()
   const restore = params.get('restore')
   const state = restore ? JSON.parse(restore) : stored(storage)
+  if (!restore && params.has('window')) {
+    const { start_s, end_s, platform, ...orderFilters } = state.filters ?? {}
+    state.filters = { ...orderFilters, ...ledgerWindow(JSON.parse(params.get('window')!)) }
+  }
   if (params.has('find') && !restore) return { find: params.get('find'), top: 0 }
   if (state.selection && !state.selection.includes(run.id)) delete state.selection
   if (params.has('batch') || params.has('parcel'))
@@ -847,6 +853,7 @@ export default function Profit({ experiment, run, view }: Props) {
   }
   useEffect(() => {
     sessionStorage.setItem(storage, JSON.stringify({ ...state, seed: run.seed }))
+    rememberWindow(state.filters ?? {})
   }, [storage, state, run.seed])
   const search = viewQuery()
   for (const key of ['baselines', 'filters', 'selection']) {
@@ -945,7 +952,7 @@ export default function Profit({ experiment, run, view }: Props) {
               ))}
             </select>
           </label>
-          {!query.isPlaceholderData && <ViewLink data={data} focus={state.focus} find={state.find} />}
+          {!query.isPlaceholderData && <ViewLink data={data} focus={state.focus} find={state.find} lens={state.lens} />}
           {!query.isPlaceholderData &&
             ['html', 'csv', 'json'].map((ext) => (
               <Button asChild variant={ext === 'html' ? 'default' : 'outline'} size="sm" key={ext}>
@@ -983,6 +990,7 @@ export default function Profit({ experiment, run, view }: Props) {
           )}
         </p>
       </div>
+      <ProfitLens data={data} state={state} update={update} inspect={inspect} clock={clock} pending={query.isPlaceholderData} />
       {!query.isPlaceholderData &&
         data.groups.flatMap((g: Dict) => dataRows(g)).filter((m: Dict) => !m.scope.legacy).length > 1 && (
           <DecisionFinder data={data} state={state} update={update} />

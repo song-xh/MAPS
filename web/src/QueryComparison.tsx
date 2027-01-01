@@ -17,6 +17,7 @@ const modes = { scan: 'Sequential scan', index: 'Index lookup', reuse: 'Repeat l
 type Query = Dict & { kind: keyof typeof questions; answer: Dict; matched: boolean; diagnostics: string[] }
 type Comparison = { queries: Query[]; run_ids: string[]; parcel_id: string }
 type Props = {
+  ledgerWindow?: Dict
   data: Trajectory
   runId: string
   pause: () => void
@@ -176,11 +177,12 @@ function CompareDialog(props: Props & { close: () => void }) {
   const { data, parcel, catalog, runId, platforms, clock, close } = props
   const ref = useRef<HTMLDialogElement>(null)
   const [kind, setKind] = useState(parcel && !runId.startsWith('preset:') ? '' : 'first')
-  const [platform, setPlatform] = useState('')
+  const ledger = props.ledgerWindow ?? {}
+  const [platform, setPlatform] = useState(ledger.platform ?? '')
   const end = Math.min(...data.methods.map((m) => m.analysis_end_s ?? Infinity))
   const moments = data.timeline.filter((m) => m.decision_time_s < end)
-  const [left, setLeft] = useState(moments[0]?.decision_time_s)
-  const [right, setRight] = useState(end)
+  const [left, setLeft] = useState<number>(ledger.start_s ?? moments[0]?.decision_time_s)
+  const [right, setRight] = useState<number>(Math.min(ledger.end_s ?? end, end))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
   const [result, setResult] = useState<Comparison>()
@@ -285,7 +287,9 @@ function CompareDialog(props: Props & { close: () => void }) {
             </label>
           </>
         )}
-        <Button size="sm" onClick={compare}>
+        {windowed && ledger.end_s > end && <span>{t('Query ends at the common deadline')} · {clock(end)}</span>}
+        {windowed && left >= right && <span>{t('Choose a window within the common deadline.')}</span>}
+        <Button size="sm" disabled={windowed && left >= right} onClick={compare}>
           {t(pending ? 'Comparing…' : 'Run comparison')}
         </Button>
       </fieldset>

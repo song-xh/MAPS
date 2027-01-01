@@ -1063,6 +1063,7 @@ export function RunPage({
             <Profit key={run.id} experiment={exp} run={run} view={view} />
           ) : inAnalysis ? (
             <Analysis
+              key={run.id}
               experiment={exp}
               run={run}
               onSelect={(id) => select(id, 'analysis')}

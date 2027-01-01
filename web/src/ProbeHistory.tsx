@@ -6,7 +6,7 @@ import { t } from './i18n'
 import { CopyLink } from './Research'
 import type { ProbeResult, Summary } from './probeReport'
 import { PoolAction } from './simulationBatch'
-import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
+import { locationParams, probeQuery as setProbeParams, runLink, viewQuery, type ProbePosition } from './study'
 import { Button, ErrorNotice } from './ui'
 
 export const probeQuery = (run: string, id: string | null) => ({
@@ -39,6 +39,7 @@ type Histories = {
       second_op: number
     }[]
     agree: boolean
+    same_inputs: boolean
   } | null
 }
 
@@ -52,11 +53,7 @@ type Props = {
 }
 
 function pairLink(first: ProbeResult, second: ProbeResult, parcel: string, query = viewQuery()) {
-  query.set('probe', first.id)
-  query.set('peer', second.id)
-  query.set('parcel', parcel)
-  query.set('batch', String(first.batch))
-  query.set('platform', first.platform)
+  setProbeParams(query, { probe: first.id, peer: second.id, parcel, batch: first.batch, platform: first.platform })
   return runLink(first.run_id, 'probe', query)
 }
 
@@ -192,43 +189,44 @@ export function ProbeHistory({ data, records, parcel, select, onPosition, amount
         <table className="grid-table probe-methods" aria-label={t('Actions by reference history')}>
           <thead>
             <tr>
-              <th>{t('Method')}</th>
-              <th>{t('Own run')}</th>
-              <th>{t('{{method}} history', { method: methodLabel(data) })}</th>
-              <th>{t('Batch OP')}</th>
-              <th>{t('{{method}} history', { method: methodLabel(peer) })}</th>
-              <th>{t('Batch OP')}</th>
+              <th>{t('Fixed history')}</th>
+              {rows.map(({ method }) => (
+                <th key={method.run_id} scope="col">
+                  {methodLabel(method)}
+                  {method.future_orders && <span className="probe-warning">{t('Future orders visible')}</span>}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ method, recorded, own_mechanism, first, second, first_op, second_op }) => (
-              <tr key={method.run_id}>
-                <td>
-                  <b>{methodLabel(method)}</b>
-                  {method.future_orders && (
-                    <span className="probe-warning">{t('Future orders visible')}</span>
-                  )}
-                </td>
-                <td>
+            <tr>
+              <th scope="row">{t('Observed trajectories')}</th>
+              {rows.map(({ method, recorded, own_mechanism }) => (
+                <td key={method.run_id}>
                   <PoolAction action={recorded} />
                   {own_mechanism && mechanism(own_mechanism) !== mechanism(data.mechanism) && (
                     <span>{paymentName(own_mechanism)}</span>
                   )}
                 </td>
-                <td>
-                  <PoolAction action={first} />
-                </td>
-                <td>{amount(first_op)}</td>
-                <td>
-                  <PoolAction action={second} />
-                </td>
-                <td>{amount(second_op)}</td>
+              ))}
+            </tr>
+            {[data, peer].map((ref, i) => (
+              <tr key={ref.id}>
+                <th scope="row">{t('{{method}} history', { method: methodLabel(ref) })}</th>
+                {rows.map(row => (
+                  <td key={row.method.run_id} className={ref.run_id === row.method.run_id ? 'history-original' : ''}>
+                    <PoolAction action={i ? row.second : row.first} />
+                    <span>{t('Batch OP')} {amount(i ? row.second_op : row.first_op)}</span>
+                    {ref.run_id === row.method.run_id && <small>{t('Original batch')}</small>}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <p>{t('OP covers the whole batch under each history. Full-run effects require complete runs.')}</p>
+      {pair.same_inputs && <p className="probe-warning">{t('Both references have identical recorded inputs for this decision.')}</p>}
       <CourierInputs first={data} second={peer} parcel={parcel} />
       <div className="between probe-tools">
         <small title={data.id + ' → ' + peer.id}>

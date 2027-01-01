@@ -5,6 +5,7 @@ import './batchOverview.css'
 
 type Frame = { time_s: number; delta: number; assigned: number }
 type Props = {
+  gap?: { label: string; batch?: number; inspect: (batch: number) => void }
   frames: Frame[]
   window: { first_s: number; limit_s: number; step_s: number; start_s: number; end_s: number }
   arrivalEnd: number
@@ -13,7 +14,7 @@ type Props = {
   onSelect: (start: number, end: number) => void
 }
 
-export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, onSelect }: Props) {
+export function BatchOverview({ frames, gap, window: w, arrivalEnd, clock, disabled, onSelect }: Props) {
   const clip = useId()
   const [metric, setMetric] = useState<'delta' | 'assigned'>('delta')
   const [anchor, setAnchor] = useState<number | null>(null)
@@ -35,7 +36,7 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
   }, [frames, metric, first, limit, step])
 
   if (!frames.length) return null
-  const title = metric === 'delta' ? t('OP per batch') : t('Assignments per batch')
+  const title = gap ? gap.label : metric === 'delta' ? t('OP per batch') : t('Assignments per batch')
   const percent = (second: number) => ((second - first) / span) * 100
   const batch = (second: number) => Math.floor((second - first) / step) + 1
   const endOf = (second: number) => Math.min(limit, second + step)
@@ -59,15 +60,15 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
     <section className="an-card batch-overview" aria-label={t('Batch overview')}>
       <div className="an-between">
         <div className="an-row">
-          <div className="an-switch">
+          {gap ? <strong>{gap.label}</strong> : <div className="an-switch">
             <button aria-pressed={metric === 'delta'} onClick={() => setMetric('delta')}>
               {t('OP per batch')}
             </button>
             <button aria-pressed={metric === 'assigned'} onClick={() => setMetric('assigned')}>
               {t('Assignments per batch')}
             </button>
-          </div>
-          <span>{t('Click a batch or drag across several.')}</span>
+          </div>}
+          <span>{t(gap ? 'Click to inspect · drag to filter' : 'Click a batch or drag across several.')}</span>
         </div>
         <div className="an-row">
           <strong>
@@ -90,7 +91,24 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
         </div>
         <div
           className="batch-strip"
-          role="img"
+          role={gap ? 'slider' : 'img'}
+          tabIndex={gap ? 0 : undefined}
+          aria-valuemin={gap ? 1 : undefined}
+          aria-valuemax={gap ? batch(limit - 1) : undefined}
+          aria-valuenow={gap ? batch(hover ?? start) : undefined}
+          onKeyDown={(e) => {
+            if (!gap || disabled) return
+            const x = hover ?? start
+            if (e.key === 'Enter') gap.inspect(batch(x))
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              const next = Math.max(first, Math.min(first + (batch(limit - 1) - 1) * step, x + (e.key === 'ArrowLeft' ? -step : step)))
+              setHover(next)
+              if (e.shiftKey) select(Math.min(w.start_s, next), Math.max(w.end_s, endOf(next)))
+            } else if (e.key === 'Escape') setHover(null)
+            else return
+            e.preventDefault()
+          }}
+          onBlur={() => setHover(null)}
           aria-label={title + ' · ' + clock(first) + '–' + clock(limit)}
           onPointerDown={(event) => {
             if (disabled || !event.isPrimary || event.button !== 0) return
@@ -106,7 +124,9 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
             if (anchor == null || !event.isPrimary) return
             const second = hit(event)
             setAnchor(null)
-            if (!disabled) select(Math.min(anchor, second), endOf(Math.max(anchor, second)))
+            if (disabled) return
+            if (gap && second === anchor) gap.inspect(batch(second))
+            else select(Math.min(anchor, second), endOf(Math.max(anchor, second)))
           }}
           onLostPointerCapture={() => setAnchor(null)}
           onPointerLeave={() => setHover(null)}
@@ -119,6 +139,7 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
             <path d={bars} fill="currentColor" opacity={0.24} />
             <path d={bars} fill="currentColor" clipPath={`url(#${clip})`} />
           </svg>
+          {gap?.batch && <div className="batch-cursor pinned" style={{ left: percent(first + (gap.batch - .5)*step) + '%' }} />}
           <div className="batch-zero" style={{ top: zero + '%' }} />
           <div className="batch-axis">
             <span>{clock(first)}</span>
@@ -137,8 +158,8 @@ export function BatchOverview({ frames, window: w, arrivalEnd, clock, disabled, 
               <div className="batch-tooltip" style={{ left: `clamp(98px, ${marker}%, 100% - 98px)` }}>
                 <strong>{t('Batch')} {batch(frame.time_s)} · {clock(frame.time_s)}</strong>
                 <div className="an-between">
-                  <span>OP {frame.delta.toFixed(2)}</span>
-                  <span>{t('Assigned')} {frame.assigned}</span>
+                  <span>{gap && 'Δ '}OP {frame.delta.toFixed(4)}</span>
+                  {!gap && <span>{t('Assigned')} {frame.assigned}</span>}
                 </div>
               </div>
             </>

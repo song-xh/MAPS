@@ -5,7 +5,7 @@ import { ArrowUpRight, BookMarked, BookmarkPlus, Download, FlaskConical, Link2, 
 import { api, methodLabel, post, shortDate, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import type { HistoryPosition } from './ProbeHistory'
-import { locationParams, positionReplay, runLink, stored, viewQuery } from './study'
+import { currentWindow, locationParams, positionReplay, probeQuery, runLink, stored, viewQuery } from './study'
 import './research.css'
 
 export const defaultQuestion = {
@@ -114,13 +114,10 @@ export function CopyLink({ route }: { route: string }) {
 
 export function findingRoute(view: Dict) {
   const query = new URLSearchParams({ view: view.id })
-  if (view.probe) {
+  if (view.probe && view.tab === 'probe') {
     const [first, second] = view.probe.references
-    query.set('probe', first.probe_id)
-    query.set('peer', second.probe_id)
-    query.set('batch', String(view.probe.batch))
-    query.set('platform', view.probe.platform)
-    query.set('parcel', view.probe.parcel_id)
+    probeQuery(query, { probe: first.probe_id, peer: second.probe_id, batch: view.probe.batch,
+      platform: view.probe.platform, parcel: view.probe.parcel_id })
   }
   return runLink(view.run_id, view.tab, query)
 }
@@ -142,8 +139,12 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
   const path = '/api/experiments/' + exp.id
   const mapKey = 'map/' + exp.id + '/' + run.seed
   const selection = probePosition?.probe
-  const probe = tab === 'probe' && selection?.references[0].probe_id === locationParams().get('probe')
-    ? selection : undefined
+  const profit = stored('profit/' + exp.id)
+  const replay = stored('replay/' + run.id)
+  const sameParcel = (tab === 'simulation' ? replay.selection?.id : profit.focus?.parcel) === view?.probe?.parcel_id
+  const probe = tab === 'probe'
+    ? selection?.references[0].probe_id === locationParams().get('probe') ? selection : undefined
+    : sameParcel && view?.probe && !view.missing_probes.length && view.seed === run.seed ? view.probe : undefined
   const views = useQuery({
     queryKey: ['research-views', exp.id],
     queryFn: () => api<Dict[]>(path + '/views'),
@@ -179,6 +180,7 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
           ]),
         ),
         profit: stored('profit/' + exp.id),
+        scope: { filters: currentWindow(exp.id) },
       }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ['research-views', exp.id] })
@@ -259,8 +261,8 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
             {probe && (
               <>
                 <br />
-                {t('Batch')} {probePosition?.batch} · {probePosition?.platform} · {probe.parcel_id} ·{' '}
-                {probe.references.map((r) => '#' + r.probe_id.slice(0, 8)).join(' → ')}
+                {t('Batch')} {probePosition?.batch ?? probe?.batch} · {probePosition?.platform ?? probe?.platform} · {probe.parcel_id} ·{' '}
+                {probe.references.map((r: Dict) => '#' + r.probe_id.slice(0, 8)).join(' → ')}
               </>
             )}
           </p>
@@ -371,6 +373,7 @@ export function ResearchBar(props: Props) {
           {t('Some cited runs are unavailable.')} <a href="#trash">{t('Check recycle bin')}</a>
         </p>
       )}
+      {view?.legacy_scope && <p className="notice">{t('Earlier finding · original comparison rules')}</p>}
       {view && <MissingProbes view={view} />}
       {open && <EvidenceDialog {...props} close={() => setOpen(false)} />}
     </>

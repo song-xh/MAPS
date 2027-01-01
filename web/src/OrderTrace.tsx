@@ -136,7 +136,7 @@ export function OrderTrace({ data, view, focus, inspect, change, money }: Props)
           )}
           {pinned ? (
             !view.missing_probes.length && (
-              <a className="trace-probe" href={'#' + findingRoute(view)}>
+              <a className="trace-probe" href={'#' + findingRoute({ ...view, tab: 'probe', run_id: view.probe.references[0].run_id })}>
                 <GitFork size={14} />
                 {t('Open verified pair')}
               </a>
@@ -175,7 +175,7 @@ export function OrderTrace({ data, view, focus, inspect, change, money }: Props)
               const decision = events.find((e) => e.type === 'decision' && e.frame === batch)
               const assigned = events.find((e) => e.type === 'assignment')
               const end = outcome(events)
-              const jump = (e: Dict) => inspect(data, run, e.frame, pid, e.type === 'decision' ? 1 : 4)
+              const jump = (e: Dict) => inspect(data, run, e.frame, pid, e.type === 'decision' ? 2 : 4)
               const isBase = algorithm === base
               return (
                 <tr key={algorithm}>

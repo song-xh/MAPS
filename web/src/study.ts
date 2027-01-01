@@ -13,6 +13,35 @@ export function viewQuery() {
   return query
 }
 
+// Only decision time and the earning platform constrain the ledger.
+export type LedgerWindow = { start_s?: number; end_s?: number; platform?: string }
+
+export function ledgerWindow(values: Dict = {}): LedgerWindow {
+  const result: LedgerWindow = {}
+  for (const key of ['start_s', 'end_s'] as const) {
+    if (values[key] != null && values[key] !== '') result[key] = Number(values[key])
+  }
+  if (values.platform) result.platform = values.platform
+  return result
+}
+
+export function currentWindow(experiment: string) {
+  const selected = locationParams().get('window')
+  return ledgerWindow(selected ? JSON.parse(selected) : stored('profit/' + experiment).filters)
+}
+
+export function rememberWindow(values: Dict) {
+  const params = locationParams()
+  params.set('window', JSON.stringify(ledgerWindow(values)))
+  history.replaceState(history.state, '', location.hash.split('?')[0] + '?' + params)
+}
+
+export function probeQuery(query: URLSearchParams, target: Dict) {
+  for (const key of ['probe', 'peer', 'batch', 'parcel', 'platform'] as const)
+    if (target[key] != null) query.set(key, String(target[key]))
+  return query
+}
+
 export function pinRuns(data: Dict) {
   const search = viewQuery()
   const methods = data.sources.filter((r: Dict) => r.seed === data.seed)
@@ -24,6 +53,9 @@ export function pinRuns(data: Dict) {
 }
 
 export function runLink(runId: string, tab: string, query = viewQuery()) {
+  const window = locationParams().get('window')
+  if (window && query.get('view') === locationParams().get('view') && location.hash.startsWith('#runs/'))
+    query.set('window', window)
   const search = query.toString()
   return 'runs/' + runId + '/' + tab + (search ? '?' + search : '')
 }
@@ -33,6 +65,7 @@ export function openBatch(runId: string, batch: number, parcel?: string, stage =
   query.set('batch', String(batch))
   query.set('stage', String(stage))
   if (parcel) query.set('parcel', parcel)
+  query.set('compare', '1')
   location.hash = runLink(runId, 'simulation', query)
 }
 
@@ -70,6 +103,7 @@ export function positionReplay(id: string, params: URLSearchParams) {
     'replay/' + id,
     JSON.stringify({
       ...state,
+      compare: params.has('compare') || state.compare,
       follow: false,
       position: (batch - 1) * 5 + Math.max(0, Math.min(4, stage)),
       decision_time_s: params.has('decision_time_s') ? Number(params.get('decision_time_s')) : undefined,

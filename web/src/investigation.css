@@ -96,3 +96,44 @@
 .case-finder button:hover:not(:disabled) {
   text-decoration: underline;
 }
+
+.ledger-lens {
+  display:grid;
+  grid-template-columns:minmax(0,1.7fr) minmax(310px,1fr);
+  background:#fff;
+  border:1px solid var(--line);
+  border-radius:14px;
+  overflow:hidden;
+  color:var(--ink);
+}
+.lens-left,.lens-orders { min-width:0; padding:14px 16px }
+.lens-left .batch-overview { padding:10px 0 0; border:0; box-shadow:none; border-radius:0 }
+.lens-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px }
+.lens-header strong { font-size:15px }
+.lens-header label,.lens-amount { display:grid;gap:3px }
+.lens-header select { min-height:25px;max-width:140px;font-size:12px;padding:2px 18px 2px 5px }
+.lens-header b { font-size:16px; letter-spacing:-.25px }
+.lens-amount { color:#096c67; border-left:1px solid var(--line);padding-left:14px }
+.lens-amount b { font-size:20px }
+.lens-orders { background:#f7f9fc; border-left:1px solid var(--line) }
+.lens-orders .an-between { margin-bottom:6px }
+.lens-item { display:grid; grid-template-columns:minmax(0,1fr) 52px; gap:4px; align-items:center }
+.lens-item button { background:none; border:0; color:#324964; border-radius:6px; min-height:28px; padding:4px; font:inherit; font-size:12px; cursor:pointer }
+.lens-item button:first-child { display:grid; grid-template-columns:max-content 1fr 66px; align-items:center; text-align:left; gap:6px }
+.lens-item button:hover,.lens-item button[aria-pressed=true] { background:#e1ebff; color:#204eaf }
+.lens-item button:last-child { display:flex; justify-content:center; gap:3px; align-items:center; color:#2454ab }
+.lens-item b { text-align:right; font-weight:600 }
+.lens-rail { position:relative; height:14px; background:linear-gradient(90deg,transparent calc(50% - .5px),#bcc9d6 calc(50% - .5px),#bcc9d6 calc(50% + .5px),transparent calc(50% + .5px)) }
+.lens-rail i { position:absolute; top:2px; height:10px; min-width:1px }
+.lens-rail .gain { left:50%; background:#088474; border-radius:0 3px 3px 0 }
+.lens-rail .loss { right:50%; background:#bf5c32; border-radius:3px 0 0 3px }
+.ledger-lens .lens-reason { color:#8a4c1a }
+.ledger-lens .batch-cursor.pinned { border-left:2px solid #a45520 }
+.ledger-lens .batch-strip:focus-visible { outline:2px solid #3267c8 }
+@media(max-width:1060px){.ledger-lens{grid-template-columns:minmax(0,1fr)}.lens-orders{border-left:0;border-top:1px solid var(--line)}}
+
+.op-page .lens-item button { color:#334967; font-size:12px; padding:4px 3px }
+.op-page .lens-item button:hover,.op-page .lens-item button[aria-pressed=true] { background:#dce8fd; color:#143473 }
+.op-page .lens-item button:last-child { color:#1d52b6 }
+.op-page .lens-header label { display:grid; font-size:12px; color:#253c5b }
+.op-page .lens-header b { font-variant-numeric:tabular-nums }
