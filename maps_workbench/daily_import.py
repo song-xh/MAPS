@@ -173,7 +173,16 @@ def _unique_orders(path, source, stats, invalid, rules, missing):
             if len(rules) > 1:
                 identifier = f"{group}:{identifier}"
             orders[key] = (second, idx, line, owner, identifier, raw)
-    return sorted(orders.values(), key=lambda item: item[:3])
+
+    def generation_order(item):
+        # Seeded parcel attributes follow the reviewed business key for simultaneous arrivals.
+        second, idx, line, owner, _, raw = item
+        group = source.group_id(idx)
+        if rules[group]["method"] == "order_id":
+            return second, 0, owner, raw.get("order_id") or f"anon-{idx + 1}-{line}", group
+        return second, 1, idx, line
+
+    return sorted(orders.values(), key=generation_order)
 
 
 def _prepare(options, source, output, network, progress):

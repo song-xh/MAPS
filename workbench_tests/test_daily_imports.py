@@ -76,6 +76,35 @@ def network(client):
     )
 
 
+def test_seeded_generation_orders_simultaneous_business_ids_within_platform(client, tmp_path):
+    network_id = network(client)
+    rows = [("b", "East"), ("a", "West"), ("a", "East")]
+
+    def preview(name, entries, method):
+        path = tmp_path / name
+        path.write_text("id,platform,time,x,y\n" + "".join(
+            f"{key},{owner},09:00:00,103.84,1.292\n" for key, owner in entries
+        ))
+        body = {"schema": "mapped-parcel-v2", "paths": [str(path)], "network": network_id,
+                "groups": [{"id": "g1", "deduplication": method}], "seed": 42}
+        response = client.post("/api/imports/datasets/preview", json=body).raise_for_status()
+        return response.json()["preview"]
+
+    first = preview("a.csv", rows, "order_id")
+    second = preview("b.csv", reversed(rows), "order_id")
+    assert [(r["source_platform"], r["source_order_id"]) for r in first] == [
+        ("East", "a"), ("East", "b"), ("West", "a")
+    ]
+    for a, b in zip(first, second, strict=True):
+        for field in ("order_id", "parcel_type", "fare_amount", "capacity_units"):
+            assert a[field] == b[field]
+    by_row = preview("c.csv", [*rows, ("", "West")], "exact")
+    assert [r["source_order_id"] for r in by_row] == ["b", "a", "a", ""]
+    anonymous = preview("d.csv", [("c", "East"), ("", "East"), ("9", "East")], "order_id")
+    assert [r["source_order_id"] for r in anonymous] == ["9", "", "c"]
+    assert anonymous[1]["order_id"] == "East:row-1-3"
+
+
 def test_day_dataset_preserves_labels_and_derives_only_missing_fields(client, tmp_path):
     source = tmp_path / "mixed.csv"
     source.write_text(
