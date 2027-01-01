@@ -226,6 +226,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   const returnBatch = first != null && step && outside
     ? 1 + Math.floor(((decisionTime! < (ledger.start_s ?? 0) ? ledger.start_s! : ledger.end_s! - 1) - first) / step)
     : null
+  const [previousWindow, setPreviousWindow] = useState<typeof ledger>()
   function extendLedger() {
     if (decisionTime == null || !step) return
     const next = {
@@ -233,6 +234,10 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
       start_s: ledger.start_s == null ? undefined : Math.min(ledger.start_s, decisionTime),
       end_s: ledger.end_s == null ? undefined : Math.max(ledger.end_s, frame?.time_s ?? decisionTime + step),
     }
+    setPreviousWindow(ledger)
+    applyWindow(next)
+  }
+  function applyWindow(next: typeof ledger) {
     const key = 'profit/' + experiment.id
     const state = stored(key)
     sessionStorage.setItem(key, JSON.stringify({ ...state, filters: next }))
@@ -294,6 +299,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
                 {outside && <> · {t('Outside window')}</>}
                 {returnBatch && <button onClick={() => jump(returnBatch, 4)}>{t('Back to B{{n}}', { n: returnBatch })}</button>}
                 {outside && frame && <button onClick={extendLedger}>{t('Extend window')}</button>}
+                {previousWindow && <button onClick={() => {applyWindow(previousWindow);setPreviousWindow(undefined)}}>{t('Undo')}</button>}
               </span>
             )}
             {frameNo && (!archive || comparison) && (

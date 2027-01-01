@@ -478,6 +478,8 @@ function Ledgers({ data, group, update, state }: Section) {
                 'OP',
                 'Δ OP',
                 'Unattributed',
+                'Repositioning cost',
+                'Reconciliation gap',
               ].map((s) => (
                 <th key={s}>{t(s)}</th>
               ))}
@@ -512,6 +514,8 @@ function Ledgers({ data, group, update, state }: Section) {
                       <Gap value={row.gap} />
                     </td>
                     <td>{money(row.unattributed)}</td>
+                    <td>{money(row.reposition_cost)}</td>
+                    <td>{money(row.residual)}</td>
                   </tr>
                 )
               }),
@@ -822,7 +826,7 @@ function initialView(storage: string, run: Run) {
       top: 0,
       page: undefined,
     }
-  if (state.seed != null && state.seed !== run.seed) return { ...state, focus: {}, page: 0, top: 0 }
+  if (state.seed != null && state.seed !== run.seed) return { ...state, lens: undefined, focus: {}, page: 0, top: 0 }
   return state
 }
 
@@ -836,7 +840,9 @@ export default function Profit({ experiment, run, view }: Props) {
     window.addEventListener('hashchange', navigate)
     return () => window.removeEventListener('hashchange', navigate)
   }, [storage, run])
+  const [undo, setUndo] = useState<Dict>()
   const update: Patch = (next) => {
+    if (next.filters) setUndo(state.filters ?? {})
     const params = locationParams()
     const restore = params.get('restore')
     if (restore || next.focus) {
@@ -993,6 +999,11 @@ export default function Profit({ experiment, run, view }: Props) {
           )}
         </p>
       </div>
+      {undo && <div className="an-row">
+        <button className="undo-window" onClick={() => {update({filters:undo,page:0});setUndo(undefined)}}>
+          {t('Undo filter change')} · {undo.platform || t('All ledgers')} · {clock(undo.start_s ?? data.window.first_s)}–{clock(undo.end_s ?? data.window.limit_s)}
+        </button>
+      </div>}
       <ProfitLens data={data} state={state} update={update} inspect={inspect} clock={clock} pending={query.isPlaceholderData} />
       {!query.isPlaceholderData &&
         data.groups.flatMap((g: Dict) => dataRows(g)).filter((m: Dict) => !m.scope.legacy).length > 1 && (

@@ -91,15 +91,19 @@ export function BatchOverview({ frames, gap, window: w, arrivalEnd, clock, disab
         </div>
         <div
           className="batch-strip"
-          role={gap ? 'slider' : 'img'}
-          tabIndex={gap ? 0 : undefined}
-          aria-valuemin={gap ? 1 : undefined}
-          aria-valuemax={gap ? batch(limit - 1) : undefined}
-          aria-valuenow={gap ? batch(hover ?? start) : undefined}
+          role="slider"
+          tabIndex={0}
+          aria-valuemin={1}
+          aria-valuemax={batch(limit - 1)}
+          aria-valuenow={batch(hover ?? start)}
+          aria-valuetext={'B' + batch(hover ?? start) + ' · ' + clock(hover ?? start)}
           onKeyDown={(e) => {
-            if (!gap || disabled) return
+            if (disabled) return
             const x = hover ?? start
-            if (e.key === 'Enter') gap.inspect(batch(x))
+            if (e.key === 'Enter') {
+              if (gap) gap.inspect(batch(x))
+              else select(x, endOf(x))
+            }
             else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
               const next = Math.max(first, Math.min(first + (batch(limit - 1) - 1) * step, x + (e.key === 'ArrowLeft' ? -step : step)))
               setHover(next)

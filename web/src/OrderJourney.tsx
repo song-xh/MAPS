@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { label, type Dict } from './api'
 import { t } from './i18n'
 import './orderJourney.css'
@@ -13,7 +14,7 @@ function mark(e: Dict): string | undefined {
     case 'origin_receipt': return t('Origin receipt')
     case 'serving_receipt': return t('Serving receipt')
     case 'lifecycle': {
-      const name: Record<string,string> = { waiting:'Arrived', collected:'Collected', station_queued:'Unloaded',
+      const name: Record<string,string> = { waiting:'Arrived', collected:'Collected', station_queued:'Queued at station', unloaded:'Unloaded',
         expired:'Expired', delivered:'Delivered' }
       return name[e.to_status] && t(name[e.to_status])
     }
@@ -29,6 +30,7 @@ export function OrderJourney({rows, data, focus, jump}: {
   focus: number
   jump: (run: string, batch: number, stage: number) => void
 }) {
+  const [attempts, setAttempts] = useState(false)
   const times = new Set<number>()
   const lanes = rows.flatMap(({algorithm, order, run}) => {
     if (!order?.events?.length) return []
@@ -42,7 +44,10 @@ export function OrderJourney({rows, data, focus, jump}: {
     return [{algorithm, order, run, cells}]
   })
   if (!times.size) return null
-  const frames = [...times].sort((a,b) => a-b)
+  const all = [...times].sort((a,b) => a-b)
+  const milestones = all.filter(batch => focus === batch || lanes.some(({cells}) =>
+    cells.get(batch)?.some(e => !['auction_attempts','intent_candidates'].includes(e.type))))
+  const frames = attempts || !milestones.length ? all : milestones
   const inside = (frame:number) => {
     const s = data.window.first_s + (frame - 1) * data.window.step_s
     return s >= data.filters.start_s && s < data.filters.end_s
@@ -50,6 +55,10 @@ export function OrderJourney({rows, data, focus, jump}: {
   return <div className="order-journey">
     <div className="an-between">
       <strong>{t('Order history')}</strong>
+      {milestones.length > 0 && milestones.length < all.length &&
+        <button aria-pressed={attempts} onClick={() => setAttempts(!attempts)}>
+          {attempts ? t('Key events') : t('Show auction attempts')} · {all.length - milestones.length}
+        </button>}
       <small>{t('Shaded batches are outside the ledger window. Each column is a recorded batch.')}</small>
     </div>
     <div className="journey-grid" style={{gridTemplateColumns:'auto repeat(' + frames.length + ', minmax(138px, 1fr))'}}>
@@ -59,8 +68,9 @@ export function OrderJourney({rows, data, focus, jump}: {
         <b>{label(algorithm)}</b>
         {frames.map(batch => <div key={batch} data-current={focus === batch} data-out={!inside(batch)}>
           {cells.get(batch)?.map(e => <button key={e.line} data-kind={e.type}
-            title={'events.jsonl · ' + e.line} onClick={() => jump(run,batch,e.type === 'decision' ? 2 : e.stage === 'auction' ? 3 : 4)}>
+            title={['events.jsonl · ' + e.line, e.vehicle_ids?.join(', '), e.assignment_id].filter(Boolean).join(' · ')} onClick={() => jump(run,batch,e.type === 'decision' ? 2 : e.stage === 'auction' ? 3 : 4)}>
             {mark(e)}
+            {e.type.endsWith('_receipt') && !cells.get(batch)?.some(r => r.type === 'assignment') && ' · OP +0'}
           </button>)}
         </div>)}
       </div>)}

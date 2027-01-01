@@ -1215,6 +1215,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
     }).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)]))
   })
   const [baselines, setBaselines] = useState(() => stored(storage).baselines ?? {})
+  const [undo, setUndo] = useState<Filters>()
   const [showExport, setExport] = useState(false)
   const changeBaseline = (key: string, method: string) => {
     const next = { ...baselines, [key]: method }
@@ -1255,7 +1256,10 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
     (v, i) => steps <= 500 || v % 60 === 0 || i === 0 || v === w.start_s || v === w.end_s,
   )
   bounds.push(w.limit_s)
-  const filter = (values: Filters) => setFilters({ ...filters, ...values })
+  const filter = (values: Filters) => {
+    setUndo(filters)
+    setFilters({ ...filters, ...values })
+  }
   const exportParams = compare ? '?' + search : params
   const partial = w.start_s !== w.first_s || w.end_s !== w.limit_s
   function openSample(id: string) {
@@ -1395,6 +1399,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
       ) : (
         <>
           <div className="an-row an-filter">
+            {undo && <button className="undo-window" onClick={() => {setFilters(undo);setUndo(undefined)}}>{t('Undo filter change')}</button>}
             <ListFilter size={16} />
             <select
               aria-label={t('Platform')}
@@ -1453,7 +1458,7 @@ export default function Analysis({ experiment, run, onSelect, compare, setCompar
               </Button>
             )}
             {(partial || f.platform || f.region || f.parcel_type) && (
-              <Button variant="ghost" size="sm" onClick={() => setFilters({})}>
+              <Button variant="ghost" size="sm" onClick={() => { setUndo(filters); setFilters({}) }}>
                 {t('Reset')}
               </Button>
             )}

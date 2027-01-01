@@ -1,4 +1,11 @@
 export default {
+  'Key events':'关键事件',
+  'Show auction attempts':'展开其余竞价批次',
+  'Download query results':'下载查询结果',
+  'Queued at station':'站点排队',
+  'Undo filter change':'撤销筛选变动',
+  'Undo':'撤销',
+  'Repositioning cost':'空车调位成本',
   'First change in assignment or feasibility':'首次分配或可行性变化',
   'Courier load and commitments':'配送员载荷与分配来源',
   'Order to receipts':'订单到回执的事件链',

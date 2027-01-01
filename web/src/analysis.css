@@ -771,6 +771,7 @@
   }
 }
 
+.undo-window{padding:4px 8px;background:#ecf3ff;border-radius:6px;color:#2756ad;font-size:12px}
 .an-drill{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-height:165px;overflow:auto;margin-top:8px;font-size:12px}
 .an-drill strong{flex-basis:100%;color:#385774}
 .an-drill select{max-width:100%}
