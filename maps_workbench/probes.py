@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from . import algorithms, probe_pair, study, trajectory
+from . import algorithms, probe_branches, probe_pair, study, trajectory
 from .probe import probe
 from .spec import MIXED, TARGET
 from .storage import database, home, timestamp
@@ -17,15 +17,25 @@ from .storage import database, home, timestamp
 router = APIRouter(prefix="/api/runs/{key}/probes")
 
 
-class Trial(BaseModel):
+class Boundary(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch: int = Field(ge=1)
     platform: str
+    allow_future: bool = False
+
+
+class Trial(Boundary):
     mode: Literal["pool", "batch", "mechanism"]
     parcel_id: str | None = None
-    allow_future: bool = False
     mechanism: str | None = None
     extra_methods: list[str] = []
+
+
+class Branch(Boundary):
+    mode: Literal["policy", "mechanism", "courier"]
+    end_batch: int = Field(ge=1)
+    parcel_id: str | None = None
+    replacement: str = Field(min_length=1)
 
 
 _HISTORY = {
@@ -129,14 +139,18 @@ def options(key: str, view: str | None = None, pins: str | None = None):
     return {**design, "saved": saved_probes(root, exp)}
 
 
-def _selection(design, trial):
+def _boundary(design, trial):
     if design["reason"]:
         raise ValueError(design["reason"])
     if trial.batch > design["frames"] or trial.platform not in design["platforms"]:
         raise ValueError("Select a recorded batch and a platform in the reference scope.")
-    methods = design["methods"]
-    if methods[0]["future_orders"] and not trial.allow_future:
+    if design["methods"][0]["future_orders"] and not trial.allow_future:
         raise ValueError("The reference requires future orders. Allow that input or choose a different reference.")
+
+
+def _selection(design, trial):
+    _boundary(design, trial)
+    methods = design["methods"]
     if trial.mode == "mechanism":
         if trial.extra_methods or trial.mechanism not in design["mechanisms"]:
             raise ValueError("Select exactly one different cooperation mechanism and keep all policies fixed.")
@@ -211,10 +225,63 @@ def create(key: str, trial: Trial, view: str | None = None, pins: str | None = N
     return data
 
 
+@router.get("/branches")
+def branches(key: str):
+    return probe_branches.list_branches(home(), key)
+
+
+@router.post("/branches/couriers")
+def couriers(key: str, trial: Boundary, view: str | None = None, pins: str | None = None):
+    root = home()
+    _, _, design = _design(root, key, view, pins)
+    _boundary(design, trial)
+    return probe("couriers", root=str(root), key=key, batch=trial.batch, platform=trial.platform)
+
+
+@router.post("/branches", status_code=202)
+def start_branch(key: str, trial: Branch, view: str | None = None, pins: str | None = None):
+    root = home()
+    _, run, design = _design(root, key, view, pins)
+    _boundary(design, trial)
+    if not trial.batch <= trial.end_batch <= design["frames"]:
+        raise ValueError("Choose an end batch from the intervention through the last recorded batch.")
+    data = trial.model_dump()
+    if trial.mode == "policy":
+        methods = design["methods"][1:] + design["extras"]
+        method = next((m for m in methods if (m["run_id"] or m["algorithm"]) == trial.replacement), None)
+        if not method or method["algorithm"] == design["platform_policies"].get(trial.platform):
+            raise ValueError("Select a different local policy.")
+        if not method["supported"]:
+            raise ValueError(method["reason"])
+        if method["future_orders"] and not trial.allow_future:
+            raise ValueError("This policy requires access to future orders.")
+        data["method"] = method
+    elif trial.mode == "mechanism":
+        if trial.replacement not in design["mechanisms"]:
+            raise ValueError("Select exactly one different cooperation mechanism and keep all policies fixed.")
+    elif not trial.parcel_id:
+        raise ValueError("Choose a local assignment.")
+    return probe_branches.start(root, run, data)
+
+
+@router.get("/branches/{branch_id}")
+def branch(key: str, branch_id: str):
+    return probe_branches.load_branch(home(), key, branch_id)
+
+
+@router.post("/branches/{branch_id}/cancel")
+def cancel_branch(key: str, branch_id: str):
+    return probe_branches.cancel(home(), key, branch_id)
+
+
 @router.get("/{probe_id}/histories")
 def histories(key: str, probe_id: str, parcel: str, peer: str | None = None, view: str | None = None):
     root = home()
     exp = study.experiment_for(root, key, view)
+    saved = exp.get("view", {}).get("probe")
+    if (not peer and saved and saved["parcel_id"] == parcel
+            and saved["references"][0] == {"run_id": key, "probe_id": probe_id}):
+        peer = saved["references"][1]["probe_id"]
     settings = {r["id"]: r["settings"] for r in exp["runs"]}
     first = probe_pair.load_probe(root, key, probe_id)
     methods = {m["run_id"] for m in first["results"] if m["supported"] and m["outcome"] and not m["reference"]}

@@ -168,20 +168,24 @@ def _replace_policy(state, method, platform, matcher, session):
         observer.session = session
 
 
+def unavailable(state, trial, method, *, full=True):
+    if not method["supported"]:
+        return method["reason"]
+    if method["future_orders"] and not trial["allow_future"]:
+        return "This policy requires access to future orders."
+    if full and state.settings["algorithm"] == "fed-ltd":
+        return "The residual bidder requires the original local plan."
+    if full and method["algorithm"] == "ramcom" and state.batch > 1:
+        return "RamCOM needs its own earlier random matcher draws."
+
+
 def _alternative(root, state, trial, method, row):
     platform = trial["platform"]
     name = method["algorithm"]
     full = trial["mode"] == "batch"
-    if not method["supported"]:
-        return
-    if method["future_orders"] and not trial["allow_future"]:
-        row.update(supported=False, reason="This policy requires access to future orders.")
-        return
-    if full and state.settings["algorithm"] == "fed-ltd":
-        row.update(supported=False, reason="The residual bidder requires the original local plan.")
-        return
-    if full and name == "ramcom" and state.batch > 1:
-        row.update(supported=False, reason="RamCOM needs its own earlier random matcher draws.")
+    reason = unavailable(state, trial, method, full=full)
+    if reason:
+        row.update(supported=False, reason=reason)
         return
     settings = (runs.get_run(root, method["run_id"])["settings"] if method["run_id"]
                 else {"algorithm": name})

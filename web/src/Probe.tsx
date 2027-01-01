@@ -18,9 +18,10 @@ import { locationParams, runLink, viewQuery, type ProbePosition } from './study'
 import { Button, ErrorNotice, Loading } from './ui'
 import { PolicyHistory, ProbeReport, type Policy, type ProbeResult, type Summary } from './probeReport'
 import { probeQuery } from './ProbeHistory'
+import { ProbeBranch, openBranch } from './ProbeBranch'
 import './probe.css'
 
-type Options = {
+export type Options = {
   platforms: string[]
   frames: number
   reason: string | null
@@ -52,6 +53,7 @@ export default function Probe({
   onPosition,
 }: { run: Run; experiment: Experiment } & TrackPosition) {
   const id = locationParams().get('probe')
+  const branch = locationParams().get('branch')
   const path = '/api/runs/' + run.id + '/probes'
   const url = path + '?' + viewQuery()
   const options = useQuery({
@@ -73,6 +75,17 @@ export default function Probe({
     structuralSharing: false,
   })
   const records = options.data?.saved ?? []
+  if (branch) {
+    return (
+      <div className="probe">
+        <ErrorNotice error={options.error} />
+        {options.isLoading && <Loading text={t('Reading probe…')} />}
+        {options.data && (
+          <ProbeBranch run={run} options={options.data} branch={branch} onPosition={onPosition} />
+        )}
+      </div>
+    )
+  }
   function reopen(key: string, parcel?: string) {
     const record = records.find((r) => r.id === key)
     if (!record) return
@@ -91,6 +104,13 @@ export default function Probe({
           <p>{t('Probes are saved separately and excluded from paired statistics.')}</p>
         </div>
         <div className="row wrap">
+          {saved.data && (
+            <Button variant="outline" onClick={() =>
+              openBranch(run.id, saved.data!.batch, saved.data!.platform, saved.data!.parcel_id)
+            }>
+              <GitFork /> {t('Short branch')}
+            </Button>
+          )}
           <select
             aria-label={t('Saved probes')}
             disabled={!records.length}
@@ -264,6 +284,14 @@ function Setup({
             </span>
           </label>
         ))}
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => openBranch(run.id, Number(batch), platform, parcel)}
+          disabled={!Number.isInteger(Number(batch)) || Number(batch) < 1 || Number(batch) > frames}
+        >
+          <GitFork /> {t('Short branch')}
+        </Button>
         {mode === 'mechanism' && (
           <label>
             {t('Replacement mechanism')}

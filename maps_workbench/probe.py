@@ -107,6 +107,10 @@ if __name__ == "__main__":
             from .probe_trial import evaluate
 
             response = evaluate(**data)
+        elif sys.argv[1] == "couriers":
+            from .probe_branch import courier_choices
+
+            response = courier_choices(**data)
         else:
             response = _dry_run(**data)
     print(json.dumps(response))

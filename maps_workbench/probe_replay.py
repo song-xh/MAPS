@@ -92,13 +92,14 @@ def _inputs(root, run):
     return settings
 
 
-def _records(root, run, batch):
-    for start in range(0, batch, replay.CHUNK_FRAMES):
+def recorded_frames(root, run, batch, first=1):
+    offset = (first - 1) // replay.CHUNK_FRAMES * replay.CHUNK_FRAMES
+    for start in range(offset, batch, replay.CHUNK_FRAMES):
         count = min(batch - start, replay.CHUNK_FRAMES)
         frames = replay.published_chunk(root, run["id"], start // replay.CHUNK_FRAMES, batch)
         if len(frames) != count:
             raise ValueError(f"Batch {start + len(frames) + 1} is missing from the recorded prefix.")
-        yield from frames
+        yield from frames[max(0, first - start - 1):]
 
 
 @dataclass
@@ -112,7 +113,7 @@ class _Source:
     catalog: dict
 
     @contextmanager
-    def fork(self):
+    def fork(self, checkpoint=None):
         """Replay from reset so each branch owns its policy, random streams and settlement."""
         factory = None if self.settings["mode"] == TARGET else partial(algorithms.make_session, self.settings)
         frames = []
@@ -123,7 +124,9 @@ class _Source:
         with open_episode(self.config, self.prepared, create,
                           seed=self.settings["seed"], observer=observer) as episode:
             state = ProbeState(self, episode, frames)
-            for number, stored in enumerate(_records(self.root, self.run, self.batch), 1):
+            for number, stored in enumerate(recorded_frames(self.root, self.run, self.batch), 1):
+                if checkpoint:
+                    checkpoint("prefix", number)
                 _before(number, stored, episode)
                 if number == self.batch:
                     state.recorded = stored
@@ -156,8 +159,8 @@ class ProbeState:
     def observations(self):
         return self.environment.current_observations
 
-    def fork(self):
-        return self._source.fork()
+    def fork(self, checkpoint=None):
+        return self._source.fork(checkpoint)
 
     def decide(self):
         return self._episode.decide()
@@ -172,9 +175,20 @@ class ProbeState:
             _completed(self.recorded, frame)
             return frame
 
+    def verify_through(self, end, checkpoint):
+        """Advance an unchanged control, yielding each verified recording in order."""
+        source = self._source
+        for number, stored in enumerate(
+            recorded_frames(source.root, source.run, end, first=self.batch), self.batch
+        ):
+            checkpoint("control", number)
+            _before(number, stored, self._episode)
+            _completed(stored, self.step())
+            yield stored
+
 
 @contextmanager
-def restore(root: Path, run: dict, batch: int):
+def restore(root: Path, run: dict, batch: int, checkpoint=None):
     """Rebuild from the run's pinned inputs. Recorded frames are evidence for comparison."""
     if not 1 <= batch <= run["frames"]:
         raise ValueError(f"Batch {batch} is outside the published run.")
@@ -184,10 +198,12 @@ def restore(root: Path, run: dict, batch: int):
         if not meta.get("evidence_version"):
             raise ValueError("The run lacks the decision evidence required to verify a replay.")
         _check("Replay settings", meta.get("settings"), settings)
+        if checkpoint:
+            checkpoint("preparing", 0)
         config, prepared = prepare_run(settings)
         try:
             source = _Source(root, run, batch, settings, config, prepared, catalog)
-            with source.fork() as state:
+            with source.fork(checkpoint) as state:
                 yield state
         finally:
             prepared.road_network.close()
