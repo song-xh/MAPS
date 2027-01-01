@@ -24,6 +24,7 @@ type Query = Dict & { kind: keyof typeof questions; answer: Dict; matched: boole
 type Comparison = { queries: Query[]; run_ids: string[]; parcel_id: string }
 type Props = {
   ledgerWindow?: Dict
+  baselines?: Record<string, string>
   close?: () => void
   courier?: string
   couriers: string[]
@@ -57,8 +58,9 @@ function Answer({ query, props }: { query: Query; props: Props }) {
   if (!answer) return null
   if (kind === 'first' || kind === 'change') {
     const r = kind === 'change' ? answer : answer.first
+    const stage = r?.dimensions?.includes('assignment') ? 4 : 2
     return <p>
-      {r && <button onClick={() => jump(r, props.runId, 2)}>{props.clock(r.decision_time_s)} · {parcel(r.parcel_id)} ↗</button>}
+      {r && <button onClick={() => jump(r, props.runId, stage)}>{props.clock(r.decision_time_s)} · {parcel(r.parcel_id)} ↗</button>}
       {r?.dimensions?.map((s:string) => ' · ' + t(s))}
       {answer.reason && t(answer.reason)}
     </p>
@@ -234,15 +236,18 @@ function CompareDialog(props: Props & { close: () => void }) {
     queryFn: () => api<Dict[]>('/api/runs/' + runId + '/probes/branches'),
     enabled: kind === 'window' && !runId.startsWith('preset:'),
   })
-  const methods = data.methods.filter(m => m.id && (!props.pair || props.pair.split(',').includes(m.id)))
+  const branchOnly = kind === 'window' && !!branch
+  const methods = data.methods.filter(m => m.id &&
+    (branchOnly ? m.id === runId : !props.pair || props.pair.split(',').includes(m.id)))
   const ledger = props.ledgerWindow ?? {}
   const [platform, setPlatform] = useState(branch ? '' : ledger.platform ?? '')
   const end = Math.min(...methods.map((m) => m.analysis_end_s ?? Infinity))
   const moments = data.timeline.filter((m) => m.decision_time_s < end)
   const [left, setLeft] = useState<number>(() => locationParams().has('branchFrom')
     ? Number(locationParams().get('branchFrom')) : ledger.start_s ?? moments[0]?.decision_time_s)
-  const [right, setRight] = useState<number>(() => locationParams().has('branchUntil')
-    ? Number(locationParams().get('branchUntil')) : Math.min(ledger.end_s ?? end, end))
+  const [requestedRight, setRight] = useState<number>(() => locationParams().has('branchUntil')
+    ? Number(locationParams().get('branchUntil')) : ledger.end_s ?? end)
+  const right = Math.min(requestedRight, end)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
   const [result, setResult] = useState<Comparison>()
@@ -259,6 +264,9 @@ function CompareDialog(props: Props & { close: () => void }) {
     return () => cancelAnimationFrame(handle)
   }, [result])
   const windowed = ['all','window','platform_gap'].includes(kind) && isFinite(end) && moments.length > 0
+  const withGap = kind === 'all' || kind === 'platform_gap'
+  const groupBaselines = withGap && !baseline ? props.baselines : undefined
+  const queryParcel = kind === 'change' && !specific ? undefined : parcel
   async function compare() {
     const params = viewQuery()
     params.set(
@@ -266,11 +274,12 @@ function CompareDialog(props: Props & { close: () => void }) {
       JSON.stringify(Object.fromEntries(data.methods.filter((m) => m.id).map((m) => [methodKey(m), m.id]))),
     )
     if (kind) params.set('kind', kind)
-    if (props.pair && !(branch && kind === 'window')) params.set('pair', props.pair)
-    if (parcel && (kind !== 'change' || specific)) params.set('parcel', parcel)
+    if (props.pair && !branchOnly) params.set('pair', props.pair)
+    if (queryParcel) params.set('parcel', queryParcel)
     if (courier && ['all','courier'].includes(kind)) params.set('courier', courier)
-    if (baseline && ['all','platform_gap'].includes(kind)) params.set('baseline', baseline)
-    if (branch && kind === 'window') params.set('branch', branch)
+    if (baseline && withGap) params.set('baseline', baseline)
+    if (groupBaselines) params.set('baselines', JSON.stringify(groupBaselines))
+    if (branchOnly) params.set('branch', branch)
     if (windowed) {
       params.set('start_s', String(left))
       params.set('end_s', String(right))
@@ -298,9 +307,7 @@ function CompareDialog(props: Props & { close: () => void }) {
         </Button>
       </header>
       <p>
-        {(branch && kind === 'window' ? data.methods.filter(m => m.id === runId) : methods)
-          .map(methodLabel)
-          .join(' · ')}
+        {methods.map(methodLabel).join(' · ')}
         {parcel
           ? ' / ' + (catalog?.[parcel]?.label ?? parcel)
           : ' / ' + t('Select a parcel in the matrix to compare its history.')}
@@ -330,7 +337,7 @@ function CompareDialog(props: Props & { close: () => void }) {
             {props.couriers.map(id => <option key={id}>{id}</option>)}
           </select>
         </label>}
-        {['all','platform_gap'].includes(kind) && <label>
+        {withGap && <label>
           {t('OP reference')}
           <select value={baseline} onChange={e => setBaseline(e.target.value)}>
             <option value="">{t('Within each group')}</option>
@@ -379,7 +386,7 @@ function CompareDialog(props: Props & { close: () => void }) {
             </label>
           </>
         )}
-        {windowed && !branch && ledger.end_s > end && <span>{t('Query ends at the common deadline')} · {clock(end)}</span>}
+        {windowed && !branchOnly && requestedRight > end && <span>{t('Query ends at the common deadline')} · {clock(end)}</span>}
         {windowed && left >= right && <span>{t('Choose a window within the common deadline.')}</span>}
         <Button size="sm" disabled={windowed && left >= right} onClick={compare}>
           {t(pending ? 'Comparing…' : 'Run comparison')}
@@ -390,7 +397,7 @@ function CompareDialog(props: Props & { close: () => void }) {
           'Server time includes any index build. Repeat lookup uses the same process. Browser time covers the entire comparison.',
         )}
       </p>
-      {kind === 'window' && branch && <p>{t('Only the selected isolated branch is read. Its ledger is excluded from observed runs.')}</p>}
+      {branchOnly && <p>{t('Only the selected isolated branch is read. Its ledger is excluded from observed runs.')}</p>}
       <ErrorNotice error={error} />
       {result && (
         <>
@@ -400,7 +407,8 @@ function CompareDialog(props: Props & { close: () => void }) {
           <Button size="sm" variant="outline" onClick={() => {
             const a = document.createElement('a')
             a.href = URL.createObjectURL(new Blob([JSON.stringify({result, browser_ms:elapsed,
-              filters:{kind, parcel, courier, platform, baseline, branch: kind === 'window' ? branch : undefined,
+              filters:{kind, parcel: queryParcel, courier, platform, baseline: withGap ? baseline : undefined,
+                baselines: groupBaselines, branch: branchOnly ? branch : undefined,
                 start_s: windowed ? left : undefined, end_s:windowed ? right : undefined}},null,2)],{type:'application/json'}))
             a.download = 'maps-reads-' + runId.slice(0,8) + '.json'
             a.click()

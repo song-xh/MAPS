@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from maps_workbench import runs, trajectory, worker
+from maps_workbench import runs, study, trajectory, worker
 from maps_workbench.spec import ExperimentSpec
 
 
@@ -104,3 +104,27 @@ def test_nine_questions_keep_references_and_reconcile_by_order(pair):
     (folder / "frames-0000.json.gz").unlink()
     incomplete, = client.get(url + "/compare?kind=first").raise_for_status().json()["queries"]
     assert incomplete["matched"] and "Missing blocks" in incomplete["answer"]["reason"]
+
+
+def test_platform_gap_uses_the_current_group_baseline_before_the_saved_one(pair, tmp_path):
+    client, url, keys, _ = pair
+    run = runs.get_run(tmp_path, keys[0])
+    group = study.group_id(run)
+    saved = study.save_view(run["experiment_id"], study.ViewRequest(
+        title="Compare to MRA", run_id=keys[0], profit={"baselines": {group: "mra"}},
+    ))
+
+    def gap(**options):
+        response = client.get(url + "/compare", params={"kind": "platform_gap", "platform": "P1", **options})
+        query, = response.raise_for_status().json()["queries"]
+        assert query["matched"] and not query["diagnostics"]
+        return query["answer"]
+
+    original = gap(view=saved["id"])
+    assert original[keys[0]]["baseline"] == keys[1]
+    assert gap(baselines=json.dumps({group: "mra"})) == original
+    changed = {"view": saved["id"], "baselines": json.dumps({group: "greedy"})}
+    reverse = gap(**changed)
+    assert reverse[keys[1]]["baseline"] == keys[0]
+    assert reverse[keys[1]]["gap"] == pytest.approx(-original[keys[0]]["gap"])
+    assert gap(**changed, baseline=keys[1]) == original

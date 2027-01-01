@@ -358,7 +358,8 @@ def courier(key: str, vehicle_id: str, seed: int | None = None, pins: str | None
 def compare(key: str, seed: int | None = None, pins: str | None = None, view: str | None = None,
             parcel: str | None = None, start_s: int | None = None, end_s: int | None = None,
             platform: str = "", kind: str | None = None, courier: str | None = None,
-            baseline: str | None = None, branch: str | None = None, pair: str | None = None):
+            baseline: str | None = None, branch: str | None = None, pair: str | None = None,
+            baselines: str | None = None):
     from .query_evidence import KINDS, EXTENDED, compare_queries
 
     root, experiment, selected = _selection(key, seed, pins, view)
@@ -375,6 +376,7 @@ def compare(key: str, seed: int | None = None, pins: str | None = None, view: st
         raise ValueError("Select a parcel to compare its evidence.")
     return compare_queries(root, experiment, selected, parcel=parcel, start_s=start_s, end_s=end_s,
                            platform=platform, courier=courier, baseline=baseline, branch=branch, reference=key,
+                           baselines=TypeAdapter(dict[str, str]).validate_json(baselines) if baselines else None,
                            kinds=EXTENDED if kind == "all" else (kind,) if kind else KINDS)
 
 

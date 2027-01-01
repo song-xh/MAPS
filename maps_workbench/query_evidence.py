@@ -250,7 +250,7 @@ def _contributions(window, platform):
     return orders, fsum(unmatched)
 
 
-def _gap(selected, windows, baseline, diagnostics, saved):
+def _gap(selected, windows, baseline, diagnostics, baselines):
     """Order contributions and platform contributions are two views of the same recorded OP."""
     result = {}
     if baseline and baseline not in windows:
@@ -260,8 +260,8 @@ def _gap(selected, windows, baseline, diagnostics, saved):
         compatible = [r for r in selected if study.group_id(run) == study.group_id(r) and windows[r["id"]]]
         if baseline:
             peer = next(r for r in selected if r["id"] == baseline)
-        elif saved.get(study.group_id(run)):
-            ref = saved[study.group_id(run)]
+        elif baselines.get(study.group_id(run)):
+            ref = baselines[study.group_id(run)]
             peer = next((r for r in compatible if study.method_id(r) == ref), None)
             if peer is None:
                 diagnostics.append(f"Saved reference {ref} unavailable in this selection.")
@@ -325,7 +325,7 @@ def _branch_window(root, reference, branch, scan, stats, start, end, platform):
 
 
 def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None, end_s=None, platform="",
-            courier=None, baseline=None, branch=None, reference=None):
+            courier=None, baseline=None, branch=None, reference=None, baselines=None):
     if kind in ("change", "courier", "chain", "handoff"):
         from . import query_decisions
         return query_decisions.measure(root, experiment, selected, kind, scan, parcel=parcel, courier=courier,
@@ -351,12 +351,12 @@ def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None
         answer[run["id"]] = result
     if kind == "platform_gap":
         saved = experiment.get("view", {}).get("profit", {}).get("baselines", {})
-        answer = _gap(selected, answer, baseline, diagnostics, saved)
+        answer = _gap(selected, answer, baseline, diagnostics, {**saved, **(baselines or {})})
     return answer, diagnostics, _statistics(start, stats, scan)
 
 
 def compare_queries(root, experiment, selected, *, parcel=None, start_s=None, end_s=None, platform="", kinds=KINDS,
-                    courier=None, baseline=None, branch=None, reference=None):
+                    courier=None, baseline=None, branch=None, reference=None, baselines=None):
     """Bind all three reads to the same attempts and published frame counts."""
     queries = []
     for kind in kinds:
@@ -367,7 +367,8 @@ def compare_queries(root, experiment, selected, *, parcel=None, start_s=None, en
         if kind in ("parcel", "assignment", "chain") and not parcel:
             continue
         options = {"parcel": parcel, "start_s": start_s, "end_s": end_s, "platform": platform,
-                   "courier": courier, "baseline": baseline, "branch": branch, "reference": reference}
+                   "courier": courier, "baseline": baseline, "branch": branch, "reference": reference,
+                   "baselines": baselines}
         scan, index_read, repeat = [measure(root, experiment, selected, kind, raw, **options)
                                     for raw in (True, False, False)]
         answer = scan[0]
