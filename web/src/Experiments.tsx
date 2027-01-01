@@ -1060,7 +1060,7 @@ export function RunPage({
           ) : inProbe ? (
             <Probe key={location.hash} experiment={exp} run={run} onPosition={setProbePosition} />
           ) : inProfit ? (
-            <Profit key={run.id} experiment={exp} run={run} />
+            <Profit key={run.id} experiment={exp} run={run} view={view} />
           ) : inAnalysis ? (
             <Analysis
               experiment={exp}

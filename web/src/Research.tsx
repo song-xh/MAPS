@@ -112,7 +112,7 @@ export function CopyLink({ route }: { route: string }) {
   )
 }
 
-function findingRoute(view: Dict) {
+export function findingRoute(view: Dict) {
   const query = new URLSearchParams({ view: view.id })
   if (view.probe) {
     const [first, second] = view.probe.references

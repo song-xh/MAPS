@@ -4,7 +4,7 @@ import { base } from './Builder'
 import { t } from './i18n'
 import { Button } from './ui'
 import { runLink } from './study'
-import type { Dict, Experiment } from './api'
+import { methodKey, type Dict, type Experiment, type Run } from './api'
 import './investigation.css'
 
 const questions = [
@@ -31,18 +31,32 @@ const questions = [
   },
 ]
 
+function comparisonRun(experiment: Experiment) {
+  if (experiment.spec.variants?.length) return
+  const bySeed = new Map<number, Map<string, Run>>()
+  for (const run of experiment.runs) {
+    if (run.status !== 'succeeded') continue
+    const methods = bySeed.get(run.seed) ?? new Map<string, Run>()
+    methods.set(methodKey(run), run)
+    bySeed.set(run.seed, methods)
+  }
+  for (const methods of bySeed.values()) {
+    if (methods.size > 1) return methods.values().next().value
+  }
+}
+
 export function ResearchStart({ history, create }: { history: Experiment[]; create: (spec: Dict) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [source, setSource] = useState('')
-  const choices = history.filter(
-    (e) => !e.spec.variants?.length && e.runs.some((r) => r.status === 'succeeded'),
-  )
-  const current = choices.find((e) => e.id === source)
+  const choices = history.flatMap((experiment) => {
+    const run = comparisonRun(experiment)
+    return run ? [{ experiment, run }] : []
+  })
+  const current = choices.find(({ experiment }) => experiment.id === source)
   function open(question: (typeof questions)[number]) {
     dialog.current?.close()
-    const run = current?.runs.find((r) => r.status === 'succeeded')
-    if (run) {
-      location.hash = runLink(run.id, 'profit', new URLSearchParams({ find: question.id }))
+    if (current) {
+      location.hash = runLink(current.run.id, 'profit', new URLSearchParams({ find: question.id }))
       return
     }
     create({
@@ -74,11 +88,11 @@ export function ResearchStart({ history, create }: { history: Experiment[]; crea
         </div>
         <label>
           {t('Workload')}
-          <select value={current?.id ?? ''} onChange={(e) => setSource(e.target.value)}>
+          <select value={current?.experiment.id ?? ''} onChange={(e) => setSource(e.target.value)}>
             <option value="">{t('New editable example · Synthetic · Greedy + MRA')}</option>
-            {choices.map((e) => (
+            {choices.map(({ experiment: e, run }) => (
               <option key={e.id} value={e.id}>
-                {e.name} · {e.id.slice(0, 6)}
+                {e.name} · {t('Seed')} {run.seed} · {e.id.slice(0, 6)}
               </option>
             ))}
           </select>

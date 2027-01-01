@@ -20,7 +20,7 @@ import { DecisionFinder } from './DecisionFinder'
 import { OrderTrace } from './OrderTrace'
 import './analysis.css'
 
-type Props = { experiment: Experiment; run: Run }
+type Props = { experiment: Experiment; run: Run; view?: Dict }
 type Patch = (next: Dict) => void
 type Section = { data: Dict; group: Dict; state: Dict; update: Patch }
 const money = (n?: number | null, signed = false) =>
@@ -819,7 +819,7 @@ function initialView(storage: string, run: Run) {
   return state
 }
 
-export default function Profit({ experiment, run }: Props) {
+export default function Profit({ experiment, run, view }: Props) {
   const storage = 'profit/' + experiment.id
   const [state, setState] = useState<Dict>(() => initialView(storage, run))
   useEffect(() => {
@@ -990,6 +990,7 @@ export default function Profit({ experiment, run }: Props) {
       {state.focus?.parcel && !query.isPlaceholderData && (
         <OrderTrace
           data={data}
+          view={view}
           focus={state.focus}
           change={(focus) => update({ focus })}
           money={money}

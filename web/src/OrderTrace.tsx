@@ -4,11 +4,13 @@ import { api, label, paymentName, type Dict } from './api'
 import { clock, PoolAction } from './simulationBatch'
 import { pinRuns, runLink } from './study'
 import { t } from './i18n'
+import { findingRoute } from './Research'
 import { OrderLineage } from './OrderLineage'
 import './orderTrace.css'
 
 type Props = {
   data: Dict
+  view?: Dict
   focus: Dict
   inspect: (data: Dict, run: string, batch: number, parcel?: string, stage?: number) => void
   change: (focus: Dict) => void
@@ -66,7 +68,7 @@ function OrderProbe({
   )
 }
 
-export function OrderTrace({ data, focus, inspect, change, money }: Props) {
+export function OrderTrace({ data, view, focus, inspect, change, money }: Props) {
   const pid = focus.parcel
   const parcel = data.parcels[pid]
   const rows: Dict[] = data.groups.flatMap((g: Dict) =>
@@ -95,6 +97,12 @@ export function OrderTrace({ data, focus, inspect, change, money }: Props) {
   batches.sort((a, b) => a - b)
   const batch = focus.batch ?? batches[0]
   const references = decisions.get(batch)
+  const pinned =
+    view?.probe &&
+    view.seed === data.seed &&
+    view.probe.batch === batch &&
+    view.probe.parcel_id === pid &&
+    view.probe.platform === parcel.origin
   const filtered =
     data.filters.platform ||
     data.filters.start_s !== data.window.first_s ||
@@ -126,7 +134,16 @@ export function OrderTrace({ data, focus, inspect, change, money }: Props) {
               </select>
             </label>
           )}
-          {references && <OrderProbe data={data} parcel={parcel} batch={batch} references={references} />}
+          {pinned ? (
+            !view.missing_probes.length && (
+              <a className="trace-probe" href={'#' + findingRoute(view)}>
+                <GitFork size={14} />
+                {t('Open verified pair')}
+              </a>
+            )
+          ) : (
+            references && <OrderProbe data={data} parcel={parcel} batch={batch} references={references} />
+          )}
           <button
             aria-label={t('Close order trace')}
             title={t('Close order trace')}
