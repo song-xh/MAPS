@@ -5,7 +5,7 @@ import { ArrowUpRight, BookMarked, BookmarkPlus, Download, FlaskConical, Link2, 
 import { api, methodLabel, post, shortDate, type Dict, type Experiment, type Run } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import type { HistoryPosition } from './ProbeHistory'
-import { currentWindow, locationParams, positionReplay, probeQuery, runLink, stored, viewQuery } from './study'
+import { currentWindow, locationParams, positionReplay, probeQuery, runLink, runRoute, stored, viewQuery } from './study'
 import './research.css'
 
 export const defaultQuestion = {
@@ -117,17 +117,20 @@ export function focusedProbe(focus: Dict, seed: number, view?: Dict): Dict | und
   if (probe && probe.parcel_id === focus.parcel && probe.batch === focus.batch) return probe
 }
 
-export function pairRoute(probe: Dict, query: URLSearchParams) {
+function pairQuery(probe: Dict, query: URLSearchParams) {
   const [first, second] = probe.references
-  probeQuery(query, { probe: first.probe_id, peer: second.probe_id, batch: probe.batch,
+  return probeQuery(query, { probe: first.probe_id, peer: second.probe_id, batch: probe.batch,
     platform: probe.platform, parcel: probe.parcel_id })
-  return runLink(first.run_id, 'probe', query)
+}
+
+export function pairRoute(probe: Dict, query: URLSearchParams) {
+  return runLink(probe.references[0].run_id, 'probe', pairQuery(probe, query))
 }
 
 export function findingRoute(view: Dict) {
   const query = new URLSearchParams({ view: view.id })
-  if (view.probe && view.tab === 'probe') return pairRoute(view.probe, query)
-  return runLink(view.run_id, view.tab, query)
+  if (view.probe && view.tab === 'probe') pairQuery(view.probe, query)
+  return runRoute(view.run_id, view.tab, query)
 }
 
 function MissingProbes({ view }: { view: Dict }) {
@@ -341,8 +344,10 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
                 variant="outline"
                 disabled={unavailable}
                 onClick={() => {
-                  if (location.hash === '#' + link) location.reload()
-                  else location.hash = link
+                  if (view?.id === v.id) {
+                    history.replaceState(history.state, '', '#' + link)
+                    location.reload()
+                  } else location.hash = link
                   close()
                 }}
               >

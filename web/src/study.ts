@@ -52,12 +52,16 @@ export function pinRuns(data: Dict) {
   return search
 }
 
+export function runRoute(runId: string, tab: string, query: URLSearchParams) {
+  const search = query.toString()
+  return 'runs/' + runId + '/' + tab + (search ? '?' + search : '')
+}
+
 export function runLink(runId: string, tab: string, query = viewQuery()) {
   const window = locationParams().get('window')
   if (window && query.get('view') === locationParams().get('view') && location.hash.startsWith('#runs/'))
     query.set('window', window)
-  const search = query.toString()
-  return 'runs/' + runId + '/' + tab + (search ? '?' + search : '')
+  return runRoute(runId, tab, query)
 }
 
 export function openBatch(runId: string, batch: number, parcel?: string, stage = 4, bounds?: number[]) {

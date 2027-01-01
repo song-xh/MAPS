@@ -11,6 +11,28 @@ from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 
 
+def reopen_finding(browser, url, run, view):
+    page = browser.new_page()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    saved = url + "#runs/" + run + "/profit?view=" + view["id"]
+    page.goto(saved)
+    until = page.locator(".op-filters select").nth(1)
+    expect(until).to_have_value("33220")
+    until.select_option("33540")
+    expect(page.locator(".ledger-lens")).to_contain_text("95.1668")
+    page.locator(".research-strip button").click()
+    row = page.locator(".finding").filter(has_text=view["title"]).first
+    row.get_by_role("button", name="Copy view link").click()
+    expect(row.get_by_role("button", name="Link copied")).to_be_visible()
+    link = page.evaluate("navigator.clipboard.readText()")
+    assert link == saved, link
+    row.get_by_role("button", name="Reopen").click()
+    expect(until).to_have_value("33220")
+    expect(page.locator(".ledger-lens")).to_contain_text("68.8463")
+    page.close()
+    return link
+
+
 def check(page, url, run):
     page.goto(url + "#runs/" + run + "/analysis")
     # P1 #01 arrives two seconds after B14 opens. It is visible at the end of that batch.
@@ -44,9 +66,10 @@ def check(page, url, run):
         reads = json.loads(archive.read("queries.json"))
         assert reads["ledger_window"] == window
         assert all(q["matched"] for q in reads["queries"])
+    link = reopen_finding(page.context.browser, url, run, view)
     second = page.context.browser.new_page(viewport={"width": 1920, "height": 1080})
     second.add_init_script("localStorage.setItem('maps.language','zh')")
-    second.goto(url + "#runs/" + run + "/profit?view=" + view["id"])
+    second.goto(link)
     expect(second.locator("html")).to_have_attribute("lang", "zh-CN")
     expect(second.locator(".ledger-lens")).to_contain_text("-9.9093")
     expect(second.locator(".order-journey")).to_contain_text("B76")
