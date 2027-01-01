@@ -9,6 +9,11 @@ const prompts = {
   first: 'First pool divergence',
   equal: 'Different actions · same selected OP',
   outcome: 'Same action · different outcome',
+  assignment: 'Different assignments',
+  feasibility: 'Different feasible options',
+  bid: 'Different bid evidence',
+  settlement: 'Different settlement',
+  fulfillment: 'Different fulfillment',
   handoff: 'Same pool action · different handoff',
   agreement: 'Disagreement disappears in both probes',
 }

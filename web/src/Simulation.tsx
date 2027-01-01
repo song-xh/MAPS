@@ -56,6 +56,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
   const saveKey = 'replay/' + run.id
   const viewKey = 'map/' + experiment.id + '/' + run.seed
   const [saved] = useState(() => stored(saveKey))
+  const [pair, setPair] = useState<string>(() => stored(viewKey + '/matrix').pair ?? '')
   const [compare, setCompare] = useState(!archive || saved.compare === true || params.has('view'))
   const [follow, setFollow] = useState<boolean>(saved.follow ?? active(run))
   const [position, setPosition] = useState<number>(saved.position ?? 0)
@@ -399,7 +400,7 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
         </div>
         {parcel && comparison && point ? (
           <ParcelEvidence
-            url={url + '/evidence?' + params + '&parcel=' + encodeURIComponent(parcel)}
+            url={url + '/evidence?' + params + '&parcel=' + encodeURIComponent(parcel) + (pair ? '&pair=' + encodeURIComponent(pair) : '')}
             methods={comparison.methods}
             id={parcel}
             runId={run.id}
@@ -444,6 +445,10 @@ export default function Simulation({ experiment, run, onSelect }: Props) {
           onMap={onMap}
           onPick={(id) => select({ kind: 'parcel', id })}
           go={go}
+          courier={selection?.kind === 'courier' ? selection.id : undefined}
+          couriers={Object.keys(frame?.before?.vehicles ?? {})}
+          pair={pair}
+          setPair={setPair}
           ledgerWindow={ledger}
           baselines={baselines}
           storageKey={viewKey + '/matrix'}
