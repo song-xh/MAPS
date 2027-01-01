@@ -93,6 +93,31 @@ def test_generated_and_fixed_window_sources(tmp_path, network):
     assert item["source"]["row"] == 2 and item["raw"]["fare_amount"] == "14.50"
 
 
+def test_anonymous_pickup_keeps_its_empty_source_id(tmp_path, network):
+    paths = []
+    for day, timestamp in ((8, 1494205200), (9, 1494291600)):
+        path = tmp_path / f"order_201705{day:02d}"
+        path.write_text(f",{timestamp},{timestamp + 60},103.840,1.292,103.844,1.288\n")
+        paths.append(str(path))
+    draft = assets.preview_asset(tmp_path, "datasets", {
+        "format": "haikou", "paths": paths, "network": network, "crs": "EPSG:4326", "seed": 42,
+    })
+    data = assets.confirm(tmp_path, draft["id"])
+    meta, catalog = record(tmp_path, {
+        "dataset": data["id"], "network": network, "window_start": "09:00", "window_end": "09:01",
+        "pickups_per_platform": "all", "dropoffs_per_platform": "all",
+    })
+    assert len(catalog) == 2
+    for pid, ref in meta["order_sources"].items():
+        assert ref["order_id"] == ""
+        ref["order_id"] = pid.split(":", 1)[1]  # Existing recordings used the runtime ID.
+    frame_index.save_catalog(tmp_path / "runs" / "a", meta, catalog)
+    for pid in catalog:
+        item = order_lineage(tmp_path, "a", pid)
+        assert item["source"]["order_id"] == item["raw"]["order_id"] == ""
+        assert pid.endswith(f"anon-{item['source']['file']}-1")
+
+
 def test_review_copy_compares_window_sample_and_actual_fleet(tmp_path, network):
     path = tmp_path / "trips.csv"
     path.write_text("id,time,x,y\n" + "".join(

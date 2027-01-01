@@ -212,6 +212,7 @@ def import_dataset(options: dict, directory: Path) -> dict:
                 if haikou:
                     source_platform = path.name
                     attrs = _haikou_fields(raw)
+                    attrs["source_order_id"] = raw_id
                     if not raw_id:
                         raw_id = f"anon-{path.name}-{line}"
                         stats["anonymous_rows"] += 1

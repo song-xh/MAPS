@@ -89,6 +89,9 @@ def _imported(dataset, ref):
     source = {**ref, "group": row.get("source_group"), "sheet": None}
     raw = json.loads(row["source_values"]) if "source_values" in row else None
     if fixed:
+        # A recorded parcel key can include a generated ID for a blank input cell.
+        if raw is not None:
+            source["order_id"] = raw["order_id"].strip()
         group = {"header": dataset["format"] != "haikou", "timezone": dataset["timezone"]}
         generated = list(ATTRIBUTES) if dataset.get("derivation") else []
         mapping = {
