@@ -1,59 +1,29 @@
-# MAPS · Where does the profit gap come from?
+# MAPS · Which decision changed the profit gap?
 
-**Audience challenge** — On one recorded pickup, Greedy dispatches locally and MRA releases the order. Will the two methods still disagree when we give them the same fleet and pending orders?
+**Audience challenge** — Pick a recorded order. Find when the methods first differ, whose ledger changes and which explanation survives a controlled intervention.
 
 ## Live walkthrough · 4 minutes 30 seconds
 
-Use [the Haikou study and public contrast](../../workflows/research-evidence.md). Start in **OP gap** with the full window, seed 11 and Greedy as the group baseline. Have a pair saved for each example so the audience can choose a history immediately. Keep the two original runs visible.
+Open [the Haikou study](../../workflows/research-evidence.md), seed 11, and the built-in [Synthetic experiment](../../examples/experiment.json). Keep the paired trials, the B15–41 branch and an extracted evidence package available. Use the archived second Haikou seed for the two-receipt example. Keep the study name and seed visible when switching examples.
 
 | Time | Visitor action | Presenter |
 | --- | --- | --- |
-| 0:00–0:35 | Pick either the largest contribution or the earliest disagreement. | “Which pickup would you investigate first? We can start from profit or from the first moment the algorithms disagree.” |
-| 0:35–1:10 | Inspect P1 #10 and P2 #03. Open a commitment and its later receipt. | “Two pickups account for almost eighty percent of the net difference. The earliest disagreement is on another platform. Its assignments are five batches apart, but each run earns the same amount on that order.” |
-| 1:10–1:50 | Select P1 #07, jump to B41, change the map method and inspect the decision matrix. | “Look across this row. Greedy chooses local service. MRA releases the pickup. What do you expect MRA to do if it sees Greedy’s fleet?” |
-| 1:50–2:45 | Open the saved pair. Choose which history to inspect first. Expand the courier inputs. | “We replay forty batches and reproduce the recorded decision. We then hold the history fixed and replace one platform’s policy and local matcher. Both methods choose local service on one history and release on the other. Courier one has a different load and route.” |
-| 2:45–3:15 | Open the synthetic case at P1 #04, B2. | “Does fixing the history always resolve the disagreement? Here it persists under both histories. You can run this example with the built-in data.” |
-| 3:15–3:55 | Return to Haikou. Select any order, inspect its source, run **Compare reads** and open one result. | “The source record distinguishes observed inputs from generated attributes. Now compare the actual records returned by a scan and an indexed query. What does the index cost to build? Which blocks does a second lookup read?” |
-| 3:55–4:30 | Save the finding, export it and open the local report in a disconnected browser. | “Your colleague receives the two selected histories, the account entries and the evidence for this decision. This tells us what changed in one batch. To evaluate the whole shift, we return to complete runs.” |
+| 0:00–0:35 | Choose **Largest absolute contribution**, **First pool divergence** or **Same pool action · different handoff**. | “Would you start with lost profit, the earliest disagreement, or two identical releases with different outcomes?” |
+| 0:35–1:15 | Select P1 and drag across B11–41 in Haikou. Inspect the OP bars. Select #07, move to B57 and return to B41. Switch the map method. | “This window credits 68.8463 to Greedy and 58.9370 to MRA. This pickup accounts for 8.6359 of the 9.9093 difference. The later pickup confirms the outcome. Watch the window stay fixed.” |
+| 1:15–2:10 | Compare all four methods, then Greedy and MRA. Choose **Assignment**, follow courier 1 to B15 and B34. Predict the actions before revealing the two histories. | “The four methods first split at B9. Greedy and MRA first split on pooling at B41. They already use different couriers. Which action would MRA take with Greedy’s fleet? Read across one fixed history. Both choose local service here and release on the other history.” |
+| 2:10–3:00 | On Haikou seed 42 choose P1 #04. Follow the P1 → P2 flow to the two ledger entries and B34 receipts. Alternatively use Synthetic #10 on P1. | “Both release this order. MRA commits in B15. Of a 10.59 fare, 3.177 transfers to the provider. The source earns 7.413. After travel the provider earns 1.6846. The two receipts add zero. Greedy’s pickup expires.” |
+| 3:00–3:50 | Choose **Short branch** or **Compare reads**. Try an available courier or pick a query and inspect the blocks. | “In the saved branch we change only P1’s courier for #02 in B15. By B41 courier one has 24 free units. The order needs five, and the policy still chooses local service. Which other state would you inspect?” |
+| 3:50–4:30 | Save the discovery, reopen the link and open the extracted report offline. Compare the order and platform totals. | “The report keeps the exact pair of trials and the ledger window. You can check both credits offline. Repeating the city experiment requires its registered inputs. You can run the public case in an empty workspace.” |
 
-## Rehearsal narration
+## Alternative routes
 
-Read the following over the short screen capture. The screen capture uses existing verified trials. A live visitor can also execute either trial from **Probe this decision**.
-
-**0:00–0:14**
-
-Where does the profit gap come from? In this Haikou experiment, MRA earns about twenty-three units less than Greedy. Both use the same random pool and fixed payments.
-
-**0:14–0:29**
-
-Pickup ten on platform one accounts for nearly ten units. The first disagreement is another order. Two different mechanisms commit five batches apart, yet both earn the same amount on this pickup.
-
-**0:29–0:46**
-
-Follow pickup seven. Greedy collects it. Under MRA it expires. We can trace this order to the source row, see how the fare was generated, and check its distance from the road network.
-
-**0:46–1:02**
-
-At batch forty-one, one map follows Greedy while the matrix compares all four methods. We can use a sequential scan to check the indexed answers and inspect how much data each query reads.
-
-**1:02–1:17**
-
-Would Greedy and MRA disagree with the same inputs? We verified both histories through forty earlier batches. On Greedy’s history, both dispatch locally. On MRA’s, both release.
-
-**1:17–1:33**
-
-Courier one has thirty free units on one history and twenty-four on the other. Now try the built-in example. On pickup four, the disagreement survives both tests.
-
-**1:33–1:45**
-
-Save the two trial records with the question. A colleague can open the report, check the ledger and inspect both histories offline.
-
-**1:45–1:57**
-
-These trials test one batch. To measure profit across the full experiment, compare the completed runs. Which order would you try next?
+- **Profit first.** In the complete Haikou window the largest loss is P1 #10 at B59. On Greedy’s history both policies choose LOCAL and earn 9.9978 for the batch. On MRA’s history both choose RELEASE and the batch earns zero. Compare with P1 #07.
+- **Time first.** At B9 on P2 #03 Greedy releases and RL-CAPA waits. The two ultimately earn 10.1020 each on the order, five batches apart. These methods use different payment mechanisms. Repeat the search with only Greedy and MRA.
+- **Handoff first.** The public Synthetic P1 #10 is released by both methods at B3. Greedy assigns P2 at B3 and MRA assigns P4 at B4. The providers differ while the system earns 15 in either case. For an intervention, switch to P1 #04 at B2. Replacing Greedy’s full local policy with MRA on that fixed history changes whole-batch OP from 269.95 to 284.85.
+- **Access cost.** Ask which blocks contain the assignment and receipts for P2 #03. Check the scan and the lookup answers, expand the block list and compare with the full order history. The [measurements](../probe-performance.md) separate construction from a fresh process and a repeated lookup.
 
 ## Presentation notes
 
-The [proposal](proposal.tex) uses the verified Haikou amounts and the built-in contrast. All four method columns remain visible. Distinguish ImpGTA’s future access and RL-CAPA’s separate payment group when discussing results. The Haikou logistics workload uses adapted trip records. Confirm permission for any displayed city evidence before public release. The synthetic example can be recreated with built-in assets.
+The selected order uses a Haikou trip with generated logistics attributes. ImpGTA has future information. Rule-based RL-CAPA is in a separate payment group. Paired estimates use compatible groups and shared successful seeds. The short intervention tests one recorded history through a chosen end batch. It does not isolate a whole-shift policy effect.
 
-The [VLDB 2027 demo call](https://www.vldb.org/2027/call-for-demos.html) requires a listed author to narrate the final video. Keep the submitted video within five minutes and 50 MB. The captioned screen recording is a silent rehearsal copy.
+Use the [proposal](proposal.tex) and the [build notes](proposal-build.md) for the submission version. The presenter should record the author narration over the demonstrated interactions. Confirm permission to present any city evidence before release.
