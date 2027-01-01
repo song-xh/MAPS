@@ -7,7 +7,7 @@ from time import perf_counter
 from fastapi import APIRouter
 from pydantic import TypeAdapter
 
-from . import study
+from . import decision_evidence, study
 from .frame_index import CHUNK_FRAMES, RunIndex, read_run, vehicles
 from .storage import home
 
@@ -39,7 +39,7 @@ def _absence(method, record, second):
 
 
 def _method(run, record, attempts, baselines):
-    group = study.group_key(run)
+    group = study.group_id(run)
     method = study.method_id(run)
     condition = run["settings"].get("variant_id")
     coverage = "none"
@@ -51,7 +51,7 @@ def _method(run, record, attempts, baselines):
         "variant_id": condition, "variant_name": run["settings"].get("variant_name"),
         "factor": run["settings"].get("factor"), "after": run["settings"].get("after"),
         "analysis_end_s": record.meta.get("analysis_end_s"), "coverage": coverage,
-        "group": "|".join(k or "" for k in group), "mechanism": group[2],
+        "group": group, "mechanism": study.group_key(run)[2], "future_orders": study.future_orders(run),
         "baseline": "baseline" if condition else baselines.setdefault(group, method),
         "history": [{k: r[k] for k in ("id", "status", "message", "frames")}
                     for r in attempts if study.method_id(r) == method and r["seed"] == run["seed"]],
@@ -82,7 +82,8 @@ def _statistics(start, stats, scan):
 
 
 class Trajectory:
-    def __init__(self, root, selected, scan, experiment=None, *, at=None, trace=True, parcel=None):
+    def __init__(self, root, selected, scan, experiment=None, *, at=None, trace=True, parcel=None,
+                 pair=None, differences=False):
         self.start = perf_counter()
         self.stats = Counter()
         self.scan = scan
@@ -91,6 +92,8 @@ class Trajectory:
         self.records = []
         self.catalog = {}
         self.conflicts = set()
+        self.compare = _comparison_ids(selected, pair)
+        self.details = {}
         self.provisional = any(r["status"] in ("queued", "running") for r in selected)
         records = [read_run(root, r, self.stats, scan, at=at, trace=trace, parcel=parcel) for r in selected]
         self.diagnostics = study.input_differences(root, selected, records)
@@ -98,10 +101,11 @@ class Trajectory:
         design = experiment or {"runs": selected}
         variants = design.get("spec", {}).get("variants", [])
         labels = {"baseline": "Baseline", **{v["id"]: v["name"] for v in variants}}
-        identity = ["origin", "arrival_s", "parcel_type", "road_node_id", "fare"]
+        identity = ["origin", "arrival_s", "parcel_type", "road_node_id", "fare", "capacity_units"]
         if not any(r["settings"].get("factor") == "deadline_s" for r in selected):
             identity.append("deadline_s")
-        baselines = {}
+        baselines = design.get("view", {}).get("profit", {}).get("baselines", {}).copy()
+        sources, identities = {}, {}
         for name in study.method_order(design, by_method):
             if name not in by_method:
                 missing = _missing(name)
@@ -113,14 +117,33 @@ class Trajectory:
             run, record = by_method[name]
             self.methods.append(_method(run, record, design["runs"], baselines))
             self.records.append(record)
+            if differences and run["id"] in self.compare:
+                indices = None
+                if parcel:
+                    indices = sorted({(record.batches[t]["batch"] - 1) // CHUNK_FRAMES
+                                      for t in record.parcels.get(parcel, ())})
+                blocks = decision_evidence.blocks(root, run, self.stats, scan, indices=indices)
+                self.details[run["id"]] = {
+                    row["decision_time_s"]: ({parcel: row["items"].get(parcel, {})} if parcel else row["items"])
+                    for _, rows in blocks for row in rows
+                }
             if record.missing:
                 self.diagnostics.append(f"{name}: replay blocks unavailable {record.missing}")
             if record.batches and not record.meta:
                 self.diagnostics.append(f"{name}: recorded catalog unavailable")
             for pid, entry in record.catalog.items():
-                previous = self.catalog.setdefault(pid, entry)
+                self.catalog.setdefault(pid, entry)
+                if run["id"] not in self.compare:
+                    continue
+                previous = identities.setdefault(pid, entry)
+                self.catalog[pid] = previous
                 if any(previous.get(k) != entry.get(k) for k in identity):
                     self.conflicts.add(pid)
+                ref = record.meta.get("order_sources", {}).get(pid)
+                if ref:
+                    source = tuple(ref.get(k) for k in ("file", "table", "date", "row"))
+                    if sources.setdefault(pid, source) != source:
+                        self.conflicts.add(pid)
         if self.conflicts:
             self.diagnostics.append("Conflicting parcel identities are excluded from pool comparisons.")
 
@@ -149,16 +172,28 @@ class Trajectory:
                 if item["action"] in ACTIONS:
                     count += 1
                     acted.add(pid)
-                    if pid in record.catalog and pid not in self.conflicts:
+                    if method["id"] in self.compare and pid in record.catalog and pid not in self.conflicts:
                         observed[pid].append(item["action"])
             cells.append({k: row[k] for k in ("batch", "time_s", "profit", "delta", "delta_by_platform")}
                          | {"actions": count, "state": state, "in_scope": _in_scope(record, second)})
         divergences = sorted((pid for pid, values in observed.items() if len(set(values)) > 1),
                              key=self._order)
-        return {"decision_time_s": second, "actions": len(acted), "pending": len(pending),
-                "comparable": sum(len(values) >= 2 for values in observed.values()),
-                "divergences": divergences, "complete": all(c["batch"] is not None for c in cells),
-                "cells": cells}
+        summary = {"decision_time_s": second, "actions": len(acted), "pending": len(pending),
+                   "comparable": sum(len(values) >= 2 for values in observed.values()),
+                   "divergences": divergences, "complete": all(c["batch"] is not None for c in cells),
+                   "cells": cells}
+        if self.details:
+            differences = {key: [] for key in decision_evidence.DIMENSIONS}
+            selected = [(record, self.details[m["id"]][second]) for m, record in zip(self.methods, self.records)
+                        if second in self.details.get(m["id"], {})]
+            pids = {pid for _, items in selected for pid in items}
+            for pid in sorted(pids - self.conflicts, key=self._order):
+                observations = [items.get(pid, {"outcome": []}) for record, items in selected if pid in record.catalog]
+                for key in decision_evidence.DIMENSIONS:
+                    if decision_evidence.changed(key, (item.get(key) for item in observations)):
+                        differences[key].append(pid)
+            summary["differences"] = differences
+        return summary
 
     def _order(self, pid):
         parcel = self.catalog.get(pid, {})
@@ -191,6 +226,9 @@ class Trajectory:
             "action": item.get("action"), "events": item.get("events", []),
             "assignment_id": item.get("assignment_id"), "pending": item.get("pending", False),
             "in_scope": _in_scope(record, second) if row else None,
+            "dimensions": decision_evidence.dimensions(frame, pid, [
+                frame["events"][i] for i in item.get("offsets", [])
+            ]) if frame and before else {},
         }
         if evidence:
             cell.update(
@@ -201,12 +239,17 @@ class Trajectory:
                 trace=[_location(record, pid, t) for t in record.parcels.get(pid, ())] if trace else [],
                 time_s=row["time_s"] if row else None,
             )
+            if method["id"] in self.details:
+                for location in cell["trace"]:
+                    items = self.details[method["id"]].get(location["decision_time_s"], {})
+                    location["dimensions"] = items.get(pid)
         return cell
 
     def batch(self, second, parcel=None, trace=False):
         summary = self._summary(second)
         divergent = set(summary["divergences"])
-        fleet = _different(vehicles(r.frame) for r in self.records if r.frame)
+        fleet = _different(vehicles(r.frame) for r, m in zip(self.records, self.methods)
+                           if r.frame and m["id"] in self.compare)
         pids = {pid for r in self.records if second in r.batches for pid in r.batches[second]["items"]}
         if parcel is not None:
             if parcel not in self.catalog and parcel not in pids:
@@ -216,10 +259,16 @@ class Trajectory:
         for pid in sorted(pids, key=lambda p: (p not in divergent, self._order(p))):
             cells = [self._cell(r, m, second, pid, parcel is not None, trace)
                      for r, m in zip(self.records, self.methods)]
+            compared = [cell for cell, m, record in zip(cells, self.methods, self.records)
+                        if m["id"] in self.compare and pid in record.catalog]
+            differences = [] if pid in self.conflicts else [
+                key for key in decision_evidence.DIMENSIONS
+                if decision_evidence.changed(key, (c["dimensions"].get(key) for c in compared))
+            ]
             rows.append({
                 "parcel_id": pid, "parcel": self.catalog.get(pid), "cells": cells,
                 "divergent": pid in divergent, "pending": any(c["pending"] for c in cells),
-                "state_diff": _different(c["before"] for c in cells),
+                "state_diff": _different(c["before"] for c in compared), "differences": differences,
                 "identity_conflict": pid in self.conflicts,
             })
         return self.result(decision_time_s=second, vehicle_diff=fleet, summary=summary,
@@ -249,6 +298,16 @@ def pool_evidence(root, experiment, selected, second, pid):
     return decisions
 
 
+def _comparison_ids(selected, pair):
+    ids = {r["id"] for r in selected}
+    if not pair:
+        return ids
+    choices = pair.split(",")
+    if len(choices) != 2 or len(set(choices)) != 2 or not set(choices) <= ids:
+        raise ValueError("Choose two selected runs from the same seed.")
+    return set(choices)
+
+
 def _selection(key, seed, pins, view):
     root = home()
     experiment = study.experiment_for(root, key, view)
@@ -270,8 +329,28 @@ def _query(key, seed, pins, view, scan, **options):
 
 @router.get("/runs/{key}/trajectory")
 def trajectory(key: str, seed: int | None = None, pins: str | None = None,
-               view: str | None = None, scan: bool = False):
-    return _query(key, seed, pins, view, scan).navigation()
+               view: str | None = None, scan: bool = False, pair: str | None = None, differences: bool = False):
+    return _query(key, seed, pins, view, scan, pair=pair, differences=differences).navigation()
+
+
+@router.get("/runs/{key}/trajectory/courier")
+def courier(key: str, vehicle_id: str, seed: int | None = None, pins: str | None = None,
+            view: str | None = None, scan: bool = False, pair: str | None = None):
+    root, _, selected = _selection(key, seed, pins, view)
+    ids = _comparison_ids(selected, pair)
+    stats, start = Counter(), perf_counter()
+    tracks, methods = [], []
+    for run in selected:
+        if run["id"] not in ids:
+            continue
+        missing = []
+        blocks = decision_evidence.blocks(root, run, stats, scan, missing)
+        rows = (row for _, block in blocks for row in block)
+        points = list(decision_evidence.courier_points(rows, vehicle_id))
+        tracks.append({"run_id": run["id"], "vehicle_id": vehicle_id, "points": points, "missing_blocks": missing})
+        methods.append({"id": run["id"], "algorithm": run["algorithm"], "status": run["status"],
+                        "variant_name": run["settings"].get("variant_name"), "future_orders": study.future_orders(run)})
+    return {"methods": methods, "tracks": tracks, "stats": _statistics(start, stats, scan)}
 
 
 @router.get("/runs/{key}/trajectory/compare")
@@ -289,14 +368,16 @@ def compare(key: str, seed: int | None = None, pins: str | None = None, view: st
 
 @router.get("/runs/{key}/trajectory/batch")
 def batch(key: str, decision_time_s: int, seed: int | None = None, pins: str | None = None,
-          view: str | None = None, scan: bool = False):
-    return _query(key, seed, pins, view, scan, at=decision_time_s, trace=False).batch(decision_time_s)
+          view: str | None = None, scan: bool = False, pair: str | None = None):
+    return _query(key, seed, pins, view, scan, at=decision_time_s, trace=False, pair=pair).batch(decision_time_s)
 
 
 @router.get("/runs/{key}/trajectory/evidence")
 def evidence(key: str, decision_time_s: int, parcel: str, seed: int | None = None,
-             pins: str | None = None, view: str | None = None, scan: bool = False, trace: bool = True):
-    comparison = _query(key, seed, pins, view, scan, at=decision_time_s, trace=trace, parcel=parcel)
+             pins: str | None = None, view: str | None = None, scan: bool = False, trace: bool = True,
+             pair: str | None = None, differences: bool = False):
+    comparison = _query(key, seed, pins, view, scan, at=decision_time_s, trace=trace, parcel=parcel,
+                        pair=pair, differences=differences)
     return comparison.batch(decision_time_s, parcel, trace)
 
 

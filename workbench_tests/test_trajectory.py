@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from maps_demo.engine import prepare_demo
 from maps_demo.presets import _write_gzip
-from maps_workbench import engine, replay, runs, trajectory, worker
+from maps_workbench import assets, engine, replay, runs, trajectory, worker
 from maps_workbench.spec import TARGET, ExperimentSpec
 from mpcs.config import DatasetSplit
 from mpcs.data.Adapters import prepare_scenario
@@ -75,6 +76,18 @@ def test_compare_all_published_methods_by_time(tmp_path, client):
     scanned = client.get(url, params={"scan": True}).raise_for_status().json()
     assert scanned["stats"]["blocks_read"] == 9
     assert indexed["timeline"] == scanned["timeline"]
+    options = {"differences": True, "pair": ",".join((keys[0], keys[2]))}
+    comparison = client.get(url, params=options).raise_for_status().json()
+    assert len(comparison["methods"]) == 4
+    assert comparison["methods"][3]["future_orders"]
+    assert comparison["stats"]["built_blocks"] == 6
+    assert client.get(url, params=options).json()["stats"]["blocks_read"] == 0
+    assert comparison["timeline"] == client.get(url, params={**options, "scan": True}).json()["timeline"]
+    with pytest.raises(ValueError, match="two selected"):
+        client.get(url, params={"pair": keys[0] + ",absent"})
+    for row in comparison["timeline"]:
+        assert row["differences"]["pool"] == row["divergences"]
+        assert set(row["differences"]) == {"pool", "assignment", "feasibility", "bid", "settlement", "outcome"}
     third = client.get(url + "/batch?decision_time_s=20").raise_for_status().json()
     assert [r["divergent"] for r in third["rows"]].count(True) == 2
     assert [cell["action"] for cell in third["rows"][0]["cells"]] == [
@@ -152,6 +165,11 @@ def test_delayed_receipts_in_empty_batch_across_blocks(tmp_path, client, monkeyp
     assert hits["stats"]["blocks_read"] == 0
     assert {(loc["block"], loc["batch"]) for loc in hits["locations"]} >= {(0, 6), (1, 13)}
     assert hits["locations"] == client.get(url + "/assignment", params={**query, "scan": True}).json()["locations"]
+    track, = client.get(url + "/courier", params={"vehicle_id": assignment["vehicle_id"]}).json()["tracks"]
+    point = next(p for p in track["points"] if p["batch"] == 13)
+    assert pid in point["reserved"] and point["remaining"] == point["capacity"] - point["load"]
+    source = next(a for a in point["assignments"] if a["parcel_id"] == pid)
+    assert source["batch"] == 6 and source["assignment_id"] == assignment["assignment_id"]
     (directory / "index" / "part-0001.json.gz").unlink()
     rebuilt = client.get(url).raise_for_status().json()
     assert rebuilt["stats"]["built_blocks"] == rebuilt["stats"]["blocks_read"] == 1
@@ -221,3 +239,31 @@ def test_archived_batch_only_reads_initial_and_requested_blocks(tmp_path, client
     cell, = missing["timeline"][10]["cells"]
     assert cell["state"] == "missing" and cell["batch"] is None
     assert cell["profit"] == batches[10]["profit"] and cell["actions"] is None
+
+
+def test_assignment_change_with_identical_pool_actions(tmp_path, client):
+    from maps_workbench.spec import resolve
+
+    assets.initialize(tmp_path)
+    spec = ExperimentSpec.model_validate_json(Path("examples/experiment.json").read_text())
+    spec.seeds = [11]
+    runs_by_method = runs.submit(tmp_path, spec.model_dump(), resolve(tmp_path, spec))["runs"]
+    for run in runs_by_method:
+        _execute(tmp_path, run["id"])
+    url = "/api/runs/" + runs_by_method[0]["id"] + "/trajectory"
+    data = client.get(url, params={"differences": True}).raise_for_status().json()
+    row = data["timeline"][1]
+    frames = [replay.chunk(tmp_path, run["id"], 0)[1] for run in runs_by_method]
+    local = [{e["parcel_id"]: e["vehicle_id"] for e in f["events"]
+              if e["type"] == "assignment" and e["serving_platform_id"] == e["origin_platform_id"]}
+             for f in frames]
+    pid = next(p for p in local[0] if p in local[1] and local[0][p] != local[1][p])
+    assert pid not in row["divergences"] and pid in row["differences"]["assignment"]
+    details = client.get(url + "/evidence", params={
+        "decision_time_s": row["decision_time_s"], "parcel": pid, "differences": True,
+    }).raise_for_status().json()
+    assert "assignment" in details["differences"] and "pool" not in details["differences"]
+    for cell, observed in zip(details["cells"], local):
+        assert cell["dimensions"]["pool"] == "LOCAL"
+        assert cell["dimensions"]["assignment"][0]["vehicle_id"] == observed[pid]
+        assert any("dimensions" in item for item in cell["trace"])
