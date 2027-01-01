@@ -247,6 +247,8 @@ def _prepare(options, source, output, network, progress):
         del rules["pickup_fare"], rules["dropoff_fare"]
     if adaptation.modes["capacity_units"] == "source":
         del rules["capacity_units"]
+    if any(rule["method"] == "order_id" for rule in identity_by_group.values()):
+        rules["order_id_generation_order"] = ["arrival_time_s", "source_platform", "order_id"]
     zones = sorted({g["timezone"] for g in source.groups})
     metadata = {
         "deduplication": identity_by_group,
@@ -470,15 +472,15 @@ def preview_daily(root, options, progress=lambda *_: None):
     reuse = assets._import_key(options, source.paths)
     with database(root) as db:
         existing = db.execute(
-            "SELECT data,registered FROM assets WHERE kind='datasets' AND reuse_key=? AND name=?",
+            """SELECT data,registered FROM assets WHERE kind='datasets' AND reuse_key=? AND name=?
+               ORDER BY version DESC LIMIT 1""",
             (reuse, name),
         ).fetchone()
     if existing:
-        return {
-            **json.loads(existing["data"]),
-            "reused": True,
-            "registered": bool(existing["registered"]),
-        }
+        data = json.loads(existing["data"])
+        keyed = any(rule["method"] == "order_id" for rule in data.get("deduplication", {}).values())
+        if not keyed or not any(data["generated"].values()) or "order_id_generation_order" in data["derivation"]:
+            return {**data, "reused": True, "registered": bool(existing["registered"])}
     key = uuid4().hex
     directory = root / "assets" / key
     output = directory / "days"

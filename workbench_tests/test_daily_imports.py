@@ -105,6 +105,28 @@ def test_seeded_generation_orders_simultaneous_business_ids_within_platform(clie
     assert anonymous[1]["order_id"] == "East:row-1-3"
 
 
+def test_reimport_uses_the_registered_generation_order(client, tmp_path):
+    from maps_workbench.storage import database
+
+    path = tmp_path / "orders.csv"
+    path.write_text("id,time,x,y\nb,09:00,103.84,1.292\na,09:00,103.84,1.292\n")
+    body = {"schema": "mapped-parcel-v2", "paths": [str(path)], "network": network(client),
+            "groups": [{"id": "g1", "deduplication": "order_id"}]}
+
+    def preview():
+        return client.post("/api/imports/datasets/preview", json=body).raise_for_status().json()
+
+    first = preview()
+    client.post(f"/api/imports/{first['id']}/confirm").raise_for_status()
+    with database(tmp_path / "workspace") as db:
+        db.execute("UPDATE assets SET data=json_remove(data,'$.derivation.order_id_generation_order') WHERE id=?",
+                   (first["id"],))
+    second = preview()
+    assert second["version"] == 2 and second["id"] != first["id"]
+    assert preview()["id"] == second["id"]
+    assert client.get(f"/api/datasets/{first['id']}").status_code == 200
+
+
 def test_day_dataset_preserves_labels_and_derives_only_missing_fields(client, tmp_path):
     source = tmp_path / "mixed.csv"
     source.write_text(
