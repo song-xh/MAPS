@@ -78,3 +78,45 @@ The public study used four platforms with ten pickups and two couriers each, see
 ## Interpretation
 
 These are short functional examples with a single seed. Haikou trips are adapted into logistics tasks. Full Haikou reruns need the compatible local dataset and graph. The one-batch results establish how an action changes under two observed histories. They cannot establish the effect of a single courier attribute or predict profit over the rest of the run. For an input sensitivity experiment, compare [reviewed versions](../docs/order-lineage.md) and check the sampled rows and initial fleets.
+
+## R0–R5 acceptance · 2027-01-01
+
+The clean application revision `c8183a3` produced the four Haikou runs, two public Synthetic runs per seed and the Shanghai archive export. The Haikou UI imported 31 headerless files and a directed GraphML network into a separate workspace. The importer saw 186 calendar dates in the timestamps. File names alone do not describe the observed days.
+
+| Import result | Count |
+| --- | ---: |
+| Raw orders | 3,526,555 |
+| Duplicate records | 40,053 |
+| Unmatched points | 12,797 |
+| Retained orders | 3,473,705 |
+| Retained on 2017-05-08 | 55,274 |
+| Input / retained network nodes | 10,397 / 10,321 |
+| Retained directed arcs | 23,186 |
+| Offline name anchors | 6,707 |
+
+The full UI import and first submission took 529 seconds on this machine. For the release run we used a private copy of these registered assets. We set the local graph path in the copy’s Parquet metadata and checked that every table’s rows stayed identical. The short experiment kept the selected day, proportions, clock, quotas, seeds and fleet above. The observation period covers 96 batches per method. Input and output files are local.
+
+| Method | Run prefix | Future access | System OP | P1 B11–41 | P1 B11–57 |
+| --- | --- | --- | ---: | ---: | ---: |
+| Greedy | `a8a3d20a` | No | 209.3918 | 68.8463 | 95.1668 |
+| MRA | `df13c7ce` | No | 185.9856 | 58.9370 | 85.2576 |
+| ImpGTA | `7b420499` | Yes | 209.3918 | 68.8463 | 95.1668 |
+| RL-CAPA | `17a56057` | No | 209.3918 | 62.1041 | 97.7228 |
+
+[The replay check](../workbench_tests/verify_haikou.py) ran each frozen input again. It compared the event sequence excluding computation time, summed all four operating utility components independently, then matched order credits to 768 platform postings and all four system totals. Both P1 #07 at B41 and #10 at B59 gave LOCAL for both policies on Greedy’s history and RELEASE for both on MRA’s history. Whole-batch earnings were 8.6359 and 9.9978 respectively on Greedy’s history and zero in the two MRA-history trials. These trials used no future-order access.
+
+The [browser check](../workbench_tests/browser_investigation.py) followed a heat cell to a parcel that arrived after B14 opened. It traced P1 #07 outside the window, extended and restored it, inspected the preceding commitments, checked the nine answers against sequential reads and independently reopened a Chinese view. The branch ledger for B15–41 agreed with its 27 published frames. The saved branch `2cb94ce8` changed the three recorded histories of P1 #02, #03 and #07, with 15 unfinished orders on both sides.
+
+Using **Reproduce** created Greedy attempt `390378c5`. Its complete event stream matched `a8a3d20a` after excluding timings. In a second browser, finding `f4733be0` still opened its original ordered references, P1 #07 and [09:03:20, 09:13:40). English WebGL and Chinese Canvas displayed offline road labels at B41. The extracted Haikou report preserved the ledger window, verified histories, source row and both contribution charts. A separate archive exercise confirmed that adding a third compatible trial retained the pair, and hiding a referenced trial required an explicit replacement.
+
+The [performance report](../docs/probe-performance.md) uses separately timed archive and scale experiments.
+
+The public runs used seeds 11 and 17. Fresh workspaces produced identical Greedy totals of 584.75 and 584.60 and MRA totals of 598.50 and 598.40. On Synthetic P1 #10, both methods released at B3. The assigned courier came from P2 at B3 under Greedy and P4 at B4 under MRA. For Shanghai P1 #283, the archived payment of 3.30 and origin utility of 7.70 at B48 linked to the B54 receipt. The nine available batches in its chain matched the exported evidence. Both packages opened offline at 1366 × 768 and 1920 × 1080.
+
+### Local reproduction
+
+With an isolated workbench running, the [UI import script](../workbench_tests/browser_haikou.py) accepts `--orders`, `--graph` and `--url`. Use `--dataset` to reuse the registered input for a short run. Pass the resulting experiment ID to `verify_haikou.py`, recording the output with `--output`. Pass the Greedy run ID and that file via `--checks` to `browser_investigation.py`. All three commands accept the same workbench URL.
+
+### Limits
+
+This is a functional study on adapted travel records. Use the [public experiment](../examples/experiment.json) without city inputs. Shanghai has no complete per-order log. The archived report exposes the available trace and batch ledger. The [live script](../docs/vldb-2027/walkthrough.md) still needs an independent first-time visitor and a listed author to narrate the submission. Author details and final submission remain with the authors.
