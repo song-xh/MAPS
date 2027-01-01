@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAPS · 查看窗外事件时，收益变了吗？</title><link rel="stylesheet" href="../assets/reading.css">
+<style>
+header{padding:10px 0 14px}
+.scope{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+input{width:70px;padding:4px 8px}
+.tools{padding-block:12px;border-bottom:1px solid var(--rule)}
+.stats{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;padding:14px 0}
+.stats b{display:block;font-size:clamp(18px,2.3vw,26px);line-height:1.3}
+#accent{color:var(--a)}
+#chart{width:100%;display:block;cursor:crosshair;touch-action:none;user-select:none;border-radius:8px}
+text{font:13px system-ui,sans-serif;fill:#5d7077}
+#focus{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+#focus input{accent-color:#096d65;flex:1;min-width:105px;cursor:pointer}
+#focus b{width:44px}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.panels p{margin:6px 0}
+#scopeNote{display:inline-block;background:#e8f4ef;padding:3px 10px;border-radius:6px;color:#0c5a50;font-size:13px}
+#scopeNote.out{background:#fcebcf;color:#724807}
+.note strong{color:var(--ink)}
+#fact{min-height:52px}
+#exercise{background:#123143;color:white}
+#exercise button{color:var(--ink)}
+#exercise button:hover{background:#bfebde}
+#exercise em{font-style:normal;color:#93f4de;font-size:14px}
+@media(max-width:760px){.panels{grid-template-columns:1fr}.stats{display:grid;grid-template-columns:1fr 1fr}#focus span{width:100%}article{padding:12px}#bounds{font-size:13px}}
+@media print{#chart{height:210px}#focus input,button{display:none}#exercise{color:var(--ink);background:white}}
+</style>
+</head><body><main>
+<nav><span class="eyebrow">MAPS　/　读图练习　02</span><a href="0001-follow-a-parcel.html">查看一笔跨平台承接 →</a></nav>
+<header><h1>点开窗外的取件记录，收益差会变吗？</h1>
+<p>海口 · 种子 11 · MRA 减 Greedy　<span class="note">存档交互样例　/　拖动图表选择记账批次，单击只查看一批。</span></p></header>
+<article>
+<div class="row">
+<div class="scope"><strong>收款平台</strong><button data-p="P1">P1</button><button data-p="P2">P2</button><button data-p="all">全部</button></div>
+<div class="scope"><label>从 B <input id="start" type="number" min="1" max="96" value="11" required></label><label>至 B <input id="end" type="number" min="1" max="96" value="41" required></label><button id="reset">示例窗口</button><button id="full">全程全平台</button></div>
+</div>
+<div class="stats" aria-live="polite">
+<div><small>记账窗口 · 终点不含</small><b id="bounds"></b></div>
+<div><small>Greedy · OP</small><b id="g"></b></div>
+<div><small>MRA · OP</small><b id="m"></b></div>
+<div id="accent"><small>MRA − Greedy</small><b id="diff"></b></div></div>
+<svg id="chart" role="img" aria-label="每批 OP 差额。绿色背景为所选范围，竖线为正在查看的批次。也可以用上方输入框和下方滑杆操作。"></svg>
+<div id="focus"><label for="cursor">查看</label><b id="now"></b><input id="cursor" type="range" min="1" max="96" value="41">
+<span class="note">色块为统计窗 · 竖线为查看位置</span></div>
+</article>
+<div class="panels">
+<article aria-live="polite">
+<div class="row"><h2 id="current"></h2><span id="scopeNote"></span></div>
+<p id="fact"></p><p class="note" id="posting"></p>
+<div class="scope"><button data-at="41">B41 决策</button><button data-at="57">B57 取件</button><button data-at="76">B76 失效</button><button id="extend">扩到此批</button></div>
+</article>
+<article id="exercise"><h2>动手试一次</h2>
+<p>保持 P1、B11–41。先记下收益差，查看 B57，再扩大到 B57。哪一次操作改变了统计窗？</p>
+<em id="response" role="status">点左侧的 B57 取件，观察上方三个金额。</em>
+<p><button id="solve">查看解释</button></p></article>
+</div>
+<footer>数据取自<a href="../RESOURCES.md">两条原始运行的逐批账本</a>。同一批次可含其他订单，图中展示所选收款平台的全部账目。<br>
+<a href="../reference/settlement.html">跨平台核算速查</a>　·　<a href="../../investigation-plan.md">R0–R5 实施计划</a>　·　可继续问我怎样用批次事件独立验算这个窗口。</footer>
+</main><script>
+const raw={"greedy":{"P1":{"9":2.5559525940507886,"15":11.617301832561505,"31":2.8898690475357243,"34":10.07864125824285,"35":14.37790213825075,"38":21.24669454368648,"41":8.635862190174391,"43":12.724494407756234,"57":13.596050468767865,"59":9.997829077985903},"P2":{"5":10.549018301248994,"9":18.961209532800456,"14":12.636299686345646,"31":8.057,"45":10.333048513476955,"48":13.3307044773251,"54":13.291209164125513,"60":14.51276272848766}},"mra":{"P1":{"9":2.5559525940507886,"15":11.429663963469153,"31":2.8898690475357243,"34":10.07864125824285,"35":14.101975432461858,"38":20.43686526422456,"43":12.724494407756234,"57":13.596050468767865},"P2":{"5":10.549018301248994,"9":17.924531908335155,"14":12.58819594384758,"31":8.057,"45":9.69055388171609,"48":13.3307044773251,"54":12.278595088969789,"60":13.753479615007647}}}
+const $=s=>document.querySelector(s)
+const clock=b=>new Date((9*3600+(b-1)*20)*1000).toISOString().slice(11,19)
+const amount=v=>(Math.abs(v)<0.00005?0:v).toFixed(4).replace('-','−')
+let platform='P1',lo=11,hi=41,cursor=41,anchor=null,initialRange=null
+const chart=$('#chart')
+function op(method,b){
+  const ledger=raw[method]
+  return (platform==='P2'?0:(ledger.P1[b]??0))+(platform==='P1'?0:(ledger.P2[b]??0))
+}
+function total(method){
+  let result=0
+  for(let b=lo;b<=hi;b++)result+=op(method,b)
+  return result
+}
+function draw(){
+  const width=Math.max(250,chart.clientWidth), pad=35, step=(width-pad-11)/96, x=b=>pad+(b-1)*step
+  const middle=b=>x(b)+step/2
+  chart.setAttribute('viewBox','0 0 '+width+' 208')
+  let svg='<rect width="100%" height="100%" fill="#f4f7f6"/>'
+  svg+='<rect x="'+x(lo)+'" width="'+step*(hi-lo+1)+'" height="170" fill="#d4ede6"/>'
+  svg+='<text x="9" y="20">每批 OP 差额</text>'
+  for(const tick of [0,-5,-10]){
+    const y=38-tick*12
+    svg+='<text x="28" y="'+(y+4)+'" text-anchor="end">'+tick+'</text><path d="M'+pad+' '+y+'H'+(width-10)+'" stroke="#abbfbf"/>'
+  }
+  for(let b=1;b<=96;b++){
+    const delta=op('mra',b)-op('greedy',b)
+    if(delta!==0)svg+='<rect x="'+(x(b)+step*.09)+'" y="38" width="'+(step*.82)+'" height="'+(-delta*12)+'" rx="1" fill="'+(b>=lo&&b<=hi?'#067667':'#98acae')+'"/>'
+  }
+  for(const tick of width<550?[1,21,41,59,76,96]:[1,11,21,31,41,51,59,68,76,86,96]){
+    svg+='<text x="'+middle(tick)+'" text-anchor="'+(tick===96?'end':'middle')+'" y="192">B'+tick+'</text>'
+  }
+  const marker=middle(cursor)
+  svg+='<path d="M'+marker+' 28V170" stroke="#b4551e" stroke-width="2"/><circle cx="'+marker+'" cy="'+(38+12*(op('greedy',cursor)-op('mra',cursor)))+'" r="4.5" fill="#b4551e"/>'
+  const labelX=Math.max(145,Math.min(width-28,marker))
+  svg+='<text x="'+labelX+'" text-anchor="middle" y="20" style="fill:#9a4214;font-weight:bold">B'+cursor+'</text>'
+  chart.innerHTML=svg
+}
+function update(){
+  const a=total('greedy'),b=total('mra'),outside=cursor<lo||cursor>hi
+  $('#start').value=lo;$('#end').value=hi;$('#cursor').value=cursor
+  $('#bounds').textContent=clock(lo)+' – '+clock(hi+1)
+  $('#now').textContent='B'+cursor
+  $('#g').textContent=amount(a);$('#m').textContent=amount(b);$('#diff').textContent=amount(b-a)
+  document.querySelectorAll('[data-p]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.p===platform)))
+  document.querySelectorAll('[data-at]').forEach(el=>el.setAttribute('aria-pressed',String(Number(el.dataset.at)===cursor)))
+  $('#current').textContent='B'+cursor+'　'+clock(cursor)
+  $('#scopeNote').textContent=outside?'查看窗外事件':'正在查看统计窗内'
+  $('#scopeNote').classList.toggle('out',outside)
+  $('#extend').hidden=!outside
+  $('#fact').textContent=({
+    41:'P1 #07 在 Greedy 下本地分配，记入 P1 收益 8.6359。MRA 释放该单。',
+    57:'Greedy 取到 P1 #07。该单在 B41 已记账。B57 两个方法的 P1 都有其他收益，差额为零。',
+    59:'P1 #10 在 Greedy 下本地分配，记入 P1 收益 9.9978。MRA 释放该单。',
+    76:'MRA 轨迹中的 P1 #07 失效。Greedy 轨迹中的该单已在 B57 取件。'
+  })[cursor]||'移动游标核对两条轨迹在这一批的账目。订单提示覆盖 B41、B57、B59 和 B76。'
+  const g=op('greedy',cursor),m=op('mra',cursor)
+  $('#posting').textContent='本批 '+(platform==='all'?'全平台':platform)+' · Greedy '+amount(g)+'，MRA '+amount(m)+'，差额 '+amount(m-g)
+  $('#response').textContent=platform==='P1'&&lo===11&&hi===41&&cursor===57?'现在看的是窗外取件，统计窗仍止于 B41。点击「扩到此批」继续。':
+    platform==='P1'&&lo===11&&hi===57?'已经扩窗。两法的总额都增大了。B42–57 的 P1 增量相同，差额仍是 −9.9093。':
+    '用「示例窗口」回到 P1、B11–41，点 B57 取件，观察上方三个金额。'
+  draw()
+}
+function pick(x,y){lo=Math.min(x,y);hi=Math.max(x,y);update()}
+function inputBatch(el){return Math.max(1,Math.min(96,Math.round(el.valueAsNumber)))}
+for(const el of [$('#start'),$('#end')])el.onchange=()=>{
+  if(!Number.isFinite(el.valueAsNumber))return update()
+  if(el.id==='start')pick(inputBatch(el),hi)
+  else pick(lo,inputBatch(el))
+}
+document.querySelectorAll('[data-p]').forEach(el=>el.onclick=()=>{platform=el.dataset.p;update()})
+document.querySelectorAll('[data-at]').forEach(el=>el.onclick=()=>{cursor=Number(el.dataset.at);update()})
+$('#cursor').oninput=e=>{cursor=e.target.valueAsNumber;update()}
+$('#extend').onclick=()=>pick(Math.min(lo,cursor),Math.max(hi,cursor))
+$('#reset').onclick=()=>{platform='P1';cursor=41;pick(11,41)}
+$('#full').onclick=()=>{platform='all';pick(1,96)}
+$('#solve').onclick=()=>$('#response').textContent='扩大窗口才改变统计范围。两法在 B43 与 B57 的 P1 新增金额各自相同，因此差额仍是 −9.9093。只看差额无法判断窗口是否改变。'
+function batch(e){
+  const r=chart.getBoundingClientRect()
+  return Math.max(1,Math.min(96,1+Math.floor((e.clientX-r.left-35)*96/(r.width-46))))
+}
+chart.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return
+  anchor=batch(e);initialRange=[lo,hi];chart.setPointerCapture(e.pointerId)
+}
+chart.onpointermove=e=>{
+  if(anchor===null||!e.isPrimary)return
+  if(anchor===batch(e))pick(...initialRange)
+  else pick(anchor,batch(e))
+}
+chart.onpointerup=e=>{
+  if(anchor===null||!e.isPrimary)return
+  cursor=batch(e)
+  if(cursor!==anchor)pick(anchor,cursor)
+  else pick(...initialRange)
+  anchor=null
+}
+chart.onpointercancel=()=>{if(anchor!==null)pick(...initialRange);anchor=null}
+window.addEventListener('resize',draw)
+update()
+</script></body></html>

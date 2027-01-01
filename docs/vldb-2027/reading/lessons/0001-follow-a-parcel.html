@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAPS · 一次释放，两种结局</title>
+<link rel="stylesheet" href="../assets/reading.css">
+<style>
+header{margin:12px 0 16px}
+.grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(360px,1fr);gap:14px}
+.deck{background:var(--night);color:#f7fafa;padding:0;border:0;display:flex;flex-direction:column;overflow:hidden}
+.tools{padding:12px 15px;display:flex;justify-content:space-between;gap:5px;align-items:center;flex-wrap:wrap}
+.deck button{border-color:#4a6677;color:white;background:#1e3d51}
+.deck button[aria-pressed=true]{background:#d9f4ee;color:#102e38}
+.deck small{color:#c3dadd}
+.deck svg{display:block;width:100%;margin:auto;background:#153449}
+.deck .caption{border-top:1px solid #3b5666;padding:10px 15px;display:flex;gap:12px;flex-wrap:wrap;font-size:13px}
+.caption span:last-child{margin-left:auto}
+svg text{font-family:inherit;fill:#fff;font-size:16px}
+svg text.bg{fill:#bdd0d7;font-size:14px;letter-spacing:2px}
+svg text.tag{fill:#162f3b;font-weight:700;font-size:15px}
+#sans{fill:#c7dde3;font-size:15px}
+#roads{stroke:#34516a;stroke-width:5;fill:none;stroke-linejoin:round}
+.box{margin:12px 0 8px;font-size:14px;min-height:54px}
+#readout{font-size:27px;line-height:1.35;color:var(--a);font-weight:760}
+#contribution{margin-top:15px;border-top:1px solid var(--rule);padding-top:12px}
+.bar{display:grid;grid-template-columns:64px 1fr 76px;align-items:center;text-align:left;padding:5px;width:100%;margin:5px 0;background:#fff;color:var(--ink);border:1px solid transparent;gap:7px}
+.bar span:nth-child(2){height:16px;border-radius:3px;background:#f0f3f4;overflow:hidden}
+.bar i{display:block;width:0;height:100%;background:#0a8877}
+#p2bar{background:#c67a25}
+.bar b{text-align:right}
+.bar[aria-pressed=true]{background:#f4f9f8;color:var(--ink);border-color:#88aca4}
+#formula{background:#f2f6f5;color:#305660;border-radius:7px;padding:8px 10px;font-size:13px;min-height:42px}
+#story{margin:12px 0}
+#ticks{margin-top:10px;display:grid;grid-template-columns:88px repeat(4,1fr);gap:5px;align-items:center}
+#ticks>strong{font-size:13px}
+#ticks button{background:#f1f5f5;min-height:32px;padding:4px 2px;border-color:transparent;line-height:1.45}
+#ticks button[data-current=true]{border-color:#388474;background:#dff4ee;color:#0d5d56}
+#ticks button[aria-pressed=true]{background:#08685d;border-color:#08685d;color:white}
+.tick{color:var(--muted);font-size:12px;text-align:center}.tick b{color:var(--ink);margin-right:5px}
+#quiz{display:grid;grid-template-columns:1fr auto;gap:9px 12px;align-items:center;padding-block:14px}
+#quiz input{max-width:110px}
+#feedback{grid-column:1/-1;color:var(--a);font-weight:650}
+#feedback:empty{display:none}
+@media(max-width:900px){.grid,#quiz{grid-template-columns:1fr}#ticks{grid-template-columns:62px repeat(4,1fr)}#ticks button{font-size:12px}.tick b{display:block}}
+@media(max-width:510px){.tick{font-size:10px}#ticks{gap:2px;grid-template-columns:51px repeat(4,1fr)}#ticks button,#ticks>strong{font-size:11px}#story{padding:10px}.tools{padding:9px}.caption span:last-child{margin-left:0}#quiz input{width:84px}svg text.tag{font-size:18px}}
+@media print{.grid{grid-template-columns:1fr 1fr}.tools{padding:4px}.tools button[aria-pressed=false],#quiz button,#quiz input{display:none}.deck svg{flex-grow:1}body{font-size:11pt}#quiz{display:block}#quiz:after{content:'参考值　B34 取件回执新增 0。B15 的单笔系统 OP 约 9.0976。'}#formula{min-height:0}#ticks{grid-template-columns:65px repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<nav><span class="eyebrow">MAPS　 /　 读图练习　01</span><a href="../reference/settlement.html">合作订单核算速查 ↗</a></nav>
+<header>
+<h1>同一笔订单都释放了，谁接走了它？</h1>
+<p>海口 · 种子 42 · P1 #04　<span class="note">存档交互样例　/　选择下方任一时间格，地图与账本一起切换。只看这一笔订单。</span></p>
+</header>
+<section class="grid" aria-label="地图与收益">
+<article class="deck">
+<div class="tools"><div><button data-method="MRA" aria-pressed="true">MRA</button> <button data-method="Greedy" aria-pressed="false">Greedy</button></div>
+<small id="stage">B15　结算后</small><button id="tags" aria-pressed="true">显示标注</button></div>
+<svg viewBox="0 0 560 252" role="img" aria-labelledby="mapTitle desc">
+<title id="mapTitle">订单、配送员与承接关系示意</title><desc id="desc">区域 R43，P1 #04 由 P2 的 5 号配送员承接。</desc>
+<defs>
+<pattern id="minor" width="94" height="72" patternUnits="userSpaceOnUse" patternTransform="rotate(-16)">
+<path d="M0 0H94V72H0Z M0 36H94M62 0V36 M32 36V72" stroke="#2a475d" fill="none" stroke-width="2"/></pattern>
+<pattern id="plots" width="52" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(17)">
+<path d="M0 0H52V48H0Z" stroke="#294861" fill="none" stroke-width="3"/></pattern>
+</defs>
+<rect width="560" height="252" fill="url(#minor)"/>
+<path d="M318 0H560V252H318L276 127Z" fill="#153449"/>
+<path d="M318 0H560V252H318L276 127Z" fill="url(#plots)"/>
+<path d="M0 232Q92 201 166 246T400 228T560 236V252H0Z" fill="#0f2638"/>
+<g id="roads"><path d="M-20 180L204 116L276 127L560 212M-5 82L318 -8M47 -10L128 256M305 270L276 127L323 -6M280 100L560 31M351 252L436 -16M-3 213L295 177L560 249"/><path d="M-25 144L273 60L560 137" stroke="#466177" stroke-width="7"/></g>
+<text class="bg" x="20" y="26">R43 · 订单区域</text>
+<g id="service">
+<path d="M175 132L204 116L276 127L384 159" stroke="#ffbf77" stroke-width="3" stroke-linecap="round" stroke-dasharray="5 6" fill="none"/>
+<circle cx="385" cy="159" r="22" fill="#ffbf77" stroke="#173141" stroke-width="3"/>
+<g fill="none" stroke="#173141" stroke-width="2.7"><circle cx="385" cy="152" r="5"/><path d="M374 170Q376 159 385 159T396 170Z"/></g>
+<g class="annotation"><path d="M400 168L420 190" stroke="#ffbf77"/><rect x="316" y="189" width="226" height="34" rx="6" fill="#ffca8c"/><text text-anchor="middle" x="429" y="211" class="tag" id="worker">P2 5号车 · 已承接</text></g>
+</g>
+<circle cx="175" cy="132" r="28" fill="none" stroke="#f7fbff" stroke-width="1.4"/>
+<circle cx="175" cy="132" r="23" fill="#83e1cb"/>
+<path d="M162 125L175 118L188 125V140L175 147L162 140Z M162 125L175 132L188 125M175 132V146 M169 122L182 129" stroke="#153449" stroke-width="2.2" stroke-linejoin="round" fill="none"/>
+<g class="annotation">
+<path d="M175 104V87" stroke="#83e1cb"/>
+<rect x="49" y="51" width="252" height="37" rx="6" fill="#acf1e2"/>
+<text id="parcel" class="tag" x="175" y="75" text-anchor="middle">P1 #04 · 跨平台成交</text></g>
+<text id="sans" x="20" y="229">关系示意 · 非真实坐标</text>
+</svg>
+<div class="caption"><span style="color:var(--p1)">◆ P1 来源</span><span id="key2" style="color:var(--p2)">● P2 服务</span><span id="connector">虚线表示承接关系</span></div>
+</article>
+<article aria-live="polite">
+<div class="row"><h2 id="heading">B15 · P2 承接</h2><small id="moment"></small></div>
+<p class="box" id="detail"></p>
+<div class="row"><span>该单累计 OP</span><strong id="readout"></strong></div>
+<div class="row"><small>仅当前批新增</small><strong id="addition"></strong></div>
+<section id="contribution">
+<div class="row"><strong>收款平台</strong><small>点条形查看算式 · 同一刻度</small></div>
+<button class="bar" id="p1" aria-pressed="true"><span>P1 来源</span><span><i id="p1bar"></i></span><b></b></button>
+<button class="bar" id="p2" aria-pressed="false"><span id="p2role">P2 服务</span><span><i id="p2bar"></i></span><b></b></button>
+<p id="formula"></p>
+</section></article>
+</section>
+<article id="story">
+<div class="row"><h2>同一时刻，对照两条轨迹</h2><span class="note">关键批次 · 等宽列，时间为批次开始</span></div>
+<div id="ticks" role="group" aria-label="点击方法和批次切换视图"></div>
+</article>
+<article id="quiz"><div>
+<h2><label for="answer">如果只选 B34，MRA 这笔订单新增多少 OP？</label></h2>
+<p class="note">试着预测，再点击核对。金额可保留四位小数。</p></div>
+<form><input inputmode="decimal" required type="number" step="any" id="answer" placeholder="填金额"> <button type="submit" class="primary">核对</button> <button type="reset">重置</button></form>
+<p id="feedback" role="status"></p></article>
+<footer>读图依据　<a href="../RESOURCES.md">海口 H42 事件索引</a>　·　<a href="../../../adr/0005-decision-evidence.md">记账约定</a>　·　<a href="../../visual-design.md">地图与图表设计</a>　·　<a href="0002-keep-the-window.html">试试逐批选窗 →</a><br>还想知道 B15 为什么发生了这次承接？可以继续问我怎样沿候选和有效报价追查。</footer>
+</main>
+<script>
+const $ = s => document.querySelector(s)
+const blocks = [11, 15, 34, 46]
+const times = ['09:03:20','09:04:40','09:11:00','09:15:00']
+const entries = {
+  MRA: [
+    ['释放','进入共享池','P1 选择 RELEASE。此时尚未确定服务平台。'],
+    ['P2 承接','跨平台成交','P2 的 5 号配送员承接。票价 10.59，P1 向 P2 支付 3.177，行驶成本约 1.4924。'],
+    ['双方回执','已取件','09:11:13 取件。双方回执指向 B15 的同一次分配。'],
+    ['已卸载','已卸载','该单在 B43 已卸载。B46 查到的是后续状态，原账目保持不变。']
+  ],
+  Greedy: [
+    ['释放','进入共享池','P1 选择 RELEASE。此时尚未确定服务平台。'],
+    ['共享池','等待承接','这条轨迹中该单仍在共享池，本批没有承接方。'],
+    ['共享池','等待承接','该单仍未成交。共享池重试与另一次主动选择 RELEASE 有不同含义。'],
+    ['失效','已失效','该单在 B46 末失效。全程没有承接，未形成该笔收益。']
+  ]
+}
+const fee=3.177, cost=1.4924054176317376, fare=10.59
+const origin=fare-fee, serving=fee-cost, total=origin+serving
+let method='MRA', index=1, side=1
+function switchTo(name,i){
+  method=name; index=i
+  const [label,state,detail]=entries[name][i]
+  const hasAssignment=name==='MRA' && i>=1
+  const amount=hasAssignment?total:0
+  const batch='B'+blocks[i]
+  $('#heading').textContent=batch+' · '+label
+  $('#moment').textContent=times[i]+' 起'
+  $('#stage').textContent=batch+' · 结算后'
+  $('#detail').textContent=detail
+  $('#parcel').textContent='P1 #04 · '+state
+  $('#worker').textContent='P2 5号车 · '+['','已承接','已取件','B43 已卸载'][i]
+  $('#service').style.display=hasAssignment?'':'none'
+  $('#desc').textContent=name+' '+batch+'，P1 #04 '+state+(hasAssignment?'，服务方 P2 5 号车。':'。')
+  $('#key2').textContent=hasAssignment?'● P2 服务':'暂无承接方'
+  $('#p2role').textContent=hasAssignment?'P2 服务':'P2'
+  $('#connector').textContent=hasAssignment?'虚线表示承接关系':''
+  $('#readout').textContent=amount.toFixed(4)
+  $('#addition').textContent=hasAssignment&&i===1?'+'+amount.toFixed(4):'0.0000'
+  for(const n of [1,2]){
+    const value=hasAssignment?(n===1?origin:serving):0
+    $('#p'+n+' b').textContent=value.toFixed(4)
+    $('#p'+n+'bar').style.width=(value/8*100)+'%'
+    $('#p'+n).setAttribute('aria-pressed',String(side===n))
+  }
+  $('#formula').textContent=hasAssignment?(side===1?'P1　票价 − 支付 = 10.59 − 3.177 = 7.4130':'P2　支付 − 行驶成本 ≈ 3.177 − 1.4924 = 1.6846'):(i===3?'已失效，双方均无该单记账。':'尚未成交，双方均无该单记账。')
+  document.querySelectorAll('[data-method]').forEach(b=>{
+    const active=b.dataset.method===name
+    const here=b.dataset.index===undefined || Number(b.dataset.index)===i
+    b.setAttribute('aria-pressed',String(active && here))
+    b.dataset.current=String(here)
+  })
+}
+const ticks=$('#ticks')
+ticks.append(document.createElement('span'))
+blocks.forEach((b,i)=>{
+  const tick=document.createElement('span')
+  tick.className='tick'
+  tick.innerHTML='<b>B'+b+'</b>'+times[i]
+  ticks.append(tick)
+})
+Object.entries(entries).forEach(([name,rows])=>{
+  const legend=document.createElement('strong')
+  legend.textContent=name
+  ticks.append(legend)
+  rows.forEach(([label],i)=>{
+    const b=document.createElement('button')
+    b.dataset.method=name
+    b.dataset.index=i
+    b.textContent=label
+    b.setAttribute('aria-label',name+' B'+blocks[i]+' '+label)
+    ticks.append(b)
+  })
+})
+document.querySelectorAll('[data-method]').forEach(b=>b.onclick=()=>switchTo(b.dataset.method,Number(b.dataset.index??index)))
+for(const n of [1,2]) $('#p'+n).onclick=()=>{side=n;switchTo(method,index)}
+$('#tags').onclick=()=>{
+  const visible=$('#tags').getAttribute('aria-pressed')!=='true'
+  $('#tags').setAttribute('aria-pressed',String(visible))
+  document.querySelectorAll('.annotation').forEach(n=>n.style.display=visible?'':'none')
+}
+$('form').onsubmit=e=>{
+  e.preventDefault()
+  const n=$('#answer').valueAsNumber
+  switchTo('MRA',2)
+  $('#feedback').textContent=n===0?'正确。B15 已记账 9.0976。B34 是同一次分配的两份回执，窗口新增为零。':
+   (Math.abs(n-total)<0.0001?'9.0976 是截至 B34 的累计金额。':Math.abs(n-fee)<0.0001?'3.177 是平台间支付。':'先分清账本增量与收据金额。')+'对照 B15 和 B34 的「仅当前批新增」，再试一次。'
+}
+$('form').onreset=()=>{$('#feedback').textContent='';side=1;switchTo('MRA',1)}
+switchTo(method,index)
+</script>
+</body></html>

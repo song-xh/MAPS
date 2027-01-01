@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MAPS · 合作订单核算速查</title><link rel="stylesheet" href="../assets/reading.css">
+</head><body><main class="paper">
+<nav><b class="eyebrow">MAPS　/　核算速查　01</b><a href="../lessons/0001-follow-a-parcel.html">返回读图练习 →</a></nav>
+<h1>一笔合作订单，哪一批记账？</h1>
+<p>固定分成示例，海口种子 42，P1 #04。票价 10.59，支付 3.177，行驶成本约 1.4924。</p>
+<article>
+<table><thead><tr><th>时点</th><th>发生的事</th><th>该单新增 OP</th></tr></thead>
+<tbody><tr><td>B11</td><td>P1 放入共享池</td><td>0</td></tr><tr><td>B15</td><td>P2 承接，双方记账</td><td>+9.0976</td></tr><tr><td>B34</td><td>取件，双方回执</td><td>0</td></tr><tr><td>B43</td><td>卸载</td><td>0</td></tr></tbody></table>
+<h2>两种方式复核同一金额</h2>
+<p><strong>按平台相加</strong>　来源方 10.59 − 3.177 = 7.413。服务方 3.177 − 1.4924 ≈ 1.6846。合计约 9.0976。</p>
+<p><strong>按系统核算</strong>　票价减去行驶成本约为 9.0976。平台间支付一减一加，在系统合计中抵消。</p>
+</article>
+<h2>复查时先确认三个条件</h2>
+<p>运行是否一致？只在同一次运行内用分配编号关联承接、取件和回执。</p>
+<p>看到的是本批新增，还是截至当前的累计？仅选 B34 时，能看到回执，窗口内该笔新增为零。</p>
+<p>看的是哪一方？只选 P1 将看到 7.413。切到两个收款平台才能核对系统合计。</p>
+<footer><a href="../RESOURCES.md">原始事件位置</a>　·　<a href="../../../adr/0005-decision-evidence.md">记录与账本约定</a></footer>
+</main></body></html>

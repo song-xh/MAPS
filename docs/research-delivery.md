@@ -1,5 +1,7 @@
 # MAPS · 决策分析与证据复核
 
+后续工作见 [R0–R5 实施计划](vldb-2027/investigation-plan.md)。首版围绕图表选窗、离线地图标注和账本复核展开，附[跨平台承接读图样例](vldb-2027/reading/lessons/0001-follow-a-parcel.html)。
+
 基线为 `8bc39fb`。沿用[原路线图](vldb-2027-plan.md)的 P4–P6 和[双历史案例](demo-design/research/amras-comparison.md)。目标是让观众自己查明一笔收入差对应哪些订单，观察两种方法在各自历史和相同批前状态下如何选择，再从另一台机器复查证据。
 
 ## 研究问题与决策

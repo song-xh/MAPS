@@ -1,0 +1,28 @@
+:root{--ink:#142d38;--muted:#50666f;--bg:#f4f4ef;--rule:#d7e0dc;--a:#066c62;--b:#835116;--p1:#83e1cb;--p2:#ffbf77;--night:#112d40;color:var(--ink);background:var(--bg);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0}
+main{width:min(1170px,94%);margin:auto;padding:20px 0 30px}
+main.paper{max-width:760px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(23px,3vw,35px);letter-spacing:-1px;line-height:1.32;margin:10px 0}
+h2{font-size:18px}
+h3{font-size:15px}
+strong{font-weight:700}
+a{color:var(--a);text-underline-offset:3px}
+nav,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+nav{padding-bottom:10px;border-bottom:1px solid #c6d1cc;font-size:13px}
+.eyebrow{font-size:12px;font-weight:750;letter-spacing:.12em;color:var(--a)}
+small,.note,footer{font-size:13px;color:var(--muted)}
+article{border:1px solid var(--rule);background:white;padding:18px 20px;border-radius:14px;min-width:0}
+button,input{font:inherit;color:inherit;border-radius:7px;border:1px solid var(--rule);padding:6px 11px;background:white;min-height:34px}
+button{cursor:pointer;font-size:13px;font-weight:650}
+button:hover{border-color:#269984}
+button[aria-pressed=true],button.primary{color:white;background:var(--a);border-color:var(--a)}
+:focus-visible{outline:3px solid #d6812a;outline-offset:3px}
+footer{padding:15px 0}
+table{width:100%;border-collapse:collapse;text-align:left}
+td,th{padding:10px 6px;border-bottom:1px solid var(--rule)}
+th{color:var(--muted);font-size:13px}
+.paper article,.paper h2{margin-top:18px}.paper p{margin-block:8px}
+@media(max-width:640px){main{width:94%}article{padding:14px}body{font-size:14px}button{padding:6px 8px}td,th{padding:8px 3px}}
+@media print{body,:root{background:white;color:#172f3a}main,main.paper{width:100%;max-width:none;padding:0;font-size:11pt}article{break-inside:avoid}button,input{print-color-adjust:exact}a{color:inherit}nav a,.noprint{display:none!important}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
