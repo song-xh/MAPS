@@ -107,6 +107,10 @@ def test_paired_ledger_and_report(pair):
     report = client.get(url + ".html", params=params).text
     assert "A &amp; B" in report and "/profit?" in report and "restore=" in report and "/simulation?" in report
     assert str(flipped["scope"]["profit"]) in report
+    pair_ids = {"base": second["scope"]["run_id"], "target": first["scope"]["run_id"]}
+    chart = client.get(url + ".html", params={"lens": json.dumps(pair_ids)}).raise_for_status().text
+    assert "greedy − mra" in chart and f"{-gaps[0]:+.4f}" in chart
+    assert all(key in chart for key in ("Order waterfall", "Platform contributions", "Cumulative OP", "Serving"))
     cross = next(e for e in events[0] if e["type"] == "assignment"
                  and e["origin_platform_id"] != e["serving_platform_id"])
     params = {"filters": json.dumps({"platform": cross["serving_platform_id"]})}

@@ -91,6 +91,8 @@ def test_successful_attempts_take_precedence_over_failure():
 
 def test_copied_preset_selection_can_be_saved(client, monkeypatch, tmp_path):
     import json
+    from io import BytesIO
+    from zipfile import ZipFile
 
     from maps_demo.engine import run_demo
     from maps_workbench import replay
@@ -99,9 +101,19 @@ def test_copied_preset_selection_can_be_saved(client, monkeypatch, tmp_path):
     key = "preset:latest:greedy"
     latest = tmp_path / "latest.json"
     settings = {**ScenarioConfig().model_dump(), "seed": 11, "algorithm": "greedy"}
-    latest.write_text(json.dumps(run_demo(settings)), encoding="utf8")
+    playback = run_demo(settings)
+    latest.write_text(json.dumps(playback), encoding="utf8")
     monkeypatch.setattr(replay, "LATEST", latest)
-    body = {"title": "Archive", "run_id": key, "tab": "profit", "profit": {"selection": [key]}}
+    step = next(s for s in playback["steps"] if s["decisions"])
+    pid = next(iter(step["decisions"]))
+    body = {"title": "Archive", "run_id": key, "tab": "profit",
+            "profit": {"selection": [key], "focus": {"parcel": pid, "batch": step["batch"]}}}
     saved = client.post("/api/experiments/preset:latest/views", json=body).raise_for_status().json()
     assert saved["run_ids"] == [key]
     assert client.get("/api/views/" + saved["id"]).json() == saved
+    report = client.get(f"/api/views/{saved['id']}/package.zip").raise_for_status()
+    with ZipFile(BytesIO(report.content)) as archive:
+        history = json.loads(archive.read("archive.json"))[key]
+        assert any(r["batch"] == step["batch"] and r["action"] == step["decisions"][pid] for r in history)
+        assert "events.jsonl" not in archive.namelist()
+        assert b"Archived parcel history" in archive.read("ledger.html")

@@ -15,6 +15,7 @@ from . import (
     probe_report,
     profit,
     profit_report,
+    query_decisions,
     query_evidence,
     study,
 )
@@ -190,9 +191,15 @@ def build_package(root, view):
             _write_json(archive, "source.json", evidence)
             if not evidence["available"]:
                 notes.append(evidence["reason"])
-            with archive.open("events.jsonl", "w") as stream:
-                for item in _selected_events(root, selected, pid):
-                    stream.write((json.dumps(item, ensure_ascii=False) + "\n").encode("utf8"))
+            if exp.get("preset"):
+                history, diagnostics, _ = query_decisions.measure(root, exp, selected, "chain", False, parcel=pid)
+                _write_json(archive, "archive.json", history)
+                data["archived"] = history
+                notes.extend(diagnostics)
+            else:
+                with archive.open("events.jsonl", "w") as stream:
+                    for item in _selected_events(root, selected, pid):
+                        stream.write((json.dumps(item, ensure_ascii=False) + "\n").encode("utf8"))
         _write_json(archive, "queries.json", costs)
         archive.writestr("ledger.csv", profit_report.export_csv(data))
         archive.writestr("ledger.html", profit_report.export_html(data, None))

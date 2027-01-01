@@ -6,6 +6,8 @@ from html import escape
 from io import StringIO
 from urllib.parse import urlencode
 
+from .profit_charts import comparison_charts
+
 
 def _text(value):
     return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else value
@@ -17,7 +19,22 @@ def _tables(data):
         second = data["decisions"][0]["decision_time_s"]
         yield f'Pool actions · {parcel["label"]} · {_clock(second)}', data["decisions"]
     yield "Research question", [data["question"]] if data["question"] else []
-    yield "Selection", [dict(**data["filters"], **data["window"], focus=data["focus"],
+    if data.get("archived"):
+        history = []
+        for run_id, rows in data["archived"].items():
+            for row in rows:
+                detail = row.get("details", {})
+                award = next(iter(detail.get("awards", ())), {})
+                history.append({
+                    "run_id": run_id, "parcel_id": data["focus"]["parcel"], "batch": row["batch"],
+                    "decision_time_s": row["decision_time_s"], "action": row.get("action"),
+                    "outcome": detail.get("outcome"), "winner": award.get("winner"),
+                    "payment": award.get("payment"), "origin_credit": detail.get("item_utility"),
+                    "assignment_id": row["assignment_id"], "origin_receipt": detail.get("origin_receipt"),
+                    "serving_receipt": detail.get("serving_receipt"),
+                })
+        yield "Archived parcel history", history
+    yield "Selection", [dict(**data["filters"], **data["window"], focus=data["focus"], lens=data.get("lens"),
                              missing_methods=data["missing_methods"], missing_runs=data["missing_runs"])]
     for group in data["groups"]:
         stats, samples, summaries, platforms, parcels, credits, timeline, entries, events, flows = ([] for _ in range(10))
@@ -116,7 +133,7 @@ def export_html(data, base_url):
     params["pins"] = _text({r.get("variant_id") or r["algorithm"]: r["id"]
                             for r in data["sources"] if r["seed"] == data["seed"]})
     state = {"filters": data["filters"], "baselines": {g["key"]: g["baseline"] for g in data["groups"]},
-                 "focus": data["focus"]}
+                 "focus": data["focus"], "lens": data.get("lens")}
     if not data["view"]:
         state["selection"] = [r["id"] for r in data["sources"]]
     link = f'{base_url}#runs/{data["run_id"]}/profit?' + urlencode({**params, "restore": _text(state)})
@@ -150,6 +167,7 @@ table{{table-layout:fixed;font-size:9px}}}}</style><body>
              filters["status"], "Pool disagreements" if filters["divergent"] else "",
              f'{len(data["parcels"])} of {data["sample_size"]} orders']
     html.append("<p>" + " · ".join(_cell(v) for v in scope if v) + "</p>")
+    html.append(comparison_charts(data))
     for group in data["groups"]:
         results = []
         for m in group["methods"]:

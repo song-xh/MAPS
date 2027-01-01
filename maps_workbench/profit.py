@@ -84,13 +84,15 @@ def _cohort(facts, filters, divergences):
     return options, selected, len(catalog)
 
 
-def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, focus=None, selection=None):
+def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, focus=None, selection=None, lens=None):
     experiment = study.experiment_for(root, key, view)
     saved = experiment.get("view", {}).get("scope", {})
     if filters is None:
         filters = saved.get("filters")
     if focus is None:
         focus = saved.get("focus")
+    if lens is None:
+        lens = experiment.get("view", {}).get("profit", {}).get("lens")
     if selection and not view:
         if key not in selection or set(selection) - {r["id"] for r in experiment["runs"]}:
             raise ValueError("A cited run is unavailable. Check the recycle bin before reopening this report.")
@@ -145,6 +147,7 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
                 "seed": seed, "seeds": spec.get("seeds") or sorted({r["seed"] for r in selected}),
                 "view": view, "question": experiment.get("question"), "notes": experiment.get("view", {}).get("notes"),
                 "missing_runs": experiment.get("missing_runs", []), "focus": focus or {}, "decisions": decisions,
+                "lens": lens,
                 "missing_methods": [a for a in spec.get("algorithms", []) if a not in {r["algorithm"] for r in runs}],
                 "registry": analysis.metric_registry(current["settings"]["mode"]), "groups": groups,
                 "options": options, "filters": filters, "restricted": restricted, "parcels": parcels, "sample_size": size,
@@ -157,10 +160,10 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
 @router.get("/runs/{key}/profit.{format}")
 def profit(request: Request, key: str, format: Literal["csv", "html", "json", "view"] = "view",
            view: str | None = None, pins: str = "{}", baselines: str = "{}",
-           filters: str | None = None, focus: str | None = None, selection: str = "[]"):
+           filters: str | None = None, focus: str | None = None, selection: str = "[]", lens: str | None = None):
     data = profit_data(home(), key, view, json.loads(pins), json.loads(baselines),
                        json.loads(filters) if filters else None, json.loads(focus) if focus else None,
-                       json.loads(selection))
+                       json.loads(selection), json.loads(lens) if lens else None)
     if format in ("json", "view"):
         data["patterns"] = decision_finder.patterns(data)
     if format == "view":
