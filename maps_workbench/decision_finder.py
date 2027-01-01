@@ -137,6 +137,7 @@ def agreements(root, experiment, selected):
                             "run": other["run_id"],
                             "probe": other["id"],
                             "peer": item["id"],
+                            "peer_run": item["run_id"],
                             "methods": [r["method"]["algorithm"] for r in (first, second)],
                         }
             loaded.append((item, waiting))

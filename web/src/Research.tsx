@@ -112,13 +112,21 @@ export function CopyLink({ route }: { route: string }) {
   )
 }
 
+export function focusedProbe(focus: Dict, seed: number, view?: Dict): Dict | undefined {
+  const probe = focus.probe?.seed === seed ? focus.probe : view?.seed === seed ? view.probe : undefined
+  if (probe && probe.parcel_id === focus.parcel && probe.batch === focus.batch) return probe
+}
+
+export function pairRoute(probe: Dict, query: URLSearchParams) {
+  const [first, second] = probe.references
+  probeQuery(query, { probe: first.probe_id, peer: second.probe_id, batch: probe.batch,
+    platform: probe.platform, parcel: probe.parcel_id })
+  return runLink(first.run_id, 'probe', query)
+}
+
 export function findingRoute(view: Dict) {
   const query = new URLSearchParams({ view: view.id })
-  if (view.probe && view.tab === 'probe') {
-    const [first, second] = view.probe.references
-    probeQuery(query, { probe: first.probe_id, peer: second.probe_id, batch: view.probe.batch,
-      platform: view.probe.platform, parcel: view.probe.parcel_id })
-  }
+  if (view.probe && view.tab === 'probe') return pairRoute(view.probe, query)
   return runLink(view.run_id, view.tab, query)
 }
 
@@ -138,13 +146,16 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
   const client = useQueryClient()
   const path = '/api/experiments/' + exp.id
   const mapKey = 'map/' + exp.id + '/' + run.seed
-  const selection = probePosition?.probe
+  const selection = tab === 'probe' ? probePosition?.probe : undefined
   const profit = stored('profit/' + exp.id)
   const replay = stored('replay/' + run.id)
-  const sameParcel = (tab === 'simulation' ? replay.selection?.id : profit.focus?.parcel) === view?.probe?.parcel_id
-  const probe = tab === 'probe'
+  const focus = tab === 'simulation'
+    ? { parcel: replay.selection?.id, batch: replay.physical_batch }
+    : tab === 'profit' ? profit.focus ?? {} : {}
+  const citation = focusedProbe(focus, run.seed, view)
+  const probe: Dict | undefined = tab === 'probe'
     ? selection?.references[0].probe_id === locationParams().get('probe') ? selection : undefined
-    : sameParcel && view?.probe && !view.missing_probes.length && view.seed === run.seed ? view.probe : undefined
+    : citation === view?.probe && view?.missing_probes.length ? undefined : citation
   const views = useQuery({
     queryKey: ['research-views', exp.id],
     queryFn: () => api<Dict[]>(path + '/views'),
@@ -179,7 +190,7 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
             JSON.parse(sessionStorage.getItem(mapKey + suffix) || 'null'),
           ]),
         ),
-        profit: stored('profit/' + exp.id),
+        profit: { ...profit, focus: profit.focus && { ...profit.focus, probe: undefined } },
         scope: { filters: currentWindow(exp.id) },
       }),
     onSuccess: async () => {
@@ -261,7 +272,7 @@ function EvidenceDialog({ exp, run, tab, view, probePosition, close }: Props & {
             {probe && (
               <>
                 <br />
-                {t('Batch')} {probePosition?.batch ?? probe?.batch} · {probePosition?.platform ?? probe?.platform} · {probe.parcel_id} ·{' '}
+                {t('Batch')} {probe.batch ?? probePosition?.batch} · {probe.platform ?? probePosition?.platform} · {probe.parcel_id} ·{' '}
                 {probe.references.map((r: Dict) => '#' + r.probe_id.slice(0, 8)).join(' → ')}
               </>
             )}
@@ -401,7 +412,7 @@ export function SavedEvidence({ id, children }: { id: string; children: (v: Dict
     const [route, search] = location.hash.split('?')
     const params = new URLSearchParams(search)
     if (v.probe && route === '#runs/' + v.run_id + '/probe' && !params.has('probe') && !params.has('batch')) {
-      location.replace('#' + findingRoute(v))
+      location.replace('#' + pairRoute(v.probe, params))
     }
     if (route.endsWith('/simulation')) positionReplay(route.split('/')[1], params)
     setReady(true)

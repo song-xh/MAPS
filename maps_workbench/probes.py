@@ -279,7 +279,7 @@ def histories(key: str, probe_id: str, parcel: str, peer: str | None = None, vie
     root = home()
     exp = study.experiment_for(root, key, view)
     saved = exp.get("view", {}).get("probe")
-    if (not peer and saved and saved["parcel_id"] == parcel
+    if (peer is None and saved and saved["parcel_id"] == parcel
             and saved["references"][0] == {"run_id": key, "probe_id": probe_id}):
         peer = saved["references"][1]["probe_id"]
     settings = {r["id"]: r["settings"] for r in exp["runs"]}

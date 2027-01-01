@@ -38,6 +38,9 @@ def test_agreements_use_ordered_pair_even_after_more_trials(tmp_path, monkeypatc
     methods = [{"id": run, "settings": {}} for run in ("a", "b")]
     item, = decision_finder.agreements(tmp_path, exp, methods)
     assert [item["probe"], item["peer"]] == ["first", "second"]
+    assert [item["run"], item["peer_run"]] == ["a", "b"]
+    latest, = decision_finder.agreements(tmp_path, {}, methods)
+    assert [latest["probe"], latest["peer"]] == ["new", "second"]
     saved.pop()
     assert not decision_finder.agreements(tmp_path, exp, methods)
 

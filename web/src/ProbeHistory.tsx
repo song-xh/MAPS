@@ -71,16 +71,16 @@ async function repeat(data: ProbeResult, parcel: string) {
 }
 
 export function ProbeHistory({ data, records, parcel, select, onPosition, amount }: Props) {
-  const [choice, setChoice] = useState(() => locationParams().get('peer') ?? '')
+  const [choice, setChoice] = useState(() => locationParams().get('peer'))
   const params = viewQuery()
   params.delete('pins')
   params.set('parcel', parcel)
-  if (choice) params.set('peer', choice)
+  if (choice !== null) params.set('peer', choice)
   const path = '/api/runs/' + data.run_id + '/probes/' + data.id
   const histories = useQuery({
     queryKey: ['histories', path, params.toString()],
     queryFn: ({ signal }) => api<Histories>(path + '/histories?' + params, { signal }),
-    enabled: !!choice || records.some(
+    enabled: choice !== null || records.some(
       (r) => r.mode === 'batch' && r.run_id !== data.run_id && r.batch === data.batch && r.platform === data.platform,
     ),
     staleTime: 0,
@@ -117,7 +117,7 @@ export function ProbeHistory({ data, records, parcel, select, onPosition, amount
       <div className="row wrap">
         {choice && <strong>{t('Second reference')} · #{choice.slice(0, 8)}</strong>}
         <ErrorNotice error={histories.error} />
-        {choice && (
+        {(choice || (choice === null && params.has('view'))) && (
           <Button size="sm" variant="outline" onClick={() => setChoice('')}>
             {t('Show available pairs')}
           </Button>

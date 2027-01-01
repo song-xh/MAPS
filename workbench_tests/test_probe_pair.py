@@ -60,6 +60,11 @@ def test_saved_pair_and_report_use_the_same_order(tmp_path, monkeypatch):
     finding = "/api/views/" + saved["id"]
     assert client.get(finding).raise_for_status().json() == saved
     params = {"peer": b["id"], "parcel": parcel, "view": saved["id"]}
+    saved_context = {"parcel": parcel, "view": saved["id"]}
+    restored = client.get(url + "/histories", params=saved_context).raise_for_status().json()
+    assert restored["pair"]["second"]["id"] == b["id"]
+    browse = client.get(url + "/histories", params=dict(params, peer="")).raise_for_status().json()
+    assert browse["pair"]["second"]["id"] == newer["id"]
     history = client.get(url + "/histories", params=params).raise_for_status().json()
     assert [p["id"] for p in history["choices"]] == [newer["id"], b["id"]]
     pair = history["pair"]
@@ -84,4 +89,8 @@ def test_saved_pair_and_report_use_the_same_order(tmp_path, monkeypatch):
     assert client.get(path + "/views").json()[0]["missing_probes"] == [b["id"]]
     missing = client.get(url + "/histories", params=params)
     assert missing.status_code == 404 and b["id"] in missing.text
+    assert client.get(url + "/histories", params=saved_context).status_code == 404
+    available = client.get(url + "/histories", params=dict(params, peer="")).raise_for_status().json()
+    assert [r["id"] for r in available["choices"]] == [newer["id"]]
+    assert available["pair"]["second"]["id"] == newer["id"]
     client.close()

@@ -4,7 +4,7 @@ import { api, label, paymentName, type Dict } from './api'
 import { clock, PoolAction } from './simulationBatch'
 import { pinRuns, runLink } from './study'
 import { t } from './i18n'
-import { findingRoute } from './Research'
+import { focusedProbe, pairRoute } from './Research'
 import { OrderLineage } from './OrderLineage'
 import './orderTrace.css'
 import { OrderJourney } from './OrderJourney'
@@ -98,12 +98,7 @@ export function OrderTrace({ data, view, focus, inspect, change, money }: Props)
   batches.sort((a, b) => a - b)
   const batch = focus.batch ?? batches[0]
   const references = decisions.get(batch)
-  const pinned =
-    view?.probe &&
-    view.seed === data.seed &&
-    view.probe.batch === batch &&
-    view.probe.parcel_id === pid &&
-    view.probe.platform === parcel.origin
+  const pinned = focusedProbe({ ...focus, batch }, data.seed, view)
   const filtered =
     data.filters.platform ||
     data.filters.start_s !== data.window.first_s ||
@@ -136,8 +131,8 @@ export function OrderTrace({ data, view, focus, inspect, change, money }: Props)
             </label>
           )}
           {pinned ? (
-            !view.missing_probes.length && (
-              <a className="trace-probe" href={'#' + findingRoute({ ...view, tab: 'probe', run_id: view.probe.references[0].run_id })}>
+            (pinned !== view?.probe || !view?.missing_probes.length) && (
+              <a className="trace-probe" href={'#' + pairRoute(pinned, pinRuns(data))}>
                 <GitFork size={14} />
                 {t('Open verified pair')}
               </a>
