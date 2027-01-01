@@ -1,6 +1,6 @@
 # MAPS: A Multi-Platform Auction-aware Parcel Assignment System for Cooperative Urban Logistics
 
-[English](README.en.md) | [中文](README.md)
+[English](README.en.md) | [中文](README.md) | [Features and auction examples (Chinese)](docs/features.md)
 
 ## Start with the experiment workbench
 
@@ -56,7 +56,7 @@ Open **http://127.0.0.1:8050**. The default `Synthetic` dataset needs no externa
 
 ### Guided walkthrough
 
-1. In **Simulation**, keep `Synthetic`, `Test`, target platform `P1`, and seed `11`. Set **Pickup sample** to `Count`, **Pickups per platform** to `10`, **Dropoffs per platform** to `0`, **Couriers per platform** to `2`, and the arrival window to `00:00–00:01`. Select **RL-CAPA** and click **Run simulation**. This configuration produces cross-platform matches.
+1. In **Simulation**, keep `Synthetic`, `Test`, four platforms, target platform `P1`, and seed `11`. Set **Pickup sample** to `Count`, **Pickups per platform** to `10`, **Dropoffs per platform** to `0`, **Couriers per platform** to `2`, and the arrival window to `00:00–00:01`. Keep the 30-second frame interval and other defaults. Select **Greedy** and click **Run simulation**. In batch 2, P1 assigns two pickups locally and two to a partner platform.
 2. In **Inspection**, use the timeline arrows or **Play** to advance through **Workload**, **Parcel**, **Local decision**, **Auction**, and **Settlement**. Inspect a released parcel's local candidates, partner bids, winner, payment, and courier route.
 3. In **Analysis**, read the target platform's assignment and profit measures. The per-minute line shows ledger increments; the cumulative line shows their running total.
 4. Return to **Simulation**, choose **Compare algorithms**, select at least two of `RL-CAPA`, `ImpGTA`, `MRA`, `Greedy`, and `RamCOM`, and run again. Switch **Displayed algorithm** in Inspection, compare results in Analysis, and use **Download replay JSON** to save the run.

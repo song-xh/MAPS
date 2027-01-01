@@ -1,6 +1,6 @@
 # MAPS: A Multi-Platform Auction-aware Parcel Assignment System for Cooperative Urban Logistics
 
-[English](README.en.md) | [中文](README.md)
+[English](README.en.md) | [中文](README.md) | [功能说明与竞价示例](docs/features.md)
 
 ## 从实验工作台开始
 
@@ -56,7 +56,7 @@ python -m maps_demo.app
 
 ### 操作示例
 
-1. 在 **Simulation** 中保留 `Synthetic`、`Test`、目标平台 `P1` 和随机种子 `11`。将 **Pickup sample** 设为 `Count`、**Pickups per platform** 设为 `10`、**Dropoffs per platform** 设为 `0`、**Couriers per platform** 设为 `2`、到达时间窗设为 `00:00–00:01`。选择 **RL-CAPA** 并点击 **Run simulation**。该配置会产生跨平台匹配。
+1. 在 **Simulation** 中保留 `Synthetic`、`Test`、4 个平台、目标平台 `P1` 和随机种子 `11`。将 **Pickup sample** 设为 `Count`、**Pickups per platform** 设为 `10`、**Dropoffs per platform** 设为 `0`、**Couriers per platform** 设为 `2`、到达时间窗设为 `00:00–00:01`。保留 30 秒帧间隔和其余默认值，选择 **Greedy** 并点击 **Run simulation**。第 2 批中，P1 有 2 件本地分配和 2 件跨平台分配。
 2. 在 **Inspection** 中使用时间线箭头或 **Play**，依次查看 **Workload**、**Parcel**、**Local decision**、**Auction** 和 **Settlement**。检查被释放包裹的本地候选、合作平台报价、获胜者、支付额和配送员路线。
 3. 在 **Analysis** 中查看目标平台的分配与收益指标。逐分钟折线表示账本增量，累计折线表示其运行总额。
 4. 返回 **Simulation**，选择 **Compare algorithms**，从 `RL-CAPA`、`ImpGTA`、`MRA`、`Greedy` 和 `RamCOM` 中至少选择两个算法并重新运行。在 Inspection 中切换 **Displayed algorithm**，在 Analysis 中比较结果，再使用 **Download replay JSON** 保存运行产物。
