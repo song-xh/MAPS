@@ -31,6 +31,28 @@ def dimensions(frame, pid, events=None):
     before = frame["before"]["parcels"].get(pid, {})
     after = frame["after"]["parcels"].get(pid, {})
     action = frame.get("decisions", {}).get(pid)
+    return _observations(action, details, events, before, after)
+
+
+def event_dimensions(events):
+    """Apply the replay comparison to one order's event lines at a decision time."""
+    details = defaultdict(list)
+    action = None
+    for event in events:
+        kind = event["type"]
+        if kind == "decision":
+            action = event["action"]
+        elif kind == "outcome":
+            details["outcome"] = event["outcome_code"]
+        elif kind == "decision_evidence":
+            details["evidence"].append(event)
+        elif kind in ("intent_candidates", "local_options", "valid_bids", "awards"):
+            details[kind].append({k: value for k, value in event.items()
+                                  if k not in ("line", "type", "stage", "frame", "sim_time_s", "parcel_id")})
+    return _observations(action, details, events, {}, {})
+
+
+def _observations(action, details, events, before, after):
     checks = details.get("evidence", [])
     feasible = {}
     if "local_options" in details or any(

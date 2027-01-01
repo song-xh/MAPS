@@ -4,7 +4,7 @@ import math
 from collections import defaultdict
 from itertools import combinations
 
-from . import probe_pair
+from . import decision_evidence, probe_pair
 from .probes import saved_probes
 
 
@@ -28,27 +28,39 @@ def patterns(data):
         for method in group["methods"]
         if method.get("scope") and not method["scope"]["legacy"]
     ]
-    by_kind = {name: {} for name in ("amount", "first", "equal", "outcome")}
+    dimensions = {"assignment": "assignment", "feasibility": "feasibility", "bid": "bid",
+                  "settlement": "settlement", "outcome": "fulfillment"}
+    by_kind = {name: {} for name in ("amount", "first", "equal", "outcome", "handoff", *dimensions.values())}
     if len(methods) < 2:
         return {name: [] for name in by_kind}
-    for pid in data["parcels"]:
+    for pid, parcel in data["parcels"].items():
+        if parcel.get("identity_conflict"):
+            continue
         decisions = defaultdict(list)
+        evidence = []
         for group, method in methods:
             order = method["scope"]["orders"].get(pid)
             if not order:
                 continue
             frames = []
+            moments = defaultdict(list)
             for event in order["events"]:
+                moments[event["frame"]].append(event)
                 if event["type"] == "decision" and event.get("action"):
                     frames.append(event["frame"])
                     decisions[event["frame"]].append(
                         (group["key"], method["algorithm"], event["action"], order)
                     )
+            evidence.append((group["key"], method["algorithm"],
+                             {frame: decision_evidence.event_dimensions(events) for frame, events in moments.items()}))
             gap = order["gap"]
             if gap is not None and abs(gap) > abs(by_kind["amount"].get(pid, {}).get("gap", 1e-9)):
+                baseline = next((m for m in group["methods"] if m["algorithm"] == group["baseline"]), {})
+                original = baseline.get("scope", {}).get("orders", {}).get(pid, {})
+                posting = order if order["credits"] else original
                 by_kind["amount"][pid] = {
                     "parcel": pid,
-                    "batch": min(frames, default=order["batch"]),
+                    "batch": posting.get("batch") or min(frames, default=order["batch"]),
                     "methods": [group["baseline"], method["algorithm"]],
                     "gap": gap,
                 }
@@ -67,6 +79,18 @@ def patterns(data):
                     right
                 ):
                     by_kind["outcome"].setdefault(pid, witness)
+                    if (x == "RELEASE" and left["serving"] != right["serving"]
+                            and all(o["serving"] or o["status"] == "expired" for o in (left, right))):
+                        by_kind["handoff"].setdefault(pid, witness)
+        for (g, a, left), (h, b, right) in combinations(evidence, 2):
+            for frame in sorted(left.keys() | right.keys()):
+                x = left.get(frame, {"outcome": []})
+                y = right.get(frame, {"outcome": []})
+                for key, kind in dimensions.items():
+                    if frame >= by_kind[kind].get(pid, {}).get("batch", math.inf):
+                        continue
+                    if decision_evidence.changed(key, (x.get(key), y.get(key))):
+                        by_kind[kind][pid] = {"parcel": pid, "batch": frame, "methods": [a, b], "separate": g != h}
     result = {
         name: sorted(rows.values(), key=lambda row: (row["batch"] or 0, row["parcel"]))
         for name, rows in by_kind.items()

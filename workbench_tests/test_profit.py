@@ -78,6 +78,8 @@ def test_paired_ledger_and_report(pair):
     assert second["differences"]["profit"]["sd"] == pytest.approx(stdev(gaps))
     assert [s["delta"]["profit"] for s in second["samples"]] == pytest.approx(gaps)
     assert second["scope"]["timeline"][-1]["gap"] == pytest.approx(gaps[0])
+    assert second["scope"]["residual_gap"] == pytest.approx(0)
+    assert second["scope"]["unattributed_gap"] == 0
     for i, method in enumerate((first, second)):
         result = method["scope"]
         assert result["diagnostics"] == []
@@ -105,6 +107,17 @@ def test_paired_ledger_and_report(pair):
     report = client.get(url + ".html", params=params).text
     assert "A &amp; B" in report and "/profit?" in report and "restore=" in report and "/simulation?" in report
     assert str(flipped["scope"]["profit"]) in report
+    cross = next(e for e in events[0] if e["type"] == "assignment"
+                 and e["origin_platform_id"] != e["serving_platform_id"])
+    params = {"filters": json.dumps({"platform": cross["serving_platform_id"]})}
+    service = client.get(url, params=params).json()["groups"][0]["methods"][0]["scope"]
+    order = service["orders"][cross["parcel_id"]]
+    assert order["fare"] == cross["frozen_fare_amount"] and order["travel_cost"] == cross["frozen_travel_cost_amount"]
+    assert order["profit"] == pytest.approx(cross["cross_serving_utility_amount"])
+    assert [c["in_scope"] for c in order["all_credits"]] == [False, True]
+    assert {c["platform"] for c in order["all_credits"]} == {cross["origin_platform_id"], cross["serving_platform_id"]}
+    assert any(item["assignment_id"] == cross["assignment_id"] for edge in service["flow"] for item in edge["orders"])
+    assert service["reposition_cost"] == 0
 
     # A focused report must carry the same per-method decisions offline.
     decision = next(e for e in events[0] if e["type"] == "decision")

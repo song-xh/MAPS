@@ -29,6 +29,15 @@ def test_package_roundtrip(tmp_path, monkeypatch):
     key = exp["runs"][0]["id"]
     data = client.get(f"/api/runs/{key}/profit").raise_for_status().json()
     assert len(data["groups"]) == 1
+    pid = next(pid for pid, p in data["parcels"].items() if p["label"] == "P1 · #10")
+    assert any(r["parcel"] == pid and r["batch"] == 3 for r in data["patterns"]["handoff"])
+    assert any(r["parcel"] == pid for r in data["patterns"]["assignment"])
+    for method, platform, batch in zip(data["groups"][0]["methods"], ("P2", "P4"), (3, 4)):
+        order = method["scope"]["orders"][pid]
+        assert order["batch"] == batch and order["serving"] == platform
+        assert order["payment"] == 4.5 and order["profit"] == 15
+        assert [row["amount"] for row in order["all_credits"]] == [10.5, 4.5]
+        assert {e["type"] for e in order["events"]} >= {"valid_bids", "origin_receipt", "serving_receipt"}
     match = data["patterns"]["first"][0]
     assert match["batch"] == 2
     parcel = match["parcel"]

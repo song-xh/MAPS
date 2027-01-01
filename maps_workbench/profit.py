@@ -43,6 +43,8 @@ def _differences(result, reference):
         return value - base if value is not None and base is not None else None
 
     result["gap"] = delta(result["profit"], reference.get("profit"))
+    for key in ("residual", "unattributed"):
+        result[key + "_gap"] = delta(result[key], reference.get(key))
     rows = {r["platform"]: r for r in reference.get("platforms", [])}
     for row in result["platforms"]:
         row["gap"] = delta(row["profit"], rows.get(row["platform"], {}).get("profit"))
@@ -59,14 +61,18 @@ def _cohort(facts, filters, divergences):
     catalog = {}
     for fact in facts.values():
         for pid, parcel in fact["catalog"].items():
-            catalog[pid] = {"parcel_id": pid, "origin": parcel["origin"], "label": parcel["label"],
-                                "parcel_type": parcel.get("parcel_type", "pickup"), "region": parcel.get("region"),
-                                "arrival_s": parcel["arrival_s"]}
+            current = {"parcel_id": pid, "origin": parcel["origin"], "label": parcel["label"],
+                       "parcel_type": parcel.get("parcel_type", "pickup"), "region": parcel.get("region"),
+                       **{k: parcel.get(k) for k in ("arrival_s", "road_node_id", "fare", "capacity_units", "deadline_s")}}
+            prior = catalog.setdefault(pid, current)
+            if any(prior[k] != value for k, value in current.items() if k != "label"):
+                prior["identity_conflict"] = True
     options = {k: sorted({p[k] for p in catalog.values() if p[k]}) for k in ("region", "parcel_type")}
     options["platform"] = list(dict.fromkeys(p for f in facts.values() for p in f["platforms"]))
     options["status"] = sorted({o["status"] for f in facts.values() for o in f["orders"].values()})
     selected = {}
     for pid, parcel in catalog.items():
+        parcel.setdefault("identity_conflict", False)
         if filters["divergent"] and pid not in divergences:
             continue
         if any(filters[k] and filters[k] != parcel[k] for k in ("region", "parcel_type")):

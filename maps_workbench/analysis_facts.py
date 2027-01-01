@@ -1,6 +1,7 @@
 """Read decision frames and reconcile engine events against completed runs."""
 
 import json
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from functools import lru_cache
 from math import fsum, isclose
@@ -16,8 +17,12 @@ COMPONENTS = {
     "dropoff_profit": "dropoff_operational_utility_amount",
 }
 COUNTS = ("local_count", "cross_count", "collected", "unloaded", "expired")
-EVENTS = {"assignment", "lifecycle", "dynamics", "ledger_delta", "distance", "batch_timing"}
-ORDER_EVENTS = {"assignment", "item_economic_attribution", "origin_receipt", "serving_receipt", "decision"}
+EVENTS = {"assignment", "lifecycle", "dynamics", "ledger_delta", "distance", "reposition", "batch_timing"}
+ORDER_EVENTS = {
+    "assignment", "item_economic_attribution", "origin_receipt", "serving_receipt", "decision",
+    "outcome", "lifecycle", "decision_evidence", "auction_attempts", "intent_candidates",
+    "valid_bids", "platform_bids", "courier_bids", "awards", "local_options", "local_matches",
+}
 MILESTONES = {
     "pickup_collected": "collected", "pickup_unloaded": "unloaded", "dropoff_delivered": "delivered",
 }
@@ -43,7 +48,7 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
     """Assign ledger deltas and lifecycle changes to the originating decision frame."""
     batches = [
         {"time_s": second, "timing": None, "rows": {p: Counter() for p in platforms},
-             "ledger": Counter(), "entries": {}, "timings": 0, "activity": [], "flow": Counter()}
+             "ledger": Counter(), "entries": {}, "timings": 0, "activity": [], "assignments": []}
         for second in range(first, end, step)
     ]
     if not path.exists():
@@ -54,8 +59,7 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
             kind = event["type"]
             # Fulfilment can follow the target cutoff. Keep its event reference without extending OP.
             if event.get("parcel_id") in catalog and (
-                kind in ORDER_EVENTS or event.get("to_status") == "expired"
-                or event.get("event_type") in ("pickup_collected", "dropoff_delivered")
+                kind in ORDER_EVENTS or event.get("event_type") in MILESTONES
             ):
                 orders[event["parcel_id"]].append({"line": number, **event})
             if event["frame"] > len(batches) or kind not in EVENTS:
@@ -65,13 +69,15 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
                 frame["timings"] += 1
                 if event["has_target_batch"]:
                     frame["timing"] = event["bpt_s"]
-            elif kind in ("distance", "ledger_delta"):
+            elif kind in ("distance", "reposition", "ledger_delta"):
                 platform = event["platform_id"]
                 if platform not in frame["rows"]:
                     continue
                 row = frame["rows"][platform]
                 if kind == "distance":
                     row["distance_km"] += event["distance_km"]
+                elif kind == "reposition":
+                    row["reposition_cost"] += event["cost_amount"]
                 else:
                     frame["ledger"][platform] += 1
                     frame["entries"][platform] = {"line": number, **event}
@@ -89,7 +95,7 @@ def _event_batches(path, catalog, platforms, first, end, step, orders):
                 row = frame["rows"][origin]
                 if kind == "assignment":
                     serving = event["serving_platform_id"]
-                    frame["flow"][origin, serving] += 1
+                    frame["assignments"].append(event)
                     metric = "local_count" if origin == serving else "cross_count"
                     row["wait_s"] += event["committed_time_s"] - catalog[pid]["arrival_s"]
                     if serving in frame["rows"]:
@@ -225,26 +231,49 @@ def _reconcile(batches, summary, metrics, rows, minutes):
                 "event_profit": metrics["profit"], "summary_profit": summary["profit"]}
 
 
-def _density(points):
-    """Bin the selected arrival coordinates, preserving geographic axis labels."""
+def assignment_flows(assignments):
+    grouped = defaultdict(list)
+    for event in assignments:
+        grouped[event["origin_platform_id"], event["serving_platform_id"]].append({
+            "parcel_id": event["parcel_id"], "assignment_id": event["assignment_id"],
+            "batch": event["frame"], "payment": event.get("cross_payment_amount"),
+        })
+    edges = []
+    for (origin, serving), orders in sorted(grouped.items()):
+        payment = None
+        if all(order["payment"] is not None for order in orders):
+            payment = fsum(order["payment"] for order in orders)
+        edges.append({"origin": origin, "serving": serving, "count": len(orders),
+                      "orders": orders, "payment": payment})
+    return edges
+
+
+def _density(points, cell=None):
+    """Assign arrivals once with inclusive outer bounds and half-open interior cells."""
     if not points:
-        return None
-    axes = []
-    for values, n in zip(zip(*points), (24, 14)):
+        return [] if cell is not None else None
+    edges, axes = [], []
+    for values, n in zip(zip(*points.values()), (24, 14)):
         lo, hi = min(values), max(values)
-        width = (hi - lo) / n if hi > lo else 0
-        axes.append([lo + width * (i + 0.5) for i in range(n)] if width else [lo])
+        bounds = [lo + (hi - lo) * i / n for i in range(n)] + [hi] if lo < hi else [lo, hi]
+        edges.append(bounds)
+        axes.append([(a + b) / 2 for a, b in zip(bounds, bounds[1:])])
+    bins = defaultdict(list)
+    for pid, point in points.items():
+        x, y = (bisect_right(axis, value, hi=len(axis) - 1) - 1 for axis, value in zip(edges, point))
+        bins[x, y].append(pid)
+    if cell is not None:
+        return bins[cell]
+    lon, lat = edges
+    return {
+        "longitude": axes[0], "latitude": axes[1],
+        "cells": [[x, y, len(members)] for (x, y), members in bins.items()],
+        "bins": [{"x": x, "y": y, "count": len(members), "representative": members[0],
+                  "bounds": [lon[x], lat[y], lon[x+1], lat[y+1]]} for (x, y), members in bins.items()],
+    }
 
-    def index(axis, value):
-        if len(axis) == 1:
-            return 0
-        return min(len(axis) - 1, int((value - axis[0]) / (axis[1] - axis[0]) + 0.5))
 
-    counts = Counter((index(axes[0], x), index(axes[1], y)) for x, y in points)
-    return {"longitude": axes[0], "latitude": axes[1], "cells": [[x, y, n] for (x, y), n in counts.items()]}
-
-
-def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, legacy):
+def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, legacy, cell=None):
     regions = sorted({p["region"] for p in catalog.values() if p.get("region")})
     types = sorted({p.get("parcel_type", "pickup") for p in catalog.values()})
     if (region and region not in regions) or (parcel_type and parcel_type not in types):
@@ -254,7 +283,9 @@ def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, l
         if item["origin"] in platforms and (not region or item.get("region") == region)
         and (not parcel_type or item.get("parcel_type", "pickup") == parcel_type)
     }
-    points = [p["point"] for p in parcels.values() if start <= p["arrival_s"] < end]
+    points = {pid: p["point"] for pid, p in parcels.items() if start <= p["arrival_s"] < end}
+    if cell is not None:
+        return _density(points, cell)
     view = {"regions": regions, "types": types, "arrivals": len(points), "density": _density(points)}
     if not legacy:
         counts = Counter(metric for b in batches for pid, metric in b["activity"] if pid in parcels)
@@ -262,7 +293,8 @@ def _parcel_view(batches, catalog, platforms, start, end, region, parcel_type, l
     return view
 
 
-def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type="", include_overview=False):
+def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel_type="", include_overview=False,
+             cell=None):
     legacy = run.get("preset", False)
     catalog, frames, platforms, platform_order, first, limit, step, _ = read_facts(root, run)
     if not catalog and run["summary"]["total"]:
@@ -274,11 +306,18 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
     if platform and platform not in platforms:
         raise ValueError("Select a platform in this evaluation profile")
 
+    selected = [platform] if platform else platforms
+    batches = [b for b in frames if start <= b["time_s"] < end]
+    parcels = _parcel_view(batches, catalog, selected, start, end, region, parcel_type, legacy, cell)
+    if cell is not None:
+        return {"orders": [
+            {"parcel_id": pid, "batch": (catalog[pid]["arrival_s"] - first) // step + 1,
+             **{k: catalog[pid][k] for k in ("label", "point", "origin", "arrival_s")}}
+            for pid in parcels
+        ]}
     all_metrics, all_rows, timeline, minutes = _aggregate(frames, catalog, platforms, legacy)
     reconciliation = ({"status": "legacy"} if legacy else
                       _reconcile(frames, run["summary"], all_metrics, all_rows, minutes))
-    selected = [platform] if platform else platforms
-    batches = [b for b in frames if start <= b["time_s"] < end]
     context = {}
     if include_overview and len(batches) < len(frames):
         context["batch_overview"] = _timeline(frames, selected) if platform else timeline
@@ -287,13 +326,7 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
     else:
         metrics, rows, timeline, minutes = _aggregate(batches, catalog, selected, legacy)
 
-    flow = []
-    if not legacy:
-        counts = Counter()
-        for batch in batches:
-            counts.update(batch["flow"])
-        flow = [{"origin": origin, "serving": serving, "count": n}
-                for (origin, serving), n in sorted(counts.items()) if origin in selected]
+    flow = assignment_flows(e for b in batches for e in b.get("assignments", []) if e["origin_platform_id"] in selected)
     return {
         **context,
         "window": {"first_s": first, "limit_s": limit, "step_s": step, "start_s": start, "end_s": end},
@@ -301,5 +334,5 @@ def run_view(root, run, start_s=None, end_s=None, platform="", region="", parcel
         "platform_ids": platforms, "platform_order": platform_order,
         "metrics": metrics, "platforms": rows, "timeline": timeline, "minutes": minutes,
         "flow": flow, "reconciliation": reconciliation,
-        "parcels": _parcel_view(batches, catalog, selected, start, end, region, parcel_type, legacy),
+        "parcels": parcels,
     }

@@ -20,7 +20,7 @@ def _tables(data):
     yield "Selection", [dict(**data["filters"], **data["window"], focus=data["focus"],
                              missing_methods=data["missing_methods"], missing_runs=data["missing_runs"])]
     for group in data["groups"]:
-        stats, samples, summaries, platforms, parcels, credits, timeline, entries, events = ([] for _ in range(9))
+        stats, samples, summaries, platforms, parcels, credits, timeline, entries, events, flows = ([] for _ in range(10))
         name = f'{group["mechanism"]} · {group["mode"].replace("_", " ")}'
         if group["owner"]:
             name += f' · {group["owner"]}'
@@ -41,23 +41,27 @@ def _tables(data):
             result = method["scope"]
             meta["run_id"] = result["run_id"]
             fields = ("profit", "gap", "ledger", "attributed", "unattributed", "ledger_total", "summary_gap",
-                      "diagnostics")
+                      "unattributed_gap", "residual", "residual_gap", "reposition_cost", "diagnostics")
             summaries.append(dict(**meta, **{k: result[k] for k in fields}))
+            flows.extend({**meta, "origin": edge["origin"], "serving": edge["serving"], **item}
+                         for edge in result["flow"] for item in edge["orders"])
             platforms.extend({**meta, **row} for row in result["platforms"])
             timeline.extend({**meta, **row} for row in result["timeline"])
             entries.extend({**meta, **row} for row in result["entries"])
             for pid, row in result["orders"].items():
                 parcel = data["parcels"][pid]
                 parcels.append({**meta, **parcel, **{k: row[k] for k in (
-                    "status", "serving", "batch", "profit", "gap", "assignment_id", "payment", "contract")}})
+                    "status", "serving", "vehicle_id", "batch", "profit", "gap", "assignment_id", "payment",
+                    "travel_cost", "contract")}})
                 keys = {**meta, "label": parcel["label"], "parcel_id": pid, "assignment_id": row["assignment_id"]}
-                credits.extend({**keys, "batch": row["batch"], **credit} for credit in row["credits"])
+                credits.extend({**keys, **credit} for credit in row["all_credits"])
                 for e in row["events"]:
                     events.append({**keys, "batch": e["frame"], "event": e["type"], "event_time_s": e["sim_time_s"],
                                    "line": e["line"], "record": e})
         for title, rows in (
             ("Selected OP", summaries), ("Platform ledger", platforms), ("Order contributions", parcels),
-            ("Order credits", credits), ("Decision batches", timeline), ("Paired differences", stats),
+            ("Order credits", credits), ("Assignment flows", flows), ("Decision batches", timeline),
+            ("Paired differences", stats),
             ("Full runs", samples), ("Excluded seeds", group["excluded"]), ("Ledger entries", entries),
             ("Order events", events),
         ):
@@ -162,7 +166,8 @@ The divergence filter selects orders with a pool disagreement at any batch.</p>
 <p>Selected OP uses ledger increments, or linked credits when filtering orders. Ledger, attributed and
 unattributed amounts cover the entire selected time and platform range. Summary gap is full recorded OP
 minus all ledger increments. Component differences compare individual ledger entries with credited amounts.
-Transfers appear once in each party’s gain. Receipts document service after the commitment.
+Only credits marked in scope contribute to selected OP. Transfers appear once in each party’s gain.
+Receipts document service after the commitment. Repositioning cost is shown separately from OP.
 Accounting differences alone do not establish the effect of an earlier decision.</p>
 <p>Full-run differences subtract the baseline on each common successful seed. SD and two-sided
 95% Student t intervals use those differences and require at least two seeds. Rates use fractions,

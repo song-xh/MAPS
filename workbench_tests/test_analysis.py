@@ -45,6 +45,8 @@ def test_engine_events_and_profile_window(tmp_path, client, mode):
     assert data["reconciliation"]["status"] == "matched"
     assert sum(row["profit"] for row in data["minutes"]) == pytest.approx(summary["profit"])
     assert sum(link["count"] for link in data["flow"]) == summary["assigned"]
+    assert all(len(link["orders"]) == link["count"] for link in data["flow"])
+    assert sum(item["count"] for item in data["parcels"]["density"]["bins"]) == data["parcels"]["arrivals"]
     assert data["metrics"]["total"] == (10 if mode == TARGET else 40)
     assert data["window"]["end_s"] == (60 if mode == TARGET else 120)
     assert data["metrics"]["bpt_s"] == pytest.approx(summary["bpt_s"])
@@ -74,6 +76,13 @@ def test_same_filtered_metrics_in_downloads(tmp_path, client):
     assert len(data["timeline"]) == len(data["platforms"]) == 1
     assert data["metrics"]["total"] == 10
     assert all(link["origin"] == "P1" for link in data["flow"])
+    for cell in data["parcels"]["density"]["bins"]:
+        coordinates = {"x": cell["x"], "y": cell["y"]}
+        members = client.get(path + "/cell", params={**params, **coordinates}).raise_for_status().json()["orders"]
+        assert len(members) == cell["count"] and members[0]["parcel_id"] == cell["representative"]
+        west, south, east, north = cell["bounds"]
+        assert all(west <= item["point"][0] <= east and south <= item["point"][1] <= north for item in members)
+        assert all(item["origin"] == "P1" and 30 <= item["arrival_s"] < 60 for item in members)
     platform = client.get(path, params={"platform": "P1"}).raise_for_status().json()
     assert data.pop("batch_overview") == platform["timeline"]
     assert data["metrics"]["profit"] == pytest.approx(platform["timeline"][1]["delta"])
@@ -106,6 +115,17 @@ def test_latest_without_explicit_start(tmp_path, client, monkeypatch):
     assert data["metrics"]["profit"] == pytest.approx(run["summary"]["profit"])
     assert data["metrics"]["distance_km"] is None
     assert sum(frame["assigned"] for frame in data["timeline"]) == data["metrics"]["assigned"]
+
+
+def test_collocated_arrivals_keep_their_exact_bounds():
+    from maps_workbench.analysis_facts import _density
+
+    arrivals = {"a": [110, 20], "b": [110, 20]}
+    grid = _density(arrivals)
+    assert grid["cells"] == [[0, 0, 2]]
+    assert grid["bins"][0]["bounds"] == [110, 20, 110, 20]
+    assert _density(arrivals, (0, 0)) == ["a", "b"]
+    assert _density(arrivals, (1, 0)) == []
 
 
 def test_shared_seeds_and_independent_mechanisms():

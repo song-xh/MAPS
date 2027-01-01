@@ -216,7 +216,9 @@ def _records(data):
             {"seed": row["seed"], "reason": " · ".join(row["reasons"])} for row in group["excluded"]
         ]
         yield f"{prefix} · full runs by seed", samples
-    yield "Assignment flows", data["flow"]
+    yield "Assignment flows", [{k: v for k, v in edge.items() if k != "orders"} for edge in data["flow"]]
+    yield "Assignments", [{"origin": edge["origin"], "serving": edge["serving"], **order}
+                          for edge in data["flow"] for order in edge["orders"]]
     parcels = data["parcels"]
     yield "Parcel activity", [dict(arrivals=parcels["arrivals"], **parcels.get("activity", {}))]
     yield "Evaluation profile", [
@@ -228,8 +230,11 @@ def _records(data):
     yield "Decision frames", data["timeline"]
     grid = parcels["density"]
     if grid:
-        yield "Arrival density", [{"longitude": grid["longitude"][x], "latitude": grid["latitude"][y], "arrivals": n}
-                                  for x, y, n in grid["cells"]]
+        yield "Arrival density", [
+            {"longitude": grid["longitude"][item["x"]], "latitude": grid["latitude"][item["y"]],
+             "arrivals": item["count"], "bounds": item["bounds"], "representative": item["representative"]}
+            for item in grid["bins"]
+        ]
 
 
 def _csv(data):
@@ -336,6 +341,15 @@ A dash indicates unavailable data or the baseline itself.</p>""")
             report.append("<tr>" + "".join(f"<td>{cell(row[k])}</td>" for k in rows[0]) + "</tr>")
         report.append("</table></div>")
     return "".join(report) + "</body></html>"
+
+
+@router.get("/runs/{key}/analysis/cell")
+def cell_orders(key: str, x: int, y: int, start_s: int | None = None, end_s: int | None = None,
+                view: str | None = None, platform: str = "", region: str = "", parcel_type: str = ""):
+    root = home()
+    experiment = study.experiment_for(root, key, view)
+    run = next(r for r in experiment["runs"] if r["id"] == key)
+    return run_view(root, run, start_s, end_s, platform, region, parcel_type, cell=(x, y))
 
 
 @router.get("/runs/{key}/analysis")
