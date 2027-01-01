@@ -358,10 +358,17 @@ def courier(key: str, vehicle_id: str, seed: int | None = None, pins: str | None
 def compare(key: str, seed: int | None = None, pins: str | None = None, view: str | None = None,
             parcel: str | None = None, start_s: int | None = None, end_s: int | None = None,
             platform: str = "", kind: str | None = None, courier: str | None = None,
-            baseline: str | None = None, branch: str | None = None):
+            baseline: str | None = None, branch: str | None = None, pair: str | None = None):
     from .query_evidence import KINDS, EXTENDED, compare_queries
 
     root, experiment, selected = _selection(key, seed, pins, view)
+    if pair:
+        ids = _comparison_ids(selected, pair)
+        selected = [r for r in selected if r["id"] in ids]
+    if branch:
+        selected = [r for r in selected if r["id"] == key]
+        if not selected:
+            raise ValueError("Choose the recorded run associated with this branch.")
     if branch and kind != "window":
         raise ValueError("A branch must be selected explicitly for the window query.")
     if kind in ("parcel", "assignment", "chain") and not parcel:

@@ -250,7 +250,7 @@ def _contributions(window, platform):
     return orders, fsum(unmatched)
 
 
-def _gap(selected, windows, baseline, diagnostics):
+def _gap(selected, windows, baseline, diagnostics, saved):
     """Order contributions and platform contributions are two views of the same recorded OP."""
     result = {}
     if baseline and baseline not in windows:
@@ -258,7 +258,16 @@ def _gap(selected, windows, baseline, diagnostics):
     for run in selected:
         key = run["id"]
         compatible = [r for r in selected if study.group_id(run) == study.group_id(r) and windows[r["id"]]]
-        peer = next(r for r in selected if r["id"] == baseline) if baseline else next(iter(compatible), run)
+        if baseline:
+            peer = next(r for r in selected if r["id"] == baseline)
+        elif saved.get(study.group_id(run)):
+            ref = saved[study.group_id(run)]
+            peer = next((r for r in compatible if study.method_id(r) == ref), None)
+            if peer is None:
+                diagnostics.append(f"Saved reference {ref} unavailable in this selection.")
+                continue
+        else:
+            peer = next(iter(compatible), run)
         source = peer["id"]
         if source == key:
             continue
@@ -341,7 +350,8 @@ def measure(root, experiment, selected, kind, scan, *, parcel=None, start_s=None
         diagnostics.extend(f'{run["algorithm"]}: {message}' for message in notes)
         answer[run["id"]] = result
     if kind == "platform_gap":
-        answer = _gap(selected, answer, baseline, diagnostics)
+        saved = experiment.get("view", {}).get("profit", {}).get("baselines", {})
+        answer = _gap(selected, answer, baseline, diagnostics, saved)
     return answer, diagnostics, _statistics(start, stats, scan)
 
 

@@ -385,6 +385,8 @@ function Report({ data, url }: { data: Branch; url: string }) {
   const end = timeline[timeline.length - 1]
   const query = viewQuery()
   query.set('branch', data.id)
+  query.set('branchFrom', String(first.decision_time_s))
+  query.set('branchUntil', String(end.end_s))
   query.set('batch', String(data.batch))
   query.set('stage', '4')
   query.set('compare', '1')

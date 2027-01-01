@@ -27,6 +27,7 @@ type Props = {
   close?: () => void
   courier?: string
   couriers: string[]
+  pair: string
   go: (second: number, stage:number, pid?:string) => void
   data: Trajectory
   runId: string
@@ -233,12 +234,15 @@ function CompareDialog(props: Props & { close: () => void }) {
     queryFn: () => api<Dict[]>('/api/runs/' + runId + '/probes/branches'),
     enabled: kind === 'window' && !runId.startsWith('preset:'),
   })
+  const methods = data.methods.filter(m => m.id && (!props.pair || props.pair.split(',').includes(m.id)))
   const ledger = props.ledgerWindow ?? {}
-  const [platform, setPlatform] = useState(ledger.platform ?? '')
-  const end = Math.min(...data.methods.map((m) => m.analysis_end_s ?? Infinity))
+  const [platform, setPlatform] = useState(branch ? '' : ledger.platform ?? '')
+  const end = Math.min(...methods.map((m) => m.analysis_end_s ?? Infinity))
   const moments = data.timeline.filter((m) => m.decision_time_s < end)
-  const [left, setLeft] = useState<number>(ledger.start_s ?? moments[0]?.decision_time_s)
-  const [right, setRight] = useState<number>(Math.min(ledger.end_s ?? end, end))
+  const [left, setLeft] = useState<number>(() => locationParams().has('branchFrom')
+    ? Number(locationParams().get('branchFrom')) : ledger.start_s ?? moments[0]?.decision_time_s)
+  const [right, setRight] = useState<number>(() => locationParams().has('branchUntil')
+    ? Number(locationParams().get('branchUntil')) : Math.min(ledger.end_s ?? end, end))
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<unknown>()
   const [result, setResult] = useState<Comparison>()
@@ -262,6 +266,7 @@ function CompareDialog(props: Props & { close: () => void }) {
       JSON.stringify(Object.fromEntries(data.methods.filter((m) => m.id).map((m) => [methodKey(m), m.id]))),
     )
     if (kind) params.set('kind', kind)
+    if (props.pair && !(branch && kind === 'window')) params.set('pair', props.pair)
     if (parcel && (kind !== 'change' || specific)) params.set('parcel', parcel)
     if (courier && ['all','courier'].includes(kind)) params.set('courier', courier)
     if (baseline && ['all','platform_gap'].includes(kind)) params.set('baseline', baseline)
@@ -293,8 +298,7 @@ function CompareDialog(props: Props & { close: () => void }) {
         </Button>
       </header>
       <p>
-        {data.methods
-          .filter((m) => m.id)
+        {(branch && kind === 'window' ? data.methods.filter(m => m.id === runId) : methods)
           .map(methodLabel)
           .join(' · ')}
         {parcel
@@ -330,7 +334,7 @@ function CompareDialog(props: Props & { close: () => void }) {
           {t('OP reference')}
           <select value={baseline} onChange={e => setBaseline(e.target.value)}>
             <option value="">{t('Within each group')}</option>
-            {data.methods.filter(m => m.status === 'succeeded').map(m =>
+            {methods.filter(m => m.status === 'succeeded').map(m =>
               <option key={m.id} value={m.id}>{methodLabel(m)} · {m.id.slice(0,8)}</option>)}
           </select>
         </label>}
@@ -375,7 +379,7 @@ function CompareDialog(props: Props & { close: () => void }) {
             </label>
           </>
         )}
-        {windowed && ledger.end_s > end && <span>{t('Query ends at the common deadline')} · {clock(end)}</span>}
+        {windowed && !branch && ledger.end_s > end && <span>{t('Query ends at the common deadline')} · {clock(end)}</span>}
         {windowed && left >= right && <span>{t('Choose a window within the common deadline.')}</span>}
         <Button size="sm" disabled={windowed && left >= right} onClick={compare}>
           {t(pending ? 'Comparing…' : 'Run comparison')}
@@ -393,6 +397,15 @@ function CompareDialog(props: Props & { close: () => void }) {
           <p role="status">
             {t('Browser time')} · {elapsed?.toFixed(1) ?? '…'} ms
           </p>
+          <Button size="sm" variant="outline" onClick={() => {
+            const a = document.createElement('a')
+            a.href = URL.createObjectURL(new Blob([JSON.stringify({result, browser_ms:elapsed,
+              filters:{kind, parcel, courier, platform, baseline, branch: kind === 'window' ? branch : undefined,
+                start_s: windowed ? left : undefined, end_s:windowed ? right : undefined}},null,2)],{type:'application/json'}))
+            a.download = 'maps-reads-' + runId.slice(0,8) + '.json'
+            a.click()
+            URL.revokeObjectURL(a.href)
+          }}>{t('Download query results')} · JSON</Button>
           {result.queries.map((q) => (
             <Result key={q.kind} query={q} props={props} />
           ))}
