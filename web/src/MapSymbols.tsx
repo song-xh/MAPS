@@ -164,6 +164,8 @@ function labelLayout(groups: Group[], view: MapView, settings: LabelSettings, na
       if (active) for (const offset of [55, 85, 115]) {
         for (const top of [y - 12, y - 42, y + 18]) positions.push([x + offset, top], [x - w - offset, top])
       }
+      if (m.selected) for (const shift of [-55, 55, -80, 80])
+        positions.push([center + shift, y - 77], [center + shift, y + 52])
       const box = positions.map(([left, top]) => ({ left, top, width: w, height: 23, text })).find(clear)
       if (box) {
         labels.set(m, box)

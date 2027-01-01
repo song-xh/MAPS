@@ -68,7 +68,8 @@ export function parcelFact(
         important: true,
       }
     }
-    return { text: receipt ? t('Pickup receipt') : text, courier, important: !!receipt }
+    const released = frame.decisions[id] === 'RELEASE' && state?.status === 'cross_pool'
+    return { text: receipt ? t('Pickup receipt') : released ? t('RELEASE') : text, courier, important: !!receipt || released }
   }
 
   const action = frame.decisions[id]

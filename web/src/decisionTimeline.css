@@ -1,0 +1,86 @@
+.decision-timeline {
+  width: min(1140px, 94vw);
+  max-height: 91dvh;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 15px 80px #0b234336;
+  padding: 18px;
+  color: var(--ink);
+  font-size: 12px;
+  margin: auto;
+}
+.decision-timeline::backdrop { background: #071d3b77; }
+.decision-timeline header,
+.decision-time-control,
+.decision-time-control label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+.decision-timeline header span {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.decision-timeline header button { margin-left: auto; }
+.decision-timeline > p { margin: 10px 0; color: var(--muted); }
+.decision-axis { overflow: auto; max-height: 46dvh; border: 1px solid var(--line); border-radius: 8px; }
+.decision-axis table {
+  border-spacing: 1px;
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.decision-axis th {
+  background: #f2f6fb;
+  color: #526681;
+  font-weight: 600;
+}
+.decision-axis tr > th:first-child {
+  position: sticky;
+  z-index: 2;
+  left: 0;
+  text-align: left;
+  padding: 4px 12px;
+  min-width: 155px;
+}
+.decision-axis thead th { position: sticky; top: 0; height: 23px; z-index: 1; }
+.decision-axis thead th:first-child { z-index: 3; }
+.decision-axis td { background: #f7f9fc; padding: 0; }
+.decision-axis td[data-gap='true'] {
+  background: repeating-linear-gradient(135deg, #f8e6c0, #f8e6c0 2px, #fff5e1 2px, #fff5e1 5px);
+}
+.decision-axis [aria-current='true'] { background-color: #dfedff; box-shadow: inset 0 0 0 1px #2d68c3; }
+.decision-axis td button {
+  width: 100%;
+  min-width: 20px;
+  height: 23px;
+  color: #8492a6;
+  font-size: 13px;
+  vertical-align: bottom;
+  padding: 0 1px;
+}
+.decision-axis td [data-hit='true'] { background: #8842bd22; color: #8133a7; font-weight: 700; }
+.decision-axis td button:hover,
+.decision-axis td button:focus-visible { background: var(--blue); color: white; outline-offset: -2px; }
+.decision-axis td .decision-capacity { height: 32px; display: flex; align-items: flex-end; justify-content: center; }
+.decision-capacity i { display: block; width: 75%; background: #158578; }
+.decision-time-control { margin: 14px 0 10px; }
+.decision-time-control input { flex: 1; min-width: 70px; accent-color: var(--blue); }
+.decision-track-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.decision-track-list section {
+  background: #f6f8fc;
+  padding: 10px 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.decision-track-list button {
+  margin-right: 6px;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

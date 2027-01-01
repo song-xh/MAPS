@@ -17,6 +17,8 @@ import {
 import { api, methodLabel, methodKey, paymentName, type Dict } from './api'
 import { Button, ErrorNotice, Loading } from './ui'
 import QueryComparison from './QueryComparison'
+import { axes, dimensions, idsAt, comparisonUrl, type Dimension, type Differences } from './decisionDifferences'
+import DecisionTimeline from './DecisionTimeline'
 import './simulationBatch.css'
 
 export const stages = ['Workload', 'Parcel', 'Local decision', 'Auction', 'Settlement']
@@ -27,6 +29,7 @@ export const words = (s?: string) => s?.replaceAll('_', ' ') ?? '—'
 
 type Attempt = { id: string; status: string; message: string; frames: number }
 export type Method = Attempt & {
+  future_orders?: boolean
   algorithm: string
   variant_id?: string | null
   variant_name?: string | null
@@ -40,6 +43,7 @@ export type Method = Attempt & {
   analysis_end_s: number | null
 }
 export type Moment = {
+  differences?: Differences
   decision_time_s: number
   actions: number
   comparable: number
@@ -58,6 +62,7 @@ export type Trajectory = {
   stats: Dict
 }
 export type Cell = {
+  dimensions?: Dict
   state: string
   batch: number | null
   action?: string
@@ -67,6 +72,8 @@ export type Cell = {
   events: string[]
 }
 type ParcelRow = {
+  differences?: Dimension[]
+  identity_conflict?: boolean
   parcel_id: string
   parcel: Dict
   divergent: boolean
@@ -137,8 +144,34 @@ export function PoolAction({ action }: { action: string }) {
     </strong>
   )
 }
-function Entry({ cell, stage, parcel }: { cell: Cell; stage: number; parcel: Dict }) {
-  if (stage && cell.action) return <PoolAction action={cell.action} />
+function DimensionValue({ cell, dimension }: { cell: Cell; dimension: Dimension }) {
+  const value = cell.dimensions?.[dimension]
+  if (value == null) return <span className="pool-state" data-absent>{t('Not recorded')}</span>
+  let display: string
+  if (dimension === 'assignment') {
+    display = value.map((item: Dict) => item.vehicle_id || item.serving).join(' · ') || t('Unassigned')
+  } else if (dimension === 'feasibility') {
+    display = [
+      value.local && t('Local') + ' ' + value.local.length,
+      ...((value.candidates ?? []).map((c: Dict) => c.platform + ' × ' + c.vehicle_ids.length)),
+      ...((value.checks ?? []).map((c: Dict) => c.platform + (c.feasible ? ' ✓' : ' ×'))),
+    ].filter(Boolean).join(' · ') || t('No candidates')
+  } else if (dimension === 'bid') {
+    display = value.map((b: Dict) => b.platform + ' ' + b.amount.toFixed(4)).join(' · ') || t('No valid bid')
+  } else if (dimension === 'settlement') {
+    const labels: Dict = { payment: 'Payment', origin: 'Origin', serving: 'Serving', travel_cost: 'Travel cost' }
+    display = Object.entries<number>(value).map(([k, n]) => t(labels[k]) + ' ' + n.toFixed(4)).join(' · ')
+  } else {
+    display = value.map(status).join(' → ') || t('No transition')
+  }
+  return <span className="dimension-value" title={display}>{display}</span>
+}
+
+function Entry({ cell, stage, parcel, dimension }: { cell: Cell; stage: number; parcel: Dict; dimension: Dimension }) {
+  if (cell.batch == null) return <span className="pool-state" data-absent>{status(cell.state)}</span>
+  if (dimension !== 'pool' && stage >= dimensions[dimension].stage)
+    return <DimensionValue cell={cell} dimension={dimension} />
+  if (stage >= 2 && cell.action) return <PoolAction action={cell.action} />
   const closing = stage === 4 ? cell.after?.status : undefined
   const opening = cell.before?.status ?? cell.state
   if (stage === 4 && cell.events.some((e) => e === 'origin_receipt' || e === 'serving_receipt'))
@@ -156,7 +189,7 @@ function Entry({ cell, stage, parcel }: { cell: Cell; stage: number; parcel: Dic
     )
   return (
     <span className="pool-state" data-state={opening}>
-      {opening === 'waiting' && stage > 0 ? t('No action recorded') : status(opening)}
+      {opening === 'waiting' && stage >= 2 ? t('No action recorded') : status(opening)}
       {closing && closing !== opening && <> → {status(closing)}</>}
     </span>
   )
@@ -169,26 +202,28 @@ type NavigationProps = {
   selected?: string
   go: Navigate
 }
-function Divergences({ data, moment, selected, go }: NavigationProps) {
-  const { first, reason, timeline } = data
+function Divergences({ data, moment, selected, go, dimension }: NavigationProps & { dimension: Dimension }) {
+  const { reason, timeline } = data
+  const first = timeline.find((p) => idsAt(p, dimension).length)
+  const pool = dimension === 'pool'
   const [initial, setInitial] = useState(first?.decision_time_s)
   useEffect(() => {
     if (initial == null && first) setInitial(first.decision_time_s)
   }, [first, initial])
   const index = moment ? timeline.indexOf(moment) : -1
-  const differences = moment?.divergences ?? []
+  const differences = moment ? idsAt(moment, dimension) : []
   const previous = timeline
     .slice(0, index)
     .reverse()
-    .find((p) => p.divergences.length)
-  const next = timeline.slice(index + 1).find((p) => p.divergences.length)
+    .find((p) => idsAt(p, dimension).length)
+  const next = timeline.slice(index + 1).find((p) => idsAt(p, dimension).length)
   function jump(target?: Moment) {
-    if (target) go(target.decision_time_s, 1, target.divergences[0])
+    if (target) go(target.decision_time_s, dimensions[dimension].stage, idsAt(target, dimension)[0])
   }
   if (!first)
     return (
       <span className="pool-reason" role="status">
-        {t(reason || 'No pool divergence in the published frames.')}
+        {t(pool ? reason || 'No pool divergence in the published frames.' : 'No differences in comparable evidence.')}
       </span>
     )
   const earlier = initial != null && first.decision_time_s < initial
@@ -199,21 +234,21 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
           {t('First divergence moved to')} {clock(first.decision_time_s)}
         </span>
       )}
-      <Button size="sm" onClick={() => go(first.decision_time_s, 1, first.parcel_id)}>
+      <Button size="sm" onClick={() => jump(first)}>
         <GitFork />
-        {t('First pool divergence')}
+        {t(pool ? 'First pool divergence' : 'First difference')}
       </Button>
       <button
-        aria-label={t('Previous pool divergence')}
-        title={t('Previous batch with a pool divergence')}
+        aria-label={t(pool ? 'Previous pool divergence' : 'Previous difference')}
+        title={t(pool ? 'Previous batch with a pool divergence' : 'Previous difference')}
         disabled={!previous}
         onClick={() => jump(previous)}
       >
         <ChevronLeft />
       </button>
       <button
-        aria-label={t('Next pool divergence')}
-        title={t('Next batch with a pool divergence')}
+        aria-label={t(pool ? 'Next pool divergence' : 'Next difference')}
+        title={t(pool ? 'Next batch with a pool divergence' : 'Next difference')}
         disabled={!next}
         onClick={() => jump(next)}
       >
@@ -221,9 +256,9 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
       </button>
       {differences.length > 1 && (
         <select
-          aria-label={t('Pool divergence in this batch')}
+          aria-label={t(pool ? 'Pool divergence in this batch' : 'Difference in this batch')}
           value={selected && differences.includes(selected) ? selected : ''}
-          onChange={(e) => go(moment!.decision_time_s, 1, e.target.value)}
+          onChange={(e) => go(moment!.decision_time_s, dimensions[dimension].stage, e.target.value)}
         >
           <option value="" disabled>
             {t('Pick parcel')}
@@ -240,6 +275,11 @@ function Divergences({ data, moment, selected, go }: NavigationProps) {
 }
 
 type MatrixProps = NavigationProps & {
+  courier?: string
+  couriers: string[]
+  pair: string
+  setPair: (value: string) => void
+  ledgerWindow?: Dict
   url: string
   runId: string
   pause: () => void
@@ -255,8 +295,19 @@ export function Matrix(props: MatrixProps) {
   const { data, moment, selected, stage, runId, onMap, onPick, baselines, storageKey } = props
   const { methods, provisional } = data
   const unit = t(methods.some((m) => m.variant_id) ? 'conditions' : 'methods')
-  const batch = useFacts<Batch>(props.url, methods, moment)
   const [saved] = useState(() => JSON.parse(sessionStorage.getItem(storageKey) ?? '{}'))
+  const [dimension, setDimension] = useState<Dimension>(saved.dimension ?? 'pool')
+  const [timeline, setTimeline] = useState(false)
+  const { pair, setPair } = props
+  const choices = methods.filter((m) => m.id)
+  const compared = choices.filter((m) => !pair || pair.split(',').includes(m.id))
+  const mixed = new Set(compared.map((m) => m.mechanism)).size > 1
+  const permissions = new Set(compared.map((m) => m.future_orders)).size > 1
+  const request = !!pair || ((!data.timeline[0]?.differences) && (timeline || dimension !== 'pool'))
+  const focused = useFacts<Trajectory>(request ? comparisonUrl(props.url, '', pair) : '', methods)
+  const navigation = request ? focused.data : data
+  const current = navigation?.timeline.find((p) => p.decision_time_s === moment?.decision_time_s)
+  const batch = useFacts<Batch>(props.url && pair ? props.url + '&pair=' + encodeURIComponent(pair) : props.url, methods, moment)
   const [height, setHeight] = useState<number | undefined>(saved.height)
   const [filter, setFilter] = useState<string>(saved.filter ?? '')
   const [scope, setScope] = useState<string>(saved.scope ?? 'all')
@@ -264,18 +315,19 @@ export function Matrix(props: MatrixProps) {
   const table = useRef<HTMLDivElement>(null)
   const drag = useRef(0)
   const term = filter.toLowerCase().replace(/[ ·#]/g, '')
+  const different = (row: ParcelRow) => dimension === 'pool' ? row.divergent : !!row.differences?.includes(dimension)
   const rows = (batch.data?.rows ?? []).filter((row) => {
     if (row.parcel_id === selected) return true
-    if (scope === 'different' && !row.divergent) return false
+    if (scope === 'different' && !different(row)) return false
     if (scope === 'action' && !row.cells.some((c) => c.action)) return false
     if (scope === 'pending' && !row.pending) return false
     return (
       !term || (row.parcel?.label + ' ' + row.parcel_id).toLowerCase().replace(/[ ·#]/g, '').includes(term)
     )
-  })
+  }).sort((a, b) => Number(different(b)) - Number(different(a)))
   useEffect(() => {
-    sessionStorage.setItem(storageKey, JSON.stringify({ height, scope, filter }))
-  }, [storageKey, height, scope, filter])
+    sessionStorage.setItem(storageKey, JSON.stringify({ height, scope, filter, dimension, pair }))
+  }, [storageKey, height, scope, filter, dimension, pair])
   useEffect(() => {
     const el = table.current
     if (!el) return
@@ -286,7 +338,7 @@ export function Matrix(props: MatrixProps) {
       if (top < el.scrollTop || current.offsetTop + current.offsetHeight > el.scrollTop + el.clientHeight)
         el.scrollTop = top
     }
-  }, [selected, moment?.decision_time_s, batch.data, collapsed])
+  }, [selected, moment?.decision_time_s, batch.data, collapsed, dimension])
   function resize(size: number) {
     setHeight(Math.max(164, Math.min(Math.round(window.innerHeight * 0.72), size)))
   }
@@ -341,13 +393,29 @@ export function Matrix(props: MatrixProps) {
         >
           {collapsed ? <ChevronsUp /> : <ChevronsDown />}
         </button>
-        <strong>{t('Pool actions')}</strong>
-        {moment && (
+        <select className="dimension-picker" aria-label={t('Difference dimension')} value={dimension}
+          onChange={(e) => {
+            const key = e.target.value as Dimension
+            setDimension(key)
+            if (moment) props.go(moment.decision_time_s, dimensions[key].stage)
+          }}>
+          {axes.map((key) => <option key={key} value={key}>{dimensions[key].symbol} {t(dimensions[key].label)}</option>)}
+        </select>
+        <select aria-label={t('Comparison pair')} value={pair} onChange={(e) => setPair(e.target.value)}>
+          <option value="">{t('All methods')}</option>
+          {pair && compared.length !== 2 && <option value={pair}>{t('Pair unavailable')}</option>}
+          {choices.flatMap((left, i) => choices.slice(i + 1).map((right) => (
+            <option key={left.id + right.id} value={left.id + ',' + right.id}>
+              {methodLabel(left)} / {methodLabel(right)}
+            </option>
+          )))}
+        </select>
+        {current && (
           <span className="pool-summary">
             <b>
-              {moment.divergences.length} {t('divergent')}
-            </b>{' '}
-            · {moment.actions} {t('with actions ·')} {moment.pending} {t('pending')}
+              {idsAt(current, dimension).length} {t('divergent')}
+            </b>
+            <span> · {current.actions} {t('with actions ·')} {current.pending} {t('pending')}</span>
           </span>
         )}
         <details className="pool-coverage">
@@ -362,8 +430,10 @@ export function Matrix(props: MatrixProps) {
               {t('All')} {unit} {t('published for')} {complete} / {data.timeline.length} {t('batches')}
             </b>
             <p>{t('Purple ticks mark batches with pool divergences. Amber marks incomplete coverage.')}</p>
+            <p>{[mixed && t('Mixed mechanisms'), permissions && t('Mixed permissions')].filter(Boolean).join(' · ')}</p>
+            {current && <p>{current.actions} {t('with actions ·')} {current.pending} {t('pending')}</p>}
             <strong>{t('Timeline query')}</strong>
-            <ReadStats stats={data.stats} />
+            <ReadStats stats={navigation?.stats ?? data.stats} />
             {batch.data && (
               <>
                 <strong>{t('Batch query')}</strong>
@@ -391,19 +461,33 @@ export function Matrix(props: MatrixProps) {
             ))}
           </div>
         </details>
+        {(mixed || permissions) && (
+          <span className="comparison-context">{mixed ? t('Mixed mechanisms') : t('Mixed permissions')}</span>
+        )}
+        <Button size="sm" variant="outline" onClick={() => { props.pause(); setTimeline(true) }}>
+          {t('Decision timeline')}
+        </Button>
+        {timeline && (
+          <DecisionTimeline {...props} navigation={navigation} error={focused.error}
+            close={() => setTimeline(false)} setDimension={setDimension} />
+        )}
         <QueryComparison
           {...props}
           parcel={selected ?? data.first?.parcel_id}
           clock={clock}
           status={status}
         />
-        <Divergences
+        {navigation ? <Divergences
+          key={pair + dimension}
           {...props}
+          dimension={dimension}
+          data={navigation}
+          moment={current}
           go={(...args) => {
             setCollapsed(false)
             props.go(...args)
           }}
-        />
+        /> : focused.error ? <ErrorNotice error={focused.error} /> : <span>{t('Reading batch…')}</span>}
       </div>
       {!collapsed && (
         <>
@@ -448,6 +532,7 @@ export function Matrix(props: MatrixProps) {
                         title={m.group + ' · ' + m.message}
                       >
                         <b>{methodLabel(m)}</b>
+                        {m.future_orders && <em>{t('Future orders')}</em>}
                         {m.id === runId && <Map />}
                         {!m.variant_id && (baselines?.[m.group] ?? m.baseline) === methodKey(m) && (
                           <em>{t('Base')}</em>
@@ -469,21 +554,22 @@ export function Matrix(props: MatrixProps) {
                   <tr
                     key={row.parcel_id}
                     aria-selected={selected === row.parcel_id}
-                    data-different={row.divergent}
+                    data-different={different(row)}
                   >
                     <th scope="row">
                       <button title={row.parcel_id} onClick={() => onPick(row.parcel_id)}>
-                        {row.divergent && <GitFork aria-label={t('Pool divergence')} />}
+                        {different(row) && <span className="difference-symbol" aria-label={t(dimensions[dimension].label)}>{dimensions[dimension].symbol}</span>}
                         {row.parcel?.label ?? row.parcel_id}
+                        {row.identity_conflict && <small>{t('Input mismatch')}</small>}
                         {row.state_diff && (
                           <small title={t('Different opening parcel states')}>{t('State differs')}</small>
                         )}
                       </button>
                     </th>
                     {row.cells.map((cell, i) => (
-                      <td key={methodKey(methods[i])}>
+                      <td key={methodKey(methods[i])} data-compared={compared.includes(methods[i])}>
                         <button onClick={() => onPick(row.parcel_id)}>
-                          <Entry cell={cell} stage={stage} parcel={row.parcel} />
+                          <Entry cell={cell} stage={stage} parcel={row.parcel} dimension={dimension} />
                         </button>
                       </td>
                     ))}
