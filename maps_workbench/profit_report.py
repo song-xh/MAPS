@@ -24,6 +24,8 @@ def _tables(data):
         name = f'{group["mechanism"]} · {group["mode"].replace("_", " ")}'
         if group["owner"]:
             name += f' · {group["owner"]}'
+        if group["future_orders"]:
+            name += " · Future orders"
         for method in group["methods"]:
             meta = {"method": method["algorithm"], "baseline": group["baseline"]}
             for metric, values in method["differences"].items():

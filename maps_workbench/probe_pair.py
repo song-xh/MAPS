@@ -44,6 +44,7 @@ def _comparable(a, b, parcel, settings):
         return False
     if not _same(a, b, (
         "experiment_id", "seed", "batch", "platform", "profile", "allow_future", "decision_time_s",
+        "platform_policies",
     )):
         return False
     for probe in (a, b):
@@ -80,6 +81,8 @@ def compare(a, b, parcel, settings):
         n = others.get(key)
         if not n or _key(m) != _key(n) or not m["supported"] or not n["supported"]:
             continue
+        if not _same(m, n, ("algorithm", "version", "parameters", "model", "model_version")):
+            continue
         if not m["outcome"] or not n["outcome"] or m["outcome"]["end_s"] != n["outcome"]["end_s"]:
             continue
         if m["future_orders"] != n["future_orders"] or (m["future_orders"] and not a["allow_future"]):
@@ -105,6 +108,7 @@ def compare(a, b, parcel, settings):
     return {
         "first": a, "second": b, "rows": [left, right, *rows.values()], "parcel_id": parcel,
         "agree": left["first"] == right["first"] and left["second"] == right["second"],
+        "same_inputs": a["observation"] == b["observation"],
         "scope": "pool_policy" if a["platform_policies"] else "policy_and_local_matcher",
     }
 

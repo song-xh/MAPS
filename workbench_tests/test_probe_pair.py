@@ -69,6 +69,7 @@ def test_saved_pair_and_report_use_the_same_order(tmp_path, monkeypatch):
     html = client.get(url + "/pair.html", params=dict(params, peer_run=greedy)).raise_for_status().text
     assert html.index(a["id"]) < html.index(b["id"]) and newer["id"] not in html
     assert "History &lt;and&gt; actions" in html and "Check both inputs" in html
+    assert "Fixed history" in html and html.count("Original batch") == 2
     assert "Reference ledger" in html and "Courier inputs" in html and "Assignments and payments" in html
     for row in pair["rows"]:
         assert f'{row["first_op"]:.4f}' in html and f'{row["second_op"]:.4f}' in html

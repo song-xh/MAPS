@@ -117,6 +117,18 @@ def test_anonymous_pickup_keeps_its_empty_source_id(tmp_path, network):
         assert item["source"]["order_id"] == item["raw"]["order_id"] == ""
         assert pid.endswith(f"anon-{item['source']['file']}-1")
 
+    import pyarrow.parquet as pq
+
+    legacy = pq.read_table(data["path"]).drop(["source_order_id", "source_values"])
+    pq.write_table(legacy, data["path"])
+    for pid in catalog:
+        assert order_lineage(tmp_path, "a", pid)["source"]["order_id"] is None
+    new, _ = record(tmp_path, {
+        "dataset": data["id"], "network": network, "window_start": "09:00", "window_end": "09:01",
+        "pickups_per_platform": "all", "dropoffs_per_platform": "all",
+    }, "old_partition")
+    assert all(ref["order_id"] is None for ref in new["order_sources"].values())
+
 
 def test_review_copy_compares_window_sample_and_actual_fleet(tmp_path, network):
     path = tmp_path / "trips.csv"

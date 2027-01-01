@@ -231,11 +231,20 @@ Both histories reproduced {a["verification"]["prefix_frames"]} prior {"batch" if
     if view and view.get("notes"):
         html.append(f'<p><b>Interpretation</b> · {_cell(view["notes"])}</p>')
     html.append("<h2>Actions by reference history</h2>")
-    html.append(_table(
-        ["Method", "Own run", f"{name(a)} history", "Batch OP", f"{name(b)} history", "Batch OP"],
-        [[name(r["method"]), r["recorded"], r["first"], f'{r["first_op"]:.4f}',
-          r["second"], f'{r["second_op"]:.4f}'] for r in rows],
-    ))
+    if pair["same_inputs"]:
+        html.append("<p>Both histories have the same recorded opening observation.</p>")
+    html.append('<div><table><thead><tr><th>Fixed history</th>')
+    html.extend(f'<th>{_cell(name(row["method"]))}</th>' for row in rows)
+    html.append('</tr></thead><tbody>')
+    for history, field in ((a, "first"), (b, "second")):
+        html.append(f'<tr><th>{_cell(name(history))}</th>')
+        for row in rows:
+            original = history["run_id"] == row["method"]["run_id"]
+            style = ' style="box-shadow:inset 0 0 0 2px #22648b"' if original else ""
+            label = "<br><b>Original batch</b>" if original else ""
+            html.append(f'<td{style}>Parcel · {_cell(row[field])}<br>Batch OP · {row[field + "_op"]:.4f}{label}</td>')
+        html.append('</tr>')
+    html.append('</tbody></table></div>')
     html.append(f"""<p>{policy} Other platforms and the cooperation mechanism stay fixed.
 Future order access is {"allowed for methods that require it" if a["allow_future"] else "disabled"}.
 Each OP value covers the whole batch under one reference history. Later receipts and full-run effects

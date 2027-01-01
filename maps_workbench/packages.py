@@ -24,16 +24,6 @@ from .storage import home
 router = APIRouter(prefix="/api")
 
 
-def _focus(view):
-    if view["tab"] in ("profit", "probe"):
-        return view["profit"].get("focus") or {}
-    replay = view["replay"]
-    selection = replay.get("selection") or {}
-    if selection.get("kind") == "parcel":
-        return {"batch": replay.get("physical_batch"), "parcel": selection["id"]}
-    return {}
-
-
 def _requirements(root, spec):
     if not spec:
         return ["Archived playback only. No executable design is available."]
@@ -98,7 +88,7 @@ def _write_pair(root, archive, view):
         archive,
         "histories.json",
         {
-            **{k: pair[k] for k in ("rows", "scope", "agree", "parcel_id")},
+            **{k: pair[k] for k in ("rows", "scope", "agree", "same_inputs", "parcel_id")},
             "histories": [
                 {
                     k: pair[side][k]
@@ -136,8 +126,8 @@ def build_package(root, view):
     if spec:
         spec = {**spec, "question": view.get("question")}
     needs = _requirements(root, spec)
-    focus = _focus(view)
-    options = view["profit"] if view["tab"] in ("profit", "probe") else {}
+    options = study.investigation_scope(view)
+    focus = options["focus"]
     data = profit.profit_data(
         root,
         key,
@@ -172,6 +162,8 @@ def build_package(root, view):
     costs["common_end_s"] = common_end
     costs["query_window"] = {**costs["ledger_window"], "end_s": end} if end is not None else None
     notes = [f"Unavailable run · {rid}" for rid in view["missing_runs"]]
+    if view.get("legacy_scope"):
+        notes.append("Earlier finding. Only explicitly stored selections can be recovered.")
     notes += [f"Unavailable probe · {pid}" for pid in view.get("missing_probes", [])]
     if not kinds:
         notes.append("Archive playback. Use Compare reads in Simulation to inspect selected replay frames.")

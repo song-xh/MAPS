@@ -96,6 +96,52 @@ def test_package_roundtrip(tmp_path, monkeypatch):
         assert b"OP vs greedy" not in archive.read("ledger.html")
 
 
+def test_analysis_window_and_implicit_profit_reference(tmp_path, monkeypatch):
+    monkeypatch.setenv("MAPS_HOME", str(tmp_path))
+    assets.initialize(tmp_path)
+    runs.initialize(tmp_path)
+    client = TestClient(app)
+    spec = ExperimentSpec.model_validate_json(Path("examples/experiment.json").read_text())
+    spec.seeds = [11]
+    exp = runs.submit(tmp_path, spec.model_dump(), resolve(tmp_path, spec))
+    for run in exp["runs"]:
+        with database(tmp_path) as db:
+            db.execute("UPDATE runs SET status='running' WHERE id=?", (run["id"],))
+        worker.execute(tmp_path, run["id"])
+    first, second = [r["id"] for r in exp["runs"]]
+    path = f"/api/experiments/{exp['id']}/views"
+    request = {"title": "Compare earnings", "run_id": second, "tab": "profit"}
+    saved = client.post(path, json=request).raise_for_status().json()
+    params = {"start_s": 30, "end_s": 60, "platform": "P1"}
+    overview = {first: {"platform": "P2"}, second: {k: str(v) for k, v in params.items()}}
+    selected = {"kind": "parcel", "id": "stale"}
+    view = client.post(path, json=dict(request, tab="analysis", replay={"selection": selected},
+                                       profit={"overview": overview})).raise_for_status().json()
+    assert view["scope"]["filters"] == params
+    assert view["scope"]["pins"] == {"greedy": first, "mra": second}
+    assert not view["profit"]["focus"]
+    report = client.get(f"/api/views/{view['id']}/package.zip").raise_for_status()
+    with ZipFile(BytesIO(report.content)) as archive:
+        queries = json.loads(archive.read("queries.json"))
+        assert queries["ledger_window"] == params
+        assert queries["parcel_id"] is None and "source.json" not in archive.namelist()
+        expected = client.get(f"/api/runs/{second}/analysis", params=params).json()["metrics"]["profit"]
+        assert str(expected) in archive.read("ledger.html").decode()
+    scoped = client.get(f"/api/runs/{second}/profit", params={"view": view["id"]}).json()
+    assert scoped["groups"][0]["methods"][1]["scope"]["profit"] == expected
+    client.delete("/api/runs/" + first).raise_for_status()
+    url = f"/api/runs/{second}/profit"
+    group, = client.get(url, params={"view": saved["id"]}).json()["groups"]
+    assert group["baseline"] == "greedy" and not group["seeds"]
+    assert group["methods"][0]["scope"]["gap"] is None
+    report = client.get(f"/api/views/{saved['id']}/package.zip").raise_for_status()
+    with ZipFile(BytesIO(report.content)) as archive:
+        assert b"Unavailable baseline" in archive.read("index.html")
+    client.post("/api/runs/" + first + "/restore").raise_for_status()
+    group, = client.get(url, params={"view": saved["id"]}).json()["groups"]
+    assert group["baseline"] == "greedy" and group["seeds"] == [11]
+
+
 def test_deadline_package_retains_selected_ledger_and_queries_only_shared_time(tmp_path, monkeypatch):
     monkeypatch.setenv("MAPS_HOME", str(tmp_path))
     assets.initialize(tmp_path)

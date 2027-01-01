@@ -112,8 +112,19 @@ def ledger(root, run, *, scan_stats=None):
 def scope(facts, parcels, filters, restricted):
     """Time selects postings. Order predicates form one cohort shared by all methods."""
     platforms = [filters["platform"]] if filters["platform"] else facts["platforms"]
-    entries = [e for e in facts["entries"] if e["platform"] in platforms
-               and filters["start_s"] <= e["time_s"] < filters["end_s"]]
+    overview = {}
+    entries = []
+    for entry in facts["entries"]:
+        if entry["platform"] not in platforms:
+            continue
+        if filters["start_s"] <= entry["time_s"] < filters["end_s"]:
+            entries.append(entry)
+        if not restricted:
+            point = overview.setdefault(entry["batch"], {
+                "batch": entry["batch"], "time_s": entry["time_s"], "delta": 0.0,
+            })
+            if point["delta"] is not None:
+                point["delta"] = point["delta"] + entry["profit"] if entry["covered"] else None
     by_key = {(e["batch"], e["platform"]): e for e in entries}
     amounts, missing = defaultdict(Counter), set()
     items = {}
@@ -178,5 +189,6 @@ def scope(facts, parcels, filters, restricted):
             for k in (*COMPONENTS, "profit"):
                 row[k] = None
     return dict(**total, platforms=rows, orders=items, timeline=list(series.values()), entries=entries,
+                batch_overview=list(overview.values()),
                 summary_gap=facts["summary_gap"], ledger_total=facts["ledger_total"],
                 diagnostics=facts["diagnostics"], complete=facts["complete"], legacy=facts["legacy"])

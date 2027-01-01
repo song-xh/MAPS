@@ -80,6 +80,11 @@ def _cohort(facts, filters, divergences):
 
 def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, focus=None, selection=None):
     experiment = study.experiment_for(root, key, view)
+    saved = experiment.get("view", {}).get("scope", {})
+    if filters is None:
+        filters = saved.get("filters")
+    if focus is None:
+        focus = saved.get("focus")
     if selection and not view:
         if key not in selection or set(selection) - {r["id"] for r in experiment["runs"]}:
             raise ValueError("A cited run is unavailable. Check the recycle bin before reopening this report.")
@@ -146,9 +151,10 @@ def profit_data(root, key, view=None, pins=None, baselines=None, filters=None, f
 @router.get("/runs/{key}/profit.{format}")
 def profit(request: Request, key: str, format: Literal["csv", "html", "json", "view"] = "view",
            view: str | None = None, pins: str = "{}", baselines: str = "{}",
-           filters: str = "{}", focus: str = "{}", selection: str = "[]"):
+           filters: str | None = None, focus: str | None = None, selection: str = "[]"):
     data = profit_data(home(), key, view, json.loads(pins), json.loads(baselines),
-                       json.loads(filters), json.loads(focus), json.loads(selection))
+                       json.loads(filters) if filters else None, json.loads(focus) if focus else None,
+                       json.loads(selection))
     if format in ("json", "view"):
         data["patterns"] = decision_finder.patterns(data)
     if format == "view":

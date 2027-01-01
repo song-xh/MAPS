@@ -35,6 +35,10 @@ def test_question_and_fixed_view_survive_history_changes(client):
     request = {"title": "Inspect auction", "run_id": a["id"], "replay": state}
     saved = client.post(path + "/views", json=request).raise_for_status().json()
     assert saved["run_ids"] == [a["id"], b["id"]]
+    profit = client.post(path + "/views", json={
+        "title": "Default baseline", "run_id": b["id"], "tab": "profit",
+    }).raise_for_status().json()
+    assert profit["profit"]["baselines"]["all_platform_evaluation||paper"] == "greedy"
     client.put(
         path + "/question", json={"text": "Which platforms benefit?"}
     ).raise_for_status()
@@ -49,10 +53,10 @@ def test_question_and_fixed_view_survive_history_changes(client):
     assert view["replay"] == state
     assert view["missing_runs"] == [b["id"]]
     assert view["run_ids"] == saved["run_ids"]
-    assert client.get("/api/trash").json()[0]["views"] == ["Inspect auction"]
+    assert set(client.get("/api/trash").json()[0]["views"]) == {"Inspect auction", "Default baseline"}
     client.post("/api/runs/" + b["id"] + "/restore").raise_for_status()
     assert client.get("/api/views/" + saved["id"]).json()["missing_runs"] == []
-    assert client.get(path + "/views").json()[0]["title"] == "Inspect auction"
+    assert client.get(path + "/views").json()[0]["title"] == "Default baseline"
     assert (
         client.get("/api/runs/" + a["id"] + "/artifacts/snapshot.json").json()["spec"][
             "question"
@@ -83,3 +87,21 @@ def test_successful_attempts_take_precedence_over_failure():
     assert select_runs(exp, 11)[0]["id"] == "latest"
     assert select_runs(exp, 11, {"x": "old"})[0]["id"] == "old"
     assert not select_runs(exp, 12)
+
+
+def test_copied_preset_selection_can_be_saved(client, monkeypatch, tmp_path):
+    import json
+
+    from maps_demo.engine import run_demo
+    from maps_workbench import replay
+    from maps_workbench.spec import ScenarioConfig
+
+    key = "preset:latest:greedy"
+    latest = tmp_path / "latest.json"
+    settings = {**ScenarioConfig().model_dump(), "seed": 11, "algorithm": "greedy"}
+    latest.write_text(json.dumps(run_demo(settings)), encoding="utf8")
+    monkeypatch.setattr(replay, "LATEST", latest)
+    body = {"title": "Archive", "run_id": key, "tab": "profit", "profit": {"selection": [key]}}
+    saved = client.post("/api/experiments/preset:latest/views", json=body).raise_for_status().json()
+    assert saved["run_ids"] == [key]
+    assert client.get("/api/views/" + saved["id"]).json() == saved

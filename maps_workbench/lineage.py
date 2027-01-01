@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from . import assets, frame_index, import_jobs
 from .coordinates import to_wgs84
 from .daily_import import ATTRIBUTES
+from .external import source_order_id
 from .sensitivity import AdaptationChange, compare_adaptation, suggested_window
 from .source_tables import read_tables
 from .storage import home
@@ -90,8 +91,7 @@ def _imported(dataset, ref):
     raw = json.loads(row["source_values"]) if "source_values" in row else None
     if fixed:
         # A recorded parcel key can include a generated ID for a blank input cell.
-        if raw is not None:
-            source["order_id"] = raw["order_id"].strip()
+        source["order_id"] = raw["order_id"].strip() if raw is not None else source_order_id(row)
         group = {"header": dataset["format"] != "haikou", "timezone": dataset["timezone"]}
         generated = list(ATTRIBUTES) if dataset.get("derivation") else []
         mapping = {

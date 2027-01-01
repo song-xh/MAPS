@@ -154,6 +154,14 @@ def _match_city_parcels(rows, crs, road):
                    map_distance_m=round(haversine_distance(point, road.location(node), 6371008.8), 3))
 
 
+def source_order_id(row):
+    if "source_order_id" in row:
+        return row["source_order_id"]
+    if row["order_id"] == f"anon-{row['source']}-{row['source_row']}":
+        return None
+    return row["order_id"]
+
+
 def prepare_external(settings: dict, *, order_sources=None):
     """Load the validated pair, sample per platform and initialize the shared fleet."""
     path = Path(settings["dataset_path"]).resolve()
@@ -244,7 +252,7 @@ def prepare_external(settings: dict, *, order_sources=None):
                         "table": row.get("source_table"), "row": row["source_row"],
                         "date": row.get("source_date"), "file": row["source"],
                         "distance_m": row["map_distance_m"],
-                        "order_id": row.get("source_order_id", row["order_id"]),
+                        "order_id": source_order_id(row),
                     }
         vehicles = _generate_initial_vehicles(
             config=config, station_index=stations,

@@ -92,14 +92,18 @@ def comparison(experiment, root=None, baselines=None, selected=None):
     groups, by_id = {}, {}
     if experiment.get("spec", {}).get("variants") and selected is None:
         return []
-    for run in selected if selected is not None else selected_samples(experiment):
+    if selected is None:
+        selected = selected_samples(experiment)
+    references = study.baselines(experiment, selected, baselines)
+    for run in selected:
         settings = run["settings"]
         by_id[run["id"]] = run
-        methods = groups.setdefault(study.group_key(run), {})
+        group = (study.group_id(run), *study.group_key(run), study.future_orders(run))
+        methods = groups.setdefault(group, {})
         method = methods.setdefault(run["algorithm"], {
             "algorithm": run["algorithm"], "version": settings.get("algorithm_version"),
             "matcher": settings.get("local_matcher", run["algorithm"]),
-            "future_orders": settings.get("future_orders", run["algorithm"] == "impgta"), "samples": {},
+            "future_orders": study.future_orders(run), "samples": {},
         })
         seed = run["seed"]
         samples = method["samples"]
@@ -110,12 +114,18 @@ def comparison(experiment, root=None, baselines=None, selected=None):
             samples[seed] = {"id": run["id"], "seed": seed, "status": run["status"]}
 
     result = []
-    for (mode, owner, mechanism), methods in groups.items():
+    for (key, mode, owner, mechanism, future), methods in groups.items():
         common = set.intersection(*(
             {s for s, item in m["samples"].items() if item["status"] == "succeeded"}
             for m in methods.values()
         ))
-        excluded = []
+        excluded = [
+            {"seed": seed, "reasons": [
+                f"{name} · {m['samples'].get(seed, {}).get('status', 'missing')}"
+                for name, m in methods.items() if m["samples"].get(seed, {}).get("status") != "succeeded"
+            ]}
+            for seed in sorted({r["seed"] for r in selected} - common)
+        ]
         if root is not None and len(methods) > 1:
             for seed in sorted(common):
                 rows = [by_id[m["samples"][seed]["id"]] for m in methods.values()]
@@ -123,10 +133,7 @@ def comparison(experiment, root=None, baselines=None, selected=None):
                 if reasons:
                     common.remove(seed)
                     excluded.append({"seed": seed, "reasons": reasons})
-        key = f"{mode}|{owner or ''}|{mechanism}"
-        choice = (baselines or {}).get(key)
-        pinned = experiment.get("view", {}).get("profit", {}).get("baselines", {}).get(key)
-        baseline = choice if choice in methods or (pinned and pinned == choice) else next(iter(methods))
+        baseline = references[key]
         reference = methods.get(baseline, {}).get("samples")
         if reference is None:
             common.clear()
@@ -146,6 +153,7 @@ def comparison(experiment, root=None, baselines=None, selected=None):
             }
             method["samples"] = list(samples.values())
         result.append({"key": key, "mode": mode, "owner": owner, "mechanism": mechanism, "excluded": excluded,
+                       "future_orders": future,
                        "baseline": baseline, "seeds": sorted(common), "methods": list(methods.values())})
     return result
 
@@ -187,7 +195,7 @@ def _records(data):
     yield "Metrics", [data["metrics"]]
     yield "Platforms", data["platforms"]
     for group in data["comparison"]:
-        prefix = group["mechanism"]
+        prefix = group["mechanism"] + (" · future orders" if group["future_orders"] else "")
         summary, samples, differences = [], [], []
         for method in group["methods"]:
             for metric, stats in method["statistics"].items():
@@ -241,7 +249,8 @@ def _csv(data):
 def _comparison_html(group):
     seeds = group["seeds"]
     heading = (f'<h3>{escape(group["mechanism"])} · {escape(group["mode"].replace("_", " "))}'
-               + (f' · {escape(group["owner"])}' if group["owner"] else "") + "</h3>")
+               + (f' · {escape(group["owner"])}' if group["owner"] else "")
+               + (" · Future orders" if group["future_orders"] else "") + "</h3>")
     if not seeds:
         return heading + "<p>No successful seeds shared by every method in this group.</p>"
 

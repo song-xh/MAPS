@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from . import probe_pair, replay, runs
+from . import algorithms, probe_pair, replay, runs
 from .spec import TARGET, ResearchQuestion
 from .storage import database, home, timestamp
 from .variants import SUPPLY_FACTORS, same_orders
@@ -25,6 +25,28 @@ def group_key(run):
         settings["primary_platform"] if mode == TARGET else None,
         "pool-random-fixed" if mechanism == "pool-random" else mechanism,
     )
+
+
+def future_orders(run):
+    return run["settings"].get("future_orders", run["algorithm"] in algorithms.FUTURE_ORDER_METHODS)
+
+
+def group_id(run):
+    key = "|".join(field or "" for field in group_key(run))
+    return key + ("|future" if future_orders(run) else "")
+
+
+def baselines(experiment, selected, requested=None):
+    """Keep a cited baseline even while its last attempt is in the recycle bin."""
+    saved = experiment.get("view", {}).get("profit", {}).get("baselines", {})
+    groups = {}
+    for run in selected:
+        groups.setdefault(group_id(run), []).append(run["algorithm"])
+    result = {}
+    for key, methods in groups.items():
+        choice = (requested or {}).get(key)
+        result[key] = choice if choice in methods else saved.get(key, methods[0])
+    return result
 
 
 def method_id(run):
@@ -122,6 +144,34 @@ def _experiment(root, key):
     return _preset(key) if key.startswith("preset:") else runs.get_experiment(root, key)
 
 
+def investigation_scope(view):
+    scope = view.get("scope", {})
+    profit = view["profit"]
+    filters = profit.get("filters", {})
+    focus = {}
+    if view["tab"] == "analysis":
+        filters = profit.get("overview", {}).get(view["run_id"], {})
+    elif view["tab"] in ("profit", "probe"):
+        focus = profit.get("focus") or {}
+    elif view["tab"] == "simulation":
+        replay = view["replay"]
+        selection = replay.get("selection") or {}
+        if selection.get("kind") == "parcel":
+            focus = {"batch": replay.get("physical_batch"), "parcel": selection["id"]}
+    if "filters" in scope:
+        filters = {k: v for k, v in filters.items() if k not in ("start_s", "end_s", "platform")}
+        filters.update(scope["filters"])
+    else:
+        filters = dict(filters)
+    if view["tab"] == "analysis":
+        filters = {k: filters[k] for k in ("start_s", "end_s", "platform") if k in filters}
+    for field in ("start_s", "end_s"):
+        if filters.get(field) is not None:
+            filters[field] = int(filters[field])
+    return {**scope, "filters": filters, "focus": scope.get("focus", focus) or {},
+            "roles": {"profit": "recipient", "assignment_rate": "origin"}}
+
+
 def _read_view(root, db, row, exp):
     if not row or row["experiment_id"] != exp["id"]:
         raise ValueError("Saved evidence is unavailable for this experiment.")
@@ -133,6 +183,8 @@ def _read_view(root, db, row, exp):
         "created_at": row["created_at"],
         "experiment_id": exp["id"],
         **contents,
+        "legacy_scope": "scope" not in contents,
+        "scope": investigation_scope(contents),
         "missing_runs": [key for key in contents["run_ids"] if key not in visible],
         "missing_probes": [ref["probe_id"] for ref in references if not probe_pair.probe_path(root, db, **ref)],
     }
@@ -197,6 +249,7 @@ class ViewRequest(BaseModel):
     replay: dict = {}
     map_state: dict = {}
     profit: dict = {}
+    scope: dict = {}
     pins: dict[str, str] = {}
     view: str | None = None
 
@@ -209,25 +262,30 @@ def save_view(key: str, body: ViewRequest):
         raise ValueError("Run and experiment do not match")
     current = next(r for r in exp["runs"] if r["id"] == body.run_id)
     cited = body.profit.get("selection") if body.tab == "profit" else None
-    if cited and not body.view and not exp["spec"].get("variants"):
+    if cited and not body.view and not exp.get("spec", {}).get("variants"):
         if body.run_id not in cited or set(cited) - {r["id"] for r in exp["runs"]}:
             raise ValueError("Some report runs are no longer available.")
         exp["runs"] = [r for r in exp["runs"] if r["id"] in cited]
-    pins = {**body.pins, method_id(current): current["id"]}
+    pins = {**body.scope.get("pins", {}), **body.pins, method_id(current): current["id"]}
     contents = body.model_dump(exclude={"view", "pins", "probe"})
-    if body.tab == "probe":
-        if not body.probe or body.probe.references[0].run_id != body.run_id:
-            raise ValueError("Select two probes with the displayed run as the first reference.")
+    if body.tab == "probe" and (not body.probe or body.probe.references[0].run_id != body.run_id):
+        raise ValueError("Select two probes with the displayed run as the first reference.")
+    if body.probe:
         probe = body.probe.model_dump(mode="json")
         pair = probe_pair.load_pair(root, **probe)
         first = pair["first"]
+        if first["experiment_id"] != key or first["seed"] != current["seed"]:
+            raise ValueError("Select histories from the displayed experiment and seed.")
         for row in pair["rows"]:
             method = row["method"]
-            pins[method.get("variant_id") or method["algorithm"]] = method["run_id"]
+            name = method.get("variant_id") or method["algorithm"]
+            if pins.setdefault(name, method["run_id"]) != method["run_id"]:
+                raise ValueError("The selected attempt differs from the cited trial history.")
         probe.update(scope=pair["scope"], **{k: first[k] for k in (
             "batch", "platform", "decision_time_s", "mode", "allow_future",
         )})
         contents["probe"] = probe
+    if body.tab == "probe":
         contents["replay"].update(
             follow=False, physical_batch=first["batch"], position=(first["batch"] - 1) * 5 + 1,
             platform=first["platform"], decision_time_s=first["decision_time_s"],
@@ -236,17 +294,19 @@ def save_view(key: str, body: ViewRequest):
         contents["profit"].update(
             seed=first["seed"], focus={"batch": first["batch"], "parcel": probe["parcel_id"]}, top=0, page=0,
         )
+        contents["scope"]["focus"] = contents["profit"]["focus"]
     selected = [
         r
         for seed in dict.fromkeys(r["seed"] for r in exp["runs"])
         for r in select_runs(exp, seed, pins if seed == current["seed"] else None)
     ]
-    if body.tab == "probe":
-        baselines = contents["profit"].setdefault("baselines", {})
-        for run in selected:
-            mode, owner, mechanism = group_key(run)
-            baselines.setdefault(f"{mode}|{owner or ''}|{mechanism}", run["algorithm"])
-        contents["profit"]["selection"] = [run["id"] for run in selected]
+    scope = investigation_scope(contents)
+    scope["pins"] = {method_id(r): r["id"] for r in selected if r["seed"] == current["seed"]}
+    contents["scope"] = scope
+    contents["profit"].update(
+        filters=scope["filters"], focus=scope["focus"], selection=[r["id"] for r in selected],
+        baselines=baselines(exp, selected, body.profit.get("baselines")),
+    )
     contents.update({
         "question": exp["question"],
         "seed": current["seed"],

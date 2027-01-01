@@ -142,3 +142,9 @@ def test_shared_seeds_and_independent_mechanisms():
     assert fixed["methods"][0]["statistics"]["profit"] == {
         "n": 1, "mean": 0, "sd": None, "lower": None, "upper": None, "delta": None
     }
+    observed, future = analysis.comparison({"runs": [
+        sample("a", 1, 3), sample("a", 2, 7), sample("ramcom", 1, 9), sample("impgta", 1, 7),
+    ]})
+    assert observed["seeds"] == [1, 2] and not observed["future_orders"]
+    assert future["future_orders"] and future["baseline"] == "ramcom"
+    assert future["methods"][1]["differences"]["profit"]["mean"] == -2

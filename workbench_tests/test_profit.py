@@ -13,6 +13,35 @@ from maps_workbench import profit, runs, worker
 from maps_workbench.spec import ExperimentSpec
 
 
+def test_agreements_use_ordered_pair_even_after_more_trials(tmp_path, monkeypatch):
+    from maps_workbench import decision_finder, probe_pair
+
+    def trial(run, trial_id, choice):
+        return {
+            "id": trial_id, "run_id": run, "mode": "batch", "batch": 2, "platform": "P1", "algorithm": run,
+            "source": {}, "verification": {"matched": True, "prefix_frames": 1}, "mechanism": "paper",
+            "allow_future": False, "decision_time_s": 30, "platform_policies": {},
+            "observation": {"waiting": [{"parcel_id": "parcel"}]},
+            "results": [
+                {"run_id": method, "algorithm": method, "supported": True, "future_orders": False,
+                 "outcome": {"end_s": 60, "delta": 0}, "actions": [{"parcel_id": "parcel", "action": choice}],
+                 "recorded": {"decision_time_s": 30, "mechanism": "paper", "actions": {"parcel": action}}}
+                for method, action in (("a", "LOCAL"), ("b", "RELEASE"))
+            ],
+        }
+
+    saved = [trial("a", "new", "LOCAL"), trial("b", "second", "RELEASE"), trial("a", "first", "LOCAL")]
+    monkeypatch.setattr(decision_finder, "saved_probes", lambda *_: saved)
+    monkeypatch.setattr(probe_pair, "load_probe", lambda _, run, pid: next(p for p in saved if p["id"] == pid))
+    refs = [{"run_id": "a", "probe_id": "first"}, {"run_id": "b", "probe_id": "second"}]
+    exp = {"view": {"probe": {"references": refs, "parcel_id": "parcel"}}}
+    methods = [{"id": run, "settings": {}} for run in ("a", "b")]
+    item, = decision_finder.agreements(tmp_path, exp, methods)
+    assert [item["probe"], item["peer"]] == ["first", "second"]
+    saved.pop()
+    assert not decision_finder.agreements(tmp_path, exp, methods)
+
+
 @pytest.fixture
 def pair(tmp_path, monkeypatch):
     monkeypatch.setenv("MAPS_HOME", str(tmp_path))
@@ -66,6 +95,9 @@ def test_paired_ledger_and_report(pair):
     expected = sum(e["delta_profit"] for e in events[0] if e["type"] == "ledger_delta"
                    and e["platform_id"] == "P1" and e["frame"] <= 3)
     assert flipped["scope"]["profit"] == pytest.approx(expected)
+    overview = flipped["scope"]["batch_overview"]
+    assert len(overview) == len(first["scope"]["timeline"])
+    assert sum(p["delta"] for p in overview[:3]) == pytest.approx(expected)
     assert data == client.get(url + ".json", params=params).json()
     rows = csv.DictReader(StringIO(client.get(url + ".csv", params=params).text))
     amount = next(row for row in rows if row["section"].startswith("Selected OP"))

@@ -78,6 +78,8 @@ def patterns(data):
 def agreements(root, experiment, selected):
     """Retrieve only saved one-batch trials with a second reference for that same decision."""
     settings = {r["id"]: r["settings"] for r in selected}
+    pinned = experiment.get("view", {}).get("probe") or {}
+    ids = [ref["probe_id"] for ref in pinned.get("references", [])]
     trials = defaultdict(list)
     for trial in saved_probes(root, experiment):
         if trial["mode"] == "batch" and trial["run_id"] in settings:
@@ -87,7 +89,7 @@ def agreements(root, experiment, selected):
         if len({r["run_id"] for r in records}) < 2:
             continue
         loaded = []
-        for record in records:
+        for record in sorted(records, key=lambda r: ids.index(r["id"]) if r["id"] in ids else len(ids)):
             try:
                 item = probe_pair.load_probe(root, record["run_id"], record["id"])
             except FileNotFoundError:
@@ -97,6 +99,8 @@ def agreements(root, experiment, selected):
                 if other["run_id"] == item["run_id"]:
                     continue
                 for pid in sorted((waiting & prior) - found.keys()):
+                    if pid == pinned.get("parcel_id") and [other["id"], item["id"]] != ids:
+                        continue
                     pair = probe_pair.compare(other, item, pid, settings)
                     if not pair or not pair["agree"]:
                         continue
