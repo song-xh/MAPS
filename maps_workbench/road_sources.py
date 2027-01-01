@@ -23,6 +23,9 @@ NODE_FIELDS = {
     "y": ("y", "latitude", "lat", "纬度"),
 }
 EDGE_FIELDS = {
+    "name": ("name", "road_name", "street_name", "路名", "道路名称"),
+    "name:zh": ("name:zh", "name_zh", "中文名"),
+    "name:en": ("name:en", "name_en", "英文名"),
     "source": ("source", "from", "u", "start", "from_node", "start_node", "source_id", "起点"),
     "target": ("target", "to", "v", "end", "to_node", "end_node", "target_id", "终点"),
     "length_m": ("length_m", "length", "distance_m", "distance", "meters", "metres", "length_km", "距离"),
@@ -66,7 +69,8 @@ def _graphml(path: Path):
     except ET.ParseError as exc:
         raise ValueError(f"{path.name}: invalid GraphML ({exc})") from exc
     mapping = {**_guess(names["node"], NODE_FIELDS), **_guess(names["edge"], EDGE_FIELDS)}
-    mapping = {k: v for k, v in mapping.items() if k in ("x", "y", "length_m", "geometry")}
+    mapping = {k: v for k, v in mapping.items()
+               if k in ("x", "y", "length_m", "geometry", "name", "name:zh", "name:en")}
     return dict(node_fields=names["node"], edge_fields=names["edge"], mapping=mapping,
                 directed=directed, crs=crs.strip().upper())
 
@@ -154,7 +158,8 @@ def inspect_network(options: dict) -> dict:
     elif kind == "geojson":
         features, crs = _features(source)
         fields = sorted({key for f in features for key in (f.get("properties") or {})})
-        mapping = {k: v for k, v in _guess(fields, EDGE_FIELDS).items() if k in ("oneway", "length_m")}
+        mapping = {k: v for k, v in _guess(fields, EDGE_FIELDS).items()
+                   if k in ("oneway", "length_m", "name", "name:zh", "name:en")}
         info.update(edge_fields=fields, crs=crs, directed="oneway" in mapping, mapping=mapping,
                     feature_count=len(features))
         info["warnings"].append("Lines join at shared vertices. Crossings without a shared vertex stay separate.")
@@ -258,7 +263,8 @@ def _table_lines(graph, paths, options):
         except ValueError as exc:
             raise ValueError(f"{label}: {exc}") from exc
         graph.add_node(key, x=x, y=y)
-    for label, row in _table_records(edges, mapping, ("source", "target"), ("length_m", "geometry", "oneway")):
+    for label, row in _table_records(edges, mapping, ("source", "target"),
+                                     ("length_m", "geometry", "oneway", "name", "name:zh", "name:en")):
         for key in (row["source"], row["target"]):
             if key not in graph:
                 raise ValueError(f"{label}: unknown road node {key}.")
@@ -310,7 +316,8 @@ def line_graph(paths, options):
             raise ValueError(f"{label}: unsupported one-way value {direction}.")
         lengths = road_lengths(graph, pairs, label, attributes, options, audit)
         for (u, v), distance in zip(pairs, lengths):
-            graph.add_edge(u, v, length_m=distance)
+            graph.add_edge(u, v, length_m=distance,
+                           **{k: attributes[k] for k in ("name", "name:zh", "name:en") if attributes.get(k)})
             if directed and direction in ("", "no", "0", "false"):
                 graph.add_edge(v, u, length_m=distance)
     return graph, audit

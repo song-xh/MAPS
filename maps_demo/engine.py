@@ -993,7 +993,7 @@ def run_prepared_replay(settings, config, prepared, *, factory, on_start, batch_
     """Record the same physical frame loop as CLI evaluation and training."""
     create, observer = replay_components(
         settings, config, prepared, factory=factory, batch_sink=batch_sink,
-        geography=prepared_geography(prepared), on_start=on_start, progress=progress,
+        geography=prepared_geography(prepared, config), on_start=on_start, progress=progress,
     )
     run_episode(config, prepared, create, seed=observer.meta["seed"],
                 method=settings["algorithm"], observer=observer)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from math import isfinite
 from pathlib import Path
@@ -12,6 +13,7 @@ import networkx as nx
 import numpy as np
 from scipy.sparse.csgraph import connected_components
 
+from maps_demo.road_names import MapNames, NAMES_FILE, native_names, stored_names
 from mpcs.core.Domain import GeoPoint
 from mpcs.core.RoadArtifact import (
     RoadArtifactManifest,
@@ -122,7 +124,7 @@ def network_candidates(root: Path, options: dict) -> dict:
                 sampled={"points": len(points), "node_ids": len(nodes)})
 
 
-def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifactManifest]:
+def _read_graphml(source: Path, options: dict):
     try:
         graph = nx.read_graphml(source)
     except (ParseError, nx.NetworkXError, KeyError) as error:
@@ -151,7 +153,7 @@ def _read_graphml(source: Path, options: dict) -> tuple[RoadNetwork, RoadArtifac
             if name:
                 fields[key] = attrs.get(name)
         attrs["length_m"], = road_lengths(graph, [(start, end)], f"Edge {start} to {end}", fields, options, audit)
-    return _routing_graph(source, graph, "graphml-distance-v1", **audit)
+    return graph, audit
 
 
 def _routing_graph(source, graph, parser, **audit):
@@ -185,18 +187,18 @@ def import_network(options: dict, directory: Path) -> dict:
     if kind != "tables" and len(paths) != 1:
         raise ValueError("Select one GraphML file or compiled road directory")
     if kind in ("legacy-chengdu-v1", "osm-shanghai-v1"):
-        return prepare_builtin({"source_path": str(source), "path": str(directory.resolve() / "network"), "format": kind})
-    if kind == "graphml":
-        road, manifest = _read_graphml(source, options)
-    elif kind in ("tables", "geojson"):
-        graph, audit = line_graph(paths, options)
+        return prepare_builtin({**options, "source_path": str(source),
+                                "path": str(directory.resolve() / "network"), "format": kind})
+    graph = None
+    if kind in ("tables", "geojson", "graphml"):
+        graph, audit = _read_graphml(source, options) if kind == "graphml" else line_graph(paths, options)
         road, manifest = _routing_graph(source, graph, f"{kind}-distance-v1", **audit)
     elif kind == "compiled":
         manifest = _read_manifest(source)
         road = load_road_network_artifact(source, source_cache_size=1)
     else:
         raise ValueError("Choose GraphML, OSM, GeoJSON, node and edge tables or an MPCS directory.")
-    report = _store_network(road, manifest, directory.resolve() / "network", kind)
+    report = _store_network(road, manifest, directory.resolve() / "network", kind, graph, options)
     report.update(source_crs=options.get("crs") or "EPSG:4326", mapping=options.get("mapping", {}))
     if report["stats"].get("geometry_lengths"):
         report["warnings"].append(f"Measured {report['stats']['geometry_lengths']} lengths along road geometry.")
@@ -206,7 +208,8 @@ def import_network(options: dict, directory: Path) -> dict:
     return report
 
 
-def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Path, kind: str) -> dict:
+def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Path, kind: str,
+                   graph=None, options=None) -> dict:
     with road:
         directed = road.graph_is_directed
         csr = road._directed_csr
@@ -249,7 +252,33 @@ def _store_network(road: RoadNetwork, manifest: RoadArtifactManifest, output: Pa
             csr_indices=csr.indices,
             csr_indptr=csr.indptr,
         )
-        return _report(output, kind, manifest, ids, coords, csr, stats, warnings)
+        report = _report(output, kind, manifest, ids, coords, csr, stats, warnings)
+        if options and options.get("map_names", True):
+            paths = road_paths(options)
+            if kind == "compiled":
+                _save_names(report, stored_names(paths[0]))
+            elif graph is not None:
+                source = paths[1 - options.get("node_table", 0)] if kind == "tables" and len(paths) == 2 else paths[0]
+                osm = "osmnx" in str(graph.graph.get("created_with", "")).lower()
+                names = MapNames(ids, coords, source, options, osm)
+                if kind != "graphml":
+                    names.mapping = {}  # Line adapters already use the canonical field names.
+                for left, right, fields in graph.edges(data=True):
+                    names.street(left, right, fields)
+                for _, fields in graph.nodes(data=True):
+                    if "place" in fields:
+                        names.place(fields["x"], fields["y"], fields)
+                _save_names(report, names.data())
+        return report
+
+
+def _save_names(report, data):
+    if not data.get("anchors"):
+        return
+    path = Path(report["path"]) / NAMES_FILE
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    report["map_names"] = {key: data[key] for key in ("source", "attribution", "languages")}
+    report["map_names"]["count"] = len(data["anchors"])
 
 
 def _report(output, kind, manifest, ids, coords, csr, stats, warnings) -> dict:
@@ -319,5 +348,8 @@ def prepare_builtin(item: dict) -> dict:
             "retained_nodes": manifest.node_count,
             "retained_arcs": manifest.edge_count,
         }
-        return _report(output, kind, manifest, road.node_ids, road._coordinates, road._directed_csr, stats,
-                       ["MPCS uses the largest connected component of the simplified undirected network."])
+        report = _report(output, kind, manifest, road.node_ids, road._coordinates, road._directed_csr, stats,
+                         ["MPCS uses the largest connected component of the simplified undirected network."])
+        if item.get("map_names", True):
+            _save_names(report, native_names(road, source, kind, item))
+        return report

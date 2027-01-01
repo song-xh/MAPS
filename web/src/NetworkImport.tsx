@@ -121,10 +121,10 @@ export function NetworkImport({ close, done, report }: Props) {
           value={mapping[key] ?? ''}
           onChange={(e) => {
             const next = { ...mapping }
-            if (e.target.value || (info?.format === 'graphml' && ['geometry', 'length_m'].includes(key)))
+            if (e.target.value || (info?.format === 'graphml' && (key.startsWith('name') || ['geometry', 'length_m'].includes(key))))
               next[key] = e.target.value
             else delete next[key]
-            patch({ mapping: next, allow_straight_line: false })
+            patch({ mapping: next, ...(!key.startsWith('name') && { allow_straight_line: false }) })
           }}
         >
           <option value="">{optional || t('Select field')}</option>
@@ -194,6 +194,12 @@ export function NetworkImport({ close, done, report }: Props) {
                 : ''}
               EPSG:4326
             </p>
+            {preview.data.map_names && (
+              <p>
+                {t('Offline names')} · {preview.data.map_names.count.toLocaleString()} ·{' '}
+                {preview.data.map_names.source} {preview.data.map_names.attribution}
+              </p>
+            )}
             {report(preview.data)}
           </div>
         ) : (
@@ -397,6 +403,23 @@ export function NetworkImport({ close, done, report }: Props) {
                     )}
                   </div>
                 )}
+                <div className="network-fields">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={options.map_names !== false}
+                      onChange={(e) => patch({ map_names: e.target.checked })}
+                    />
+                    {t('Keep offline names when available')}
+                  </label>
+                  {options.map_names !== false && (xml || lines) && (
+                    <div className="form-grid import-settings">
+                      {edgeSelect('name', t('Road name'), t('No field'))}
+                      {edgeSelect('name:zh', t('Chinese name'), t('No field'))}
+                      {edgeSelect('name:en', t('English name'), t('No field'))}
+                    </div>
+                  )}
+                </div>
                 <div className="network-notes">
                   {info.format === 'geojson' && !mapping.length_m && (
                     <p>{t('Lengths will be measured along the GeoJSON lines in metres.')}</p>
@@ -430,6 +453,15 @@ export function NetworkImport({ close, done, report }: Props) {
                         onChange={(e) => setMeta({ ...meta, description: e.target.value })}
                       />
                     </label>
+                    {info.format !== 'compiled' && options.map_names !== false && (
+                      <label>
+                        {t('Map attribution')}
+                        <input
+                          value={options.attribution ?? ''}
+                          onChange={(e) => patch({ attribution: e.target.value })}
+                        />
+                      </label>
+                    )}
                   </div>
                 </details>
               </>

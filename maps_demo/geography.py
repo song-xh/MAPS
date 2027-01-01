@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from .road_names import native_names, stored_names
 
-def prepared_geography(prepared: Any) -> dict[str, Any]:
+
+def prepared_geography(prepared: Any, config=None) -> dict[str, Any]:
     """Serialize every road connection and station in a prepared scenario."""
     road = prepared.road_network
     coordinates = road._coordinates
@@ -31,10 +33,21 @@ def prepared_geography(prepared: Any) -> dict[str, Any]:
         }
         for station in prepared.station_index.stations
     ]
-    return {
+    layer = {
         "node_count": len(road.node_ids),
         "arc_count": road.edge_count,
         "display_segment_count": len(segments),
         "segments": segments,
         "stations": stations,
     }
+    if config:
+        source = config.paths.graph_path
+        if prepared.adapter_name == "external":
+            names = stored_names(source.parent)
+        elif prepared.adapter_name.startswith("parcel_v2"):
+            names = native_names(road, source, config.dataset.road_parser, {})
+        else:
+            names = {}
+        if names.get("anchors"):
+            layer["map_names"] = names
+    return layer
