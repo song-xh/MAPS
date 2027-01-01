@@ -1,5 +1,6 @@
 .sim-map {
   position: relative;
+  container-type: size;
   flex: 1;
   min-height: 0;
   color: #f5f9ff;
@@ -72,8 +73,35 @@
   gap: 9px;
   padding: 13px;
   width: 162px;
-  max-height: calc(100dvh - 200px);
+  max-height: calc(100cqh - 60px);
   overflow: auto;
+}
+.sim-layer-list.sim-label-options {
+  width: 223px;
+  left: 72px;
+  gap: 6px;
+  padding: 9px;
+}
+.sim-label-options select {
+  color-scheme: dark;
+  color: inherit;
+  background: #203853;
+  min-height: 28px;
+  font-size: inherit;
+}
+.sim-label-options small {
+  color: #bfd0e1;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.map-credit {
+  position: absolute;
+  bottom: 3px;
+  right: 7px;
+  font-size: 10px;
+  color: #bfd0e1;
+  background: #102237d9;
+  padding: 1px 4px;
 }
 .sim-layer-list label {
   display: flex;
@@ -168,6 +196,21 @@
   inset: 0;
   pointer-events: none;
 }
+.map-road-name {
+  position: absolute;
+  text-align: center;
+  color: #a4bed5;
+  text-shadow: 0 1px 4px #031322, 0 -1px 4px #031322;
+  font: 600 11px/20px 'Inter Variable', system-ui, sans-serif;
+  white-space: nowrap;
+}
+.map-road-name.major {
+  color: #d5dfeb;
+}
+.map-road-name.place {
+  font-size: 12px;
+  color: #f2efde;
+}
 .sim-map .map-symbols button.map-symbol {
   position: absolute;
   width: 29px;
@@ -202,35 +245,19 @@
   opacity: 1;
 }
 .map-symbol em {
-  display: none;
-  pointer-events: none;
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 3px 7px;
+  padding: 0 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   background: #0c2038f2;
   color: white;
   border: 1px solid #a4c5e44d;
+  border-left-width: 3px;
   white-space: nowrap;
-  font-size: 11px;
-  font-weight: 600;
-  font-style: normal;
+  font: 600 11px/21px 'Inter Variable', system-ui, sans-serif;
   border-radius: 5px;
 }
-.map-symbol em.above {
-  bottom: calc(100% + 9px);
-}
-.map-symbol em.below {
-  top: calc(100% + 9px);
-}
-.map-symbol.schematic.map-station em,
-.map-symbol:is(:hover, :focus-visible, [aria-pressed='true']) em {
-  display: block;
-}
-.map-symbol.map-station.schematic em {
-  padding: 1px 4px;
-  bottom: calc(100% + 2px);
-}
+.map-symbol[aria-pressed='true'] em { background: #071b30; }
 .map-symbol > i {
   position: absolute;
   left: 50%;
@@ -276,7 +303,7 @@
   box-shadow: 0 5px 20px #0004;
   border-radius: 10px;
   width: 214px;
-  max-height: 210px;
+  max-height: min(210px, calc(100% - 16px));
   overflow-y: auto;
   font-size: 12px;
   scrollbar-width: thin;

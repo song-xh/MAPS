@@ -1,4 +1,4 @@
-import { t } from './i18n'
+import { locale, t } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Entity } from './simulationMap'
@@ -10,9 +10,23 @@ export type Marker = {
   point: Point
   color: string
   label: string
+  fact: string
+  important: boolean
+  primary: boolean
   selected: boolean
 }
-export type MapView = { width: number; height: number; project: (point: Point) => Point }
+export type MapView = {
+  width: number; height: number; west: number; east: number; zoom: number
+  project: (point: Point) => Point
+}
+export type MapLink = { from: Point; to: Point; color: string; width: number; dashed: boolean }
+export type NameAnchor = { point: Point; kind: 'place' | 'major' | 'road'; name?: string; en?: string; zh?: string }
+export type LabelSettings = {
+  mode: 'auto' | 'selected' | 'more'
+  geography: boolean
+  entities: boolean
+  decisions: boolean
+}
 
 export function Glyph({ kind }: { kind: Marker['kind'] }) {
   return (
@@ -58,7 +72,7 @@ function layout(markers: Marker[], view: MapView) {
   for (const m of markers) {
     const [x, y] = view.project(m.point)
     if (x < 0 || x > view.width || y < 0 || y > view.height) continue
-    const radius = m.kind === 'station' ? 14 : dense ? 39 : 14
+    const radius = m.kind === 'station' ? (view.zoom < 12 ? 56 : 28) : dense ? 39 : 14
     const group =
       !m.selected &&
       groups.find((g) => {
@@ -75,21 +89,24 @@ function layout(markers: Marker[], view: MapView) {
     else groups.push({ members: [m], x, y, dx: 0, dy: 0 })
   }
   const placed: Group[] = []
-  for (const g of [...groups].reverse()) {
-    if (g.members[0].kind === 'station') continue
+  const rank = ({ members: [m] }: Group) => m.primary ? 0 : m.selected ? 1 : m.kind === 'station' ? 3 : 2
+  groups.sort((a, b) => rank(a) - rank(b))
+  for (const g of groups) {
     const clear = (dx: number, dy: number) =>
       placed.every((p) => {
         const spacing = g.members[0].selected || p.members[0].selected ? 47 : dense ? 38 : 31
         return Math.hypot(g.x + dx - p.x - p.dx, g.y + dy - p.y - p.dy) >= spacing
       })
-    if (!clear(0, 0)) {
-      for (let i = 0; i < 16; i++) {
+    const fits = (x: number, y: number) =>
+      x > 16 && y > 16 && x < view.width - 16 && y < view.height - 16 &&
+      !(x < 334 && y < 64) && !(x > view.width - 68 && y < 193) && y < view.height - 65
+    if (!clear(0, 0) || !fits(g.x, g.y)) {
+      for (let i = 0; i < 32; i++) {
         const angle = (i * Math.PI) / 4
-        const distance = i < 8 ? (dense ? 41 : 34) : 54
+        const distance = i < 8 ? (dense ? 41 : 34) : 28 + 26 * Math.floor(i / 8)
         const dx = Math.round(distance * Math.cos(angle)),
           dy = Math.round(distance * Math.sin(angle))
-        if (g.x + dx < 12 || g.x + dx > view.width - 12 || g.y + dy < 12 || g.y + dy > view.height - 12)
-          continue
+        if (!fits(g.x + dx, g.y + dy)) continue
         if (clear(dx, dy)) {
           g.dx = dx
           g.dy = dy
@@ -104,22 +121,125 @@ function layout(markers: Marker[], view: MapView) {
 
 const roles = { courier: 'Courier', station: 'Station', parcel: 'Parcel' }
 
+type Box = { left: number; top: number; width: number; height: number }
+type Label = Box & { text: string }
+
+function labelLayout(groups: Group[], view: MapView, settings: LabelSettings, names: NameAnchor[], preview: string) {
+  const { width, height, zoom } = view
+  const occupied: Box[] = [
+    { left: 0, top: 0, width: 330, height: 55 },
+    { left: width - 55, top: 0, width: 55, height: 188 },
+    { left: 0, top: height - 62, width, height: 62 },
+    ...groups.map(({ x, y, dx, dy, members }) => {
+      const r = members[0].selected || members.length > 1 ? 20 : members[0].kind === 'station' ? 9 : 15
+      return { left: x + dx - r, top: y + dy - r, width: r * 2, height: r * 2 }
+    }),
+  ]
+  const clear = (a: Box) =>
+    a.left >= 5 && a.top >= 5 && a.left + a.width <= width - 5 && a.top + a.height <= height - 5 &&
+    occupied.every((b) => a.left + a.width + 2 <= b.left || a.left >= b.left + b.width + 2 ||
+      a.top + a.height + 2 <= b.top || a.top >= b.top + b.height + 2)
+  const ctx = document.createElement('canvas').getContext('2d')!
+  ctx.font = '600 11px "Inter Variable", system-ui, sans-serif'
+  const measure = (text: string) => Math.ceil(ctx.measureText(text).width) + 19
+  const more = settings.mode === 'more'
+  const limit = Math.max(3, Math.floor((width * height) / (more ? 8500 : 17500)))
+  const labels = new Map<Marker, Label>()
+  const streets: (Label & { kind: NameAnchor['kind'] })[] = []
+  const show = (g: Group) => {
+    const m = g.members[0]
+    const active = m.id === preview || m.selected
+    if (!active && (settings.mode === 'selected' || labels.size + streets.length >= limit)) return
+    const text = g.members.length > 1 ? t('{{count}} nearby {{entities}}', {
+      count: g.members.length, entities: t(roles[m.kind] + 's').toLowerCase(),
+    }) : [settings.entities && m.label, settings.decisions && m.fact].filter(Boolean).join(' · ')
+    if (!text || (g.members.length > 1 && m.id !== preview)) return
+    const x = g.x + g.dx, y = g.y + g.dy
+    const max = Math.min(width - 12, active ? 320 : 200, measure(text))
+    for (const w of active ? [max, Math.min(max, 152)] : [max]) {
+      const center = Math.max(6, Math.min(width - w - 6, x - w / 2))
+      const positions = [[center, y - 49], [center, y + 25], [x + 25, y - 12], [x - w - 25, y - 12],
+        [center + w / 4, y - 49], [center - w / 4, y - 49], [center + w / 4, y + 25], [center - w / 4, y + 25],
+        [x + 8, y - 49], [x - w - 8, y + 25], [x + 8, y + 25], [x - w - 8, y - 49]]
+      if (active) for (const offset of [55, 85, 115]) {
+        for (const top of [y - 12, y - 42, y + 18]) positions.push([x + offset, top], [x - w - offset, top])
+      }
+      const box = positions.map(([left, top]) => ({ left, top, width: w, height: 23, text })).find(clear)
+      if (box) {
+        labels.set(m, box)
+        occupied.push(box)
+        return
+      }
+    }
+    if (active) {
+      const box = { left: Math.max(6, Math.min(width - max - 6, x - max / 2)),
+        top: y > height / 2 ? y - 49 : y + 25, width: max, height: 23, text }
+      labels.set(m, box)
+      occupied.push(box)
+    }
+  }
+  const active = (g: Group) => g.members[0].selected || g.members[0].id === preview
+  groups.filter(active).forEach(show)
+  if (settings.mode === 'selected') return { labels, streets }
+  const priority = (g: Group) => g.members[0].kind === 'station' || (g.members[0].important && (more || zoom >= 11))
+  groups.filter((g) => !active(g) && priority(g)).forEach(show)
+  if (settings.geography) {
+    const lang = locale() === 'zh-CN' ? 'zh' : 'en'
+    const visible = new Map<string, Point[]>()
+    for (const n of names) {
+      if (labels.size + streets.length >= limit) break
+      const [lng] = n.point
+      if (lng < view.west || lng > view.east) continue
+      if (!more && (n.kind === 'major' ? zoom < 11 : n.kind === 'road' && zoom < 13)) continue
+      const [x, y] = view.project(n.point)
+      if (y < 0 || y > height) continue
+      const text = n[lang] || n.name || n.zh || n.en
+      if (!text) continue
+      const previous = visible.get(text) ?? []
+      if (previous.some(([u, v]) => Math.hypot(u - x, v - y) < 280)) continue
+      const w = measure(text)
+      const box = { text, left: x - w / 2, top: y - 10, width: w, height: 20, kind: n.kind }
+      if (clear(box)) {
+        streets.push(box)
+        occupied.push(box)
+        previous.push([x, y])
+        visible.set(text, previous)
+      }
+    }
+  }
+  if (more || zoom >= 13) groups.filter((g) => !active(g) && !priority(g)).forEach(show)
+  return { labels, streets }
+}
+
 export function MapSymbols({
   view,
   markers,
+  labels,
+  links,
+  names,
   synthetic,
   pause,
   select,
 }: {
   view: MapView
   markers: Marker[]
+  labels: LabelSettings
+  links: MapLink[]
+  names: NameAnchor[]
   synthetic: boolean
   pause: () => void
   select: (entity: Entity) => void
 }) {
   const [expanded, setExpanded] = useState('')
+  const [preview, setPreview] = useState('')
   const popup = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement | null>(null)
   const groups = useMemo(() => layout(markers, view), [markers, view])
+  const ordered = useMemo(() => {
+    const priority = { place: 0, major: 1, road: 2 }
+    return [...names].sort((a, b) => priority[a.kind] - priority[b.kind])
+  }, [names])
+  const layoutText = labelLayout(groups, view, labels, ordered, preview)
   const current = groups.find((g) => g.members.length > 1 && g.members[0].id === expanded)
   useEffect(() => {
     if (!current) {
@@ -133,6 +253,7 @@ export function MapSymbols({
       if (e.key === 'Escape') {
         e.preventDefault()
         setExpanded('')
+        trigger.current?.focus()
       }
     }
     document.addEventListener('pointerdown', outside)
@@ -144,15 +265,35 @@ export function MapSymbols({
   }, [current])
   function choose({ id, kind }: Marker) {
     setExpanded('')
+    pause()
     select({ id, kind })
   }
   return (
     <div className="map-symbols" role="group" aria-label={t('Visible map entities')}>
+      <svg className="map-links" width={view.width} height={view.height} aria-hidden="true">
+        {links.map((link, i) => {
+          const [x1, y1] = view.project(link.from)
+          const [x2, y2] = view.project(link.to)
+          return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke={link.color}
+            strokeWidth={link.width} strokeDasharray={link.dashed ? '6 4' : undefined} />
+        })}
+        {groups.map(({ members: [m], x, y, dx, dy }) => {
+          const box = layoutText.labels.get(m)
+          if (!box) return null
+          const x2 = Math.max(box.left, Math.min(box.left + box.width, x + dx))
+          const y2 = Math.max(box.top, Math.min(box.top + box.height, y + dy))
+          return <line key={m.kind + m.id} x1={x + dx} y1={y + dy} x2={x2} y2={y2} stroke="#c8ddf4" />
+        })}
+      </svg>
+      {layoutText.streets.map(({ text, kind, ...box }, i) => (
+        <span key={i} style={box} className={'map-road-name ' + kind}>{text}</span>
+      ))}
       {groups.map(({ x, y, dx, dy, members }) => {
         const first = members[0]
         const { kind, id, label, selected } = first
         const colors = [...new Set(members.map((m) => m.color))].slice(0, 4)
         const multiple = members.length > 1
+        const annotation = layoutText.labels.get(first)
         const text = multiple
           ? t('{{count}} nearby {{entities}}', {
               count: members.length,
@@ -163,14 +304,20 @@ export function MapSymbols({
           <button
             key={kind + id}
             className={'map-symbol map-' + kind + (synthetic ? ' schematic' : '')}
-            aria-label={text}
+            aria-label={text + (!multiple && labels.decisions && first.fact ? ' · ' + first.fact : '')}
+            title={annotation?.text}
             aria-pressed={selected}
             aria-haspopup={multiple ? 'dialog' : undefined}
             aria-expanded={multiple ? current?.members[0].id === id : undefined}
             style={{ left: x + dx, top: y + dy }}
-            onClick={() => {
+            onFocus={() => setPreview(id)}
+            onBlur={() => setPreview('')}
+            onPointerEnter={() => setPreview(id)}
+            onPointerLeave={() => setPreview('')}
+            onClick={(e) => {
               if (!multiple) return choose(first)
               pause()
+              trigger.current = e.currentTarget
               setExpanded(id)
             }}
           >
@@ -188,12 +335,14 @@ export function MapSymbols({
               </span>
             ))}
             {multiple && <b>{members.length}</b>}
-            <em
-              className={(kind === 'courier' && y < view.height - 54) || y < 52 ? 'below' : 'above'}
-              style={{ marginLeft: Math.max(0, 68 - x - dx) - Math.max(0, x + dx + 68 - view.width) }}
-            >
-              {multiple ? text : label}
-            </em>
+            {annotation && (
+              <em style={{
+                left: 'calc(50% + ' + (annotation.left - x - dx) + 'px)',
+                top: 'calc(50% + ' + (annotation.top - y - dy) + 'px)',
+                width: annotation.width,
+                borderLeftColor: first.color,
+              }}>{annotation.text}</em>
+            )}
           </button>
         )
       })}
@@ -213,7 +362,10 @@ export function MapSymbols({
         >
           <header>
             {current.members.length} {t(roles[current.members[0].kind] + 's').toLowerCase()}
-            <button aria-label={t('Close list')} onClick={() => setExpanded('')}>
+            <button autoFocus aria-label={t('Close list')} onClick={() => {
+              setExpanded('')
+              trigger.current?.focus()
+            }}>
               <X />
             </button>
           </header>

@@ -1,13 +1,14 @@
-import { t } from './i18n'
+import { locale, t } from './i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Focus, Layers, LocateFixed, Minus, Plus, Scan, X } from 'lucide-react'
+import { Focus, Layers, LocateFixed, Minus, Plus, Scan, Tags, X } from 'lucide-react'
 import maplibregl from 'maplibre-gl'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import { LineLayer, PathLayer, ScatterplotLayer } from '@deck.gl/layers'
 import { HeatmapLayer } from '@deck.gl/aggregation-layers'
 import type { Color } from '@deck.gl/core'
 import type { Dict } from './api'
-import { Glyph, MapSymbols, type MapView, type Marker } from './MapSymbols'
+import { Glyph, MapSymbols, type MapView, type Marker, type MapLink, type LabelSettings, type NameAnchor } from './MapSymbols'
+import { parcelFact } from './mapFacts'
 import { platformColor } from './platforms'
 import './simulationMap.css'
 
@@ -17,6 +18,9 @@ type Segment = [number, number, number, number]
 type Track = { path: Point[]; color: Color; width: number }
 type Scene = {
   markers: Marker[]
+  links: MapLink[]
+  names: NameAnchor[]
+  labels: LabelSettings
   tracks: Track[]
   highlights: Map<string, Color>
   roads: Segment[]
@@ -36,6 +40,7 @@ const layerDefaults = {
   Matches: true,
   'Demand heatmap': false,
 }
+const defaultLabels: LabelSettings = { mode: 'auto', geography: true, entities: true, decisions: true }
 const legend = [
   ['station', 'Stations', 'Station'],
   ['courier', 'Couriers', 'Courier'],
@@ -75,38 +80,7 @@ function extent(shared: Dict, demandOnly = false): [Point, Point] {
   ]
 }
 
-// Show separately selectable entities at the two shared synthetic road nodes.
-function spread(markers: Marker[]) {
-  const groups = new Map<string, Marker[]>()
-  for (const m of markers) {
-    if (m.kind === 'station') continue
-    const key = m.point.join(',') + m.kind
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(m)
-  }
-  for (const group of groups.values())
-    group.forEach((m, i) => {
-      const ring = Math.floor(i / 14)
-      const angle = (2 * Math.PI * (i % 14)) / Math.min(14, group.length - 14 * ring) - Math.PI / 2
-      const radius = (m.kind === 'courier' ? 0.000105 : 0.000194) + ring * 0.000067
-      m.point = [m.point[0] + radius * Math.cos(angle), m.point[1] + radius * 0.86 * Math.sin(angle)]
-    })
-}
-
-export function parcelCourier(frame: Dict, stage: number, id: string): string | undefined {
-  const state = (stage === 4 ? frame.after : frame.before).parcels[id]
-  const detail = frame.details[id]
-  if (state?.vehicle_id) return state.vehicle_id
-  if (stage >= 3 && detail?.awards?.length) return frame.after.parcels[id]?.vehicle_id
-  if (stage >= 2) return localCourier(detail)
-}
-
-function localCourier(detail?: Dict) {
-  if (!detail?.local_matches?.length) return
-  const validation = detail.evidence?.find((e: Dict) => e.kind === 'local_validation')
-  if (validation?.rejected || (detail.outcome && detail.outcome !== 'local_committed')) return
-  return validation?.vehicle_id ?? detail.local_matches[0].vehicle_id
-}
+export { parcelCourier } from './mapFacts'
 
 function buildScene(
   shared: Dict,
@@ -114,6 +88,7 @@ function buildScene(
   stage: number,
   selection: Entity | undefined,
   layers: typeof layerDefaults,
+  labels: LabelSettings,
   platform: string,
   bounds: Scene['bounds'],
   select: Scene['select'],
@@ -121,25 +96,34 @@ function buildScene(
   const { geography, catalog, meta } = shared
   const synthetic = meta.dataset === 'synthetic'
   const world = stage === 4 ? frame.after : frame.before
-  const linked = selection?.kind === 'parcel' ? parcelCourier(frame, stage, selection.id) : undefined
+  const assignments = new Map<string, Dict>()
+  if (stage === 4)
+    for (const e of frame.events ?? []) if (e.type === 'assignment') assignments.set(e.parcel_id, e)
+  const factFor = (id: string) => parcelFact(frame, stage, id, catalog[id], t, assignments.get(id))
+  const current = selection?.kind === 'parcel' && catalog[selection.id] ? factFor(selection.id) : undefined
+  const linked = current?.courier
+  const links: MapLink[] = []
   const markers: Marker[] = [],
     tracks: Track[] = [],
     heat: Point[] = []
   const highlights = new Map<string, Color>()
   const guided = new Set<string>()
   if (stage === 4 && layers.Couriers && meta.settings?.reposition) {
-    for (const e of frame.events) {
+    for (const e of frame.events ?? []) {
       if (e.type === 'reposition' && (!platform || e.platform_id === platform)) guided.add(e.vehicle_id)
     }
     if (guided.size) highlights.set('Repositioning', guidedColor)
   }
   const color = (id: string) => platformColor(id, meta.platforms)
-  const add = (kind: Marker['kind'], id: string, point: Point, label: string, tint: string) => {
+  const add = (kind: Marker['kind'], id: string, point: Point, label: string, tint: string, fact = '', important = false) => {
     markers.push({
       kind,
       id,
       point,
       label,
+      fact,
+      important,
+      primary: selection?.kind === kind && selection.id === id,
       color: tint,
       selected: (selection?.kind === kind && selection.id === id) || (kind === 'courier' && linked === id),
     })
@@ -156,7 +140,16 @@ function buildScene(
         width: picked ? 4 : 2.5,
       })
     }
-    if (layers.Couriers) add('courier', id, v.point, id, color(v.platform))
+    if (layers.Couriers) {
+      const capacity = v.capacity != null && v.load != null
+        ? t('{{free}}/{{total}} free', { free: v.capacity - v.load, total: v.capacity })
+        : ''
+      const role = id === linked && current?.link
+        ? t(current.link === 'Local proposal' ? 'Proposed courier' : current.link === 'Winning bid' ? 'Winning bid' : 'Assigned')
+        : ''
+      const label = id.replace(/-Courier0*(\d+)$/, (_, n) => ' ' + t('Courier {{n}}', { n }))
+      add('courier', id, v.point, label, color(v.platform), [role, capacity].filter(Boolean).join(' · '))
+    }
   }
   for (const [id, p] of Object.entries<Dict>(catalog)) {
     if (platform && p.origin !== platform) continue
@@ -166,32 +159,26 @@ function buildScene(
       if (!meta.settings?.variant_id || (p.parcel_type === 'pickup' && age >= 0 && age <= 600))
         heat.push(p.point)
     }
-    if (layers.Parcels && (pending.includes(status) || (selection?.id === id && status !== 'future')))
-      add('parcel', id, p.point, p.label, color(p.origin))
-  }
-  if (synthetic) spread(markers)
-  // Couriers from different platforms can start at the same station.
-  if (selection) markers.sort((a, b) => Number(a.selected) - Number(b.selected))
-  if (layers.Matches && stage >= 2) {
-    const positions = new Map(markers.map((m) => [m.id, m.point]))
-    for (const [pid, d] of Object.entries<Dict>(frame.details)) {
-      if (!catalog[pid] || (platform && catalog[pid].origin !== platform)) continue
-      const cross = stage >= 3 && d.awards?.length
-      const vid = cross ? frame.after.parcels[pid]?.vehicle_id : localCourier(d)
-      if (vid && world.vehicles[vid]) {
-        const picked = selection?.id === pid || selection?.id === vid
-        const tint: Color = cross ? [255, 175, 78] : [132, 238, 181]
-        if (picked) highlights.set(cross ? 'Cross-platform match' : 'Local match', tint)
-        tracks.push({
-          path: [positions.get(pid) ?? catalog[pid].point, positions.get(vid) ?? world.vehicles[vid].point],
-          color: tint,
-          width: picked ? 4 : 1.5,
-        })
-      }
+    if (!layers.Parcels || !status || status === 'future') continue
+    if (!pending.includes(status) && selection?.id !== id && !(stage === 4 && frame.details[id])) continue
+    const fact = factFor(id)
+    add('parcel', id, p.point, p.label.replace(' · #', ' #'), color(p.origin), fact.text, fact.important)
+    const vehicle = fact.courier && world.vehicles[fact.courier]
+    if (layers.Matches && layers.Couriers && fact.link && vehicle && (!platform || platform === vehicle.platform)) {
+      const picked = selection?.id === id || selection?.id === fact.courier
+      const tint: Color = fact.link === 'Winning bid' || fact.link === 'Cross-platform match' ? [255, 175, 78] : [132, 238, 181]
+      highlights.set(fact.link, tint)
+      links.push({
+        from: p.point, to: vehicle.point, color: rgb(tint), width: picked ? 3 : 1.5,
+        dashed: stage < 4,
+      })
     }
   }
   return {
     markers,
+    links,
+    labels,
+    names: geography.map_names?.anchors ?? [],
     repositioning: markers.filter((m) => m.kind === 'courier' && guided.has(m.id)).map((m) => m.point),
     tracks,
     highlights,
@@ -266,17 +253,18 @@ function MapSurface({
   const selected = scene.markers.filter((m) => m.selected)
   const focusLabel =
     selected.length > 1 ? t('Locate parcel and courier') : t('Locate ') + t(selected[0]?.kind)
-  function focusSelection() {
+  function focusBounds(): Scene['bounds'] {
     const [[left, bottom], [right, top]] = bounds
     const xs = selected.map((m) => m.point[0])
     const ys = selected.map((m) => m.point[1])
-    const dx = (right - left) / 16,
-      dy = (top - bottom) / 16
-    camera.current?.fit([
+    const dx = (right - left) / 32,
+      dy = (top - bottom) / 32
+    return [
       [Math.min(...xs) - dx, Math.min(...ys) - dy],
       [Math.max(...xs) + dx, Math.max(...ys) + dy],
-    ])
+    ]
   }
+  const [initialBounds] = useState(() => selected.length && !scene.synthetic ? focusBounds() : bounds)
   useEffect(() => {
     if (fallback) return
     const node = host.current!
@@ -289,7 +277,7 @@ function MapSurface({
       container: node,
       style: { version: 8, sources: {}, layers: [] },
       attributionControl: false,
-      ...(saved?.center ? { center: saved.center, zoom: saved.zoom } : { bounds }),
+      ...(saved?.center ? { center: saved.center, zoom: saved.zoom } : { bounds: initialBounds }),
       fitBoundsOptions: { padding: 55, maxZoom: 19 },
       dragRotate: false,
       pitchWithRotate: false,
@@ -303,6 +291,9 @@ function MapSurface({
       setView({
         width: node.clientWidth,
         height: node.clientHeight,
+        west: map.getBounds().getWest(),
+        east: map.getBounds().getEast(),
+        zoom: map.getZoom(),
         project: (point) => {
           const { x, y } = map.project(point)
           return [x, y]
@@ -310,9 +301,12 @@ function MapSurface({
       })
     }
     map.on('move', moved)
-    map.on('moveend', () => {
+    map.on('resize', moved)
+    const save = () => {
       sessionStorage.setItem(viewKey, JSON.stringify({ center: map.getCenter(), zoom: map.getZoom() }))
-    })
+    }
+    map.on('moveend', save)
+    save()
     moved()
     camera.current = {
       fit: (target) => map.fitBounds(target, { padding: 55, maxZoom: 19, duration: 300 }),
@@ -323,17 +317,18 @@ function MapSurface({
     return () => {
       resize.disconnect()
       map.off('move', moved)
+      map.off('resize', moved)
       overlay.current = null
       map.remove()
     }
-  }, [bounds, fallback, viewKey])
+  }, [initialBounds, fallback, viewKey])
   useEffect(() => {
     overlay.current?.setProps({ layers: deckLayers(scene) })
   }, [scene])
   return (
     <>
       {fallback ? (
-        <CanvasSurface scene={scene} camera={camera} setView={setView} viewKey={viewKey} />
+        <CanvasSurface scene={scene} camera={camera} setView={setView} viewKey={viewKey} initialBounds={initialBounds} />
       ) : (
         <div ref={host} className="sim-surface" />
       )}
@@ -341,6 +336,9 @@ function MapSurface({
         <MapSymbols
           view={view}
           markers={scene.markers}
+          labels={scene.labels}
+          links={scene.links}
+          names={scene.names}
           synthetic={scene.synthetic}
           select={scene.select}
           pause={pause}
@@ -366,7 +364,7 @@ function MapSurface({
           </button>
         )}
         {selected.length > 0 && (
-          <button title={focusLabel} aria-label={focusLabel} onClick={focusSelection}>
+          <button title={focusLabel} aria-label={focusLabel} onClick={() => camera.current?.fit(focusBounds())}>
             <LocateFixed />
           </button>
         )}
@@ -377,39 +375,50 @@ function MapSurface({
 
 function CanvasSurface({
   scene,
+  initialBounds,
   camera,
   setView,
   viewKey,
 }: {
   scene: Scene
+  initialBounds: Scene['bounds']
   camera: React.RefObject<Camera | null>
   setView: SetView
   viewKey: string
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const [view] = useState<{ x: number; y: number; z: number }>(() => {
+  const [view] = useState<{ lng: number; lat: number; zoom?: number }>(() => {
     const saved = JSON.parse(sessionStorage.getItem(viewKey) ?? 'null')
-    return saved?.z ? saved : { x: 0, y: 0, z: 1 }
+    return saved?.center ? { ...saved.center, zoom: saved.zoom } : { lng: 0, lat: 0 }
   })
   useEffect(() => {
     const canvas = ref.current!,
       ctx = canvas.getContext('2d')!,
       v = view
-    const [[left, bottom], [right, top]] = scene.bounds
+    const [[, bottom], [, top]] = scene.bounds
     const lonScale = Math.cos(((top + bottom) * Math.PI) / 360)
     const fitScale = (width: number, height: number) =>
-      Math.min((canvas.clientWidth - 110) / (lonScale * width), (canvas.clientHeight - 110) / height)
+      Math.min(Math.max(1, canvas.clientWidth - 110) / (lonScale * width), Math.max(1, canvas.clientHeight - 110) / height)
+    const degrees = 512 / 360
+    function fit([[x0, y0], [x1, y1]]: Scene['bounds']) {
+      v.lng = (x0 + x1) / 2
+      v.lat = (y0 + y1) / 2
+      v.zoom = Math.min(19, Math.log2(fitScale(x1 - x0, y1 - y0) * lonScale / degrees))
+      draw()
+    }
     function draw() {
-      sessionStorage.setItem(viewKey, JSON.stringify(v))
+      if (v.zoom == null) return fit(initialBounds)
+      sessionStorage.setItem(viewKey, JSON.stringify({ center: { lng: v.lng, lat: v.lat }, zoom: v.zoom }))
       const w = canvas.clientWidth,
         h = canvas.clientHeight,
         dpr = window.devicePixelRatio
       canvas.width = w * dpr
       canvas.height = h * dpr
       ctx.scale(dpr, dpr)
-      const scale = v.z * fitScale(right - left, top - bottom)
-      const X = (a: number) => w / 2 + v.x + (a - (left + right) / 2) * scale * lonScale
-      const Y = (b: number) => h / 2 + v.y + ((top + bottom) / 2 - b) * scale
+      const scale = degrees * 2 ** v.zoom
+      const { lng, lat } = v
+      const X = (a: number) => w / 2 + (a - lng) * scale
+      const Y = (b: number) => h / 2 + (lat - b) * scale / lonScale
       ctx.strokeStyle = scene.synthetic ? '#678cb0' : rgb(roadColor)
       ctx.lineWidth = scene.synthetic ? 5 : 1
       ctx.beginPath()
@@ -446,32 +455,22 @@ function CanvasSurface({
         ctx.arc(X(a), Y(b), 18, 0, Math.PI * 2)
         ctx.stroke()
       }
-      setView({ width: w, height: h, project: ([a, b]) => [X(a), Y(b)] })
+      setView({ width: w, height: h, zoom: v.zoom, west: lng - w / 2 / scale, east: lng + w / 2 / scale,
+        project: ([a, b]) => [X(a), Y(b)] })
     }
     function zoom(step: number) {
-      const z = Math.min(64, Math.max(0.35, v.z * 2 ** step))
-      v.x *= z / v.z
-      v.y *= z / v.z
-      v.z = z
+      v.zoom = Math.min(22, Math.max(0, v.zoom! + step))
       draw()
     }
-    camera.current = {
-      zoom,
-      fit: ([[x0, y0], [x1, y1]]) => {
-        const scale = fitScale(x1 - x0, y1 - y0)
-        v.z = scale / fitScale(right - left, top - bottom)
-        v.x = ((left + right - x0 - x1) / 2) * scale * lonScale
-        v.y = ((y0 + y1 - bottom - top) / 2) * scale
-        draw()
-      },
-    }
+    camera.current = { zoom, fit }
     canvas.onpointerdown = (e) => {
       canvas.setPointerCapture(e.pointerId)
     }
     canvas.onpointermove = (e) => {
       if (canvas.hasPointerCapture(e.pointerId)) {
-        v.x += e.movementX
-        v.y += e.movementY
+        const scale = degrees * 2 ** v.zoom!
+        v.lng -= e.movementX / scale
+        v.lat += e.movementY * lonScale / scale
         draw()
       }
     }
@@ -483,7 +482,7 @@ function CanvasSurface({
     observer.observe(canvas)
     draw()
     return () => observer.disconnect()
-  }, [scene, camera, setView, viewKey, view])
+  }, [scene, camera, setView, viewKey, view, initialBounds])
   return <canvas ref={ref} className="sim-surface" aria-label={t('Network map')} />
 }
 
@@ -499,21 +498,23 @@ type MapProps = {
 export default function SimulationMap({ shared, frame, stage, selection, select, pause, viewKey }: MapProps) {
   const [saved] = useState(() => JSON.parse(sessionStorage.getItem(viewKey + '/layers') ?? 'null'))
   const [layers, setLayers] = useState<typeof layerDefaults>(saved?.layers ?? layerDefaults)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'layers' | 'labels'>()
+  const [labels, setLabels] = useState<LabelSettings>(saved?.labels ?? defaultLabels)
   const [platform, setPlatform] = useState<string>(saved?.platform ?? '')
   useEffect(() => {
-    sessionStorage.setItem(viewKey + '/layers', JSON.stringify({ layers, platform }))
-  }, [layers, platform, viewKey])
+    sessionStorage.setItem(viewKey + '/layers', JSON.stringify({ layers, platform, labels }))
+  }, [layers, platform, viewKey, labels])
   const tools = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const dismiss = (event: PointerEvent) => {
-      if (!tools.current?.contains(event.target as Node)) setOpen(false)
+      if (!tools.current?.contains(event.target as Node)) setOpen(undefined)
     }
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
-        setOpen(false)
+        tools.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus()
+        setOpen(undefined)
       }
     }
     document.addEventListener('pointerdown', dismiss)
@@ -525,17 +526,25 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
   }, [open])
   const activity = useMemo(() => extent(shared, true), [shared])
   const bounds = useMemo(() => extent(shared), [shared])
+  const language = locale()
   const scene = useMemo(
-    () => buildScene(shared, frame, stage, selection, layers, platform, bounds, select),
-    [shared, frame, stage, selection, layers, platform, bounds, select],
+    () => buildScene(shared, frame, stage, selection, layers, labels, platform, bounds, select),
+    [shared, frame, stage, selection, layers, labels, platform, bounds, select, language],
   )
+  const names = shared.geography.map_names
+  const selectedLayer = legend.find(([kind]) => kind === selection?.kind)?.[1]
+  const hidden = selectedLayer && (!layers[selectedLayer] || (platform && !scene.markers.some((m) => m.primary)))
   return (
     <div className="sim-map">
       <MapSurface scene={scene} activity={activity} pause={pause} viewKey={viewKey} />
       <div className="sim-map-tools" ref={tools}>
-        <button onClick={() => setOpen(!open)} aria-expanded={open}>
-          {open ? <X /> : <Layers />}
+        <button onClick={() => setOpen(open === 'layers' ? undefined : 'layers')} aria-expanded={open === 'layers'}>
+          {open === 'layers' ? <X /> : <Layers />}
           {t('Layers')}
+        </button>
+        <button onClick={() => setOpen(open === 'labels' ? undefined : 'labels')} aria-expanded={open === 'labels'}>
+          {open === 'labels' ? <X /> : <Tags />}
+          {t('Labels')}
         </button>
         <select value={platform} onChange={(e) => setPlatform(e.target.value)} aria-label={t('Map platform')}>
           <option value="">{t('All platforms')}</option>
@@ -543,7 +552,13 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
             <option key={id}>{id}</option>
           ))}
         </select>
-        {open && (
+        {hidden && (
+          <button onClick={() => {
+            setLayers({ ...layers, [selectedLayer]: true })
+            setPlatform('')
+          }}>{t('Show selection')}</button>
+        )}
+        {open === 'layers' && (
           <div className="sim-layer-list">
             {Object.entries(layers).map(([key, value]) => (
               <label key={key}>
@@ -559,7 +574,31 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
             ))}
           </div>
         )}
+        {open === 'labels' && (
+          <div className="sim-layer-list sim-label-options">
+            <select
+              aria-label={t('Label density')}
+              value={labels.mode}
+              onChange={(e) => setLabels({ ...labels, mode: e.target.value as LabelSettings['mode'] })}
+            >
+              <option value="auto">{t('Automatic')}</option>
+              <option value="selected">{t('Selection only')}</option>
+              <option value="more">{t('Show more labels')}</option>
+            </select>
+            {([['geography', 'Place and road names'], ['entities', 'Entity IDs'], ['decisions', 'Stage facts']] as const).map(([key, title]) => (
+              <label key={key}>
+                <input type="checkbox" checked={labels[key]} disabled={key === 'geography' && !names}
+                  onChange={() => setLabels({ ...labels, [key]: !labels[key] })} />
+                {t(title)}
+              </label>
+            ))}
+            <small>{names ? [names.source, names.attribution, ...names.languages.map((lang: string) => lang === 'local' ? t('Original names') : lang)].filter(Boolean).join(' · ') : t('No geographic names recorded.')}</small>
+          </div>
+        )}
       </div>
+      {labels.geography && names?.attribution && labels.mode !== 'selected' && (
+        <small className="map-credit">{names.attribution}</small>
+      )}
       <div className="sim-map-key">
         {legend.map(([kind, key, label]) => (
           <button
@@ -575,7 +614,9 @@ export default function SimulationMap({ shared, frame, stage, selection, select,
         ))}
         {Array.from(scene.highlights, ([label, color]) => (
           <span key={label}>
-            <i style={{ background: rgb(color) }} />
+            <i style={label === 'Local proposal' || label === 'Winning bid'
+              ? { borderTop: '2px dashed ' + rgb(color) }
+              : { background: rgb(color) }} />
             {t(label)}
             {label === 'Repositioning' && ' · ' + scene.repositioning.length}
           </span>
