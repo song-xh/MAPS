@@ -473,7 +473,7 @@ export function Matrix(props: MatrixProps) {
         )}
         <QueryComparison
           {...props}
-          parcel={selected ?? data.first?.parcel_id}
+          parcel={selected ?? navigation?.first?.parcel_id}
           clock={clock}
           status={status}
         />
